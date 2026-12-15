@@ -15,49 +15,6 @@
 <link crossorigin="" href="https://cdnjs.cloudflare.com" rel="preconnect"/>
 <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" referrerpolicy="no-referrer" rel="stylesheet"/>
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 <link rel="stylesheet" href="style.css"/>
 </head>
 <body>
@@ -87,20 +44,23 @@
 <div class="wrap">
 <!-- SETTINGS -->
 <div class="card" id="panel-settings" style="display:none">
-<div class="row"><strong>Settings</strong><span class="muted">(Keys optional; proxy fallback built-in)</span></div>
-<div class="row" style="margin-top:10px"><label class="muted" style="min-width:170px">Custom Proxy</label><input id="customProxy" placeholder="https://script.google.com/macros/s/.../exec?url="/></div>
-<div class="row" style="margin-top:10px"><label class="muted" style="min-width:170px">GNews API Key</label><input id="gnews" placeholder="gnews.io token"/></div>
-<div class="row" style="margin-top:10px"><label class="muted" style="min-width:170px">Alpha Vantage Key</label><input id="alpha" placeholder="alphavantage.co key"/></div>
+<div class="row"><strong>Settings</strong><span class="muted">Optional keys are saved on this device.</span></div>
+<div class="row" style="margin-top:10px"><label class="muted" for="customProxy" style="min-width:170px">Custom Proxy</label><input id="customProxy" placeholder="https://script.google.com/macros/s/.../exec?url="/></div>
+<div class="row" style="margin-top:10px"><label class="muted" for="gnews" style="min-width:170px">GNews API Key</label><input type="password" autocomplete="off" id="gnews" placeholder="gnews.io token"/></div>
+<div class="row" style="margin-top:10px"><label class="muted" for="alpha" style="min-width:170px">Alpha Vantage Key</label><input type="password" autocomplete="off" id="alpha" placeholder="alphavantage.co key"/></div>
 <div class="actions" style="margin-top:10px"><button class="primary" id="saveKeys"><i class="fa-regular fa-floppy-disk"></i> Save Keys</button><button id="testFetch"><i class="fa-solid fa-vial"></i> Test Data Fetch</button><span class="muted" id="saveMsg" role="status"></span></div>
 <div class="muted" id="diag" style="margin-top:8px;font-size:13px"></div>
 </div>
 <!-- PNL -->
 <div class="card" id="panel-pnl" style="display:none">
-<div class="row"><strong>Daily P&amp;L Log</strong><span class="muted">(updates AK$/BG$ chips for today)</span></div>
+<div class="row"><strong>Daily P&amp;L Log</strong><span class="muted">This browser only · Central time</span></div>
 <div class="row" style="margin-top:10px"><label class="muted" style="min-width:170px">Who</label><div class="actions"><label><input checked="" name="who" type="radio" value="AK"/> AK</label><label style="margin-left:10px"><input name="who" type="radio" value="BG"/> BG</label></div></div>
-<div class="row" style="margin-top:10px"><label class="muted" style="min-width:170px">Amount ($)</label><input id="pnlAmount" placeholder="e.g. 125.50 or -75"/></div>
-<div class="row" style="margin-top:10px"><label class="muted" style="min-width:170px">Note (optional)</label><input id="pnlNote" placeholder="scalp NQ open, etc."/></div>
-<div class="actions" style="margin-top:10px"><button class="primary" id="logPnl"><i class="fa-solid fa-plus"></i> Log Profit</button><span class="muted" id="pnlMsg" role="status"></span></div>
+<div class="row" style="margin-top:10px"><label class="muted" for="pnlAmount" style="min-width:170px">Amount ($)</label><input id="pnlAmount" placeholder="e.g. 125.50 or -75"/></div>
+<div class="row" style="margin-top:10px"><label class="muted" for="pnlNote" style="min-width:170px">Note (optional)</label><input maxlength="240" id="pnlNote" placeholder="scalp NQ open, etc."/></div>
+<div class="actions" style="margin-top:10px"><button class="primary" id="logPnl"><i class="fa-solid fa-plus"></i> Save entry</button><span class="muted" id="pnlMsg" role="status"></span></div>
+<div class="actions"><button id="undoLast">Undo last</button><button id="exportLog">Export JSON</button></div>
+<p class="muted">Recent local entries · Export before clearing browser storage. Existing spreadsheet records stay separate.</p>
+<ol id="history"></ol>
 </div>
 <!-- MARKET PICKER -->
 <div class="card">
@@ -110,16 +70,18 @@
 <button class="tabbtn" id="tab-trend">Trend</button>
 <button class="tabbtn" id="tab-risk">Risk</button>
 </div>
-<div class="heading-row" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><strong>Choose your markets</strong><span id="mktStatus" class="pill warn" style="margin-left:6px;">Market hours</span></div>
+<div class="heading-row" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><strong>Trading desk</strong><span id="mktStatus" class="pill warn" style="margin-left:6px;">ETF session</span></div>
+<details class="hours"><summary>Topstep · <span id="schedule">Checking…</span></summary>Typical schedule only. <a href="https://help.topstep.com/en/articles/8284206-when-and-what-products-can-i-trade" target="_blank" rel="noopener">Check product hours</a> and holidays before trading.</details>
 <div class="bundles">
 <button class="bundle" data-bundle="ES,NQ,YM,RTY">US Indices</button>
 <button class="bundle" data-bundle="CL,GC">Energy &amp; Gold</button>
 <button class="bundle" data-bundle="ZN,6E">Rates / FX</button>
 </div>
-<div class="grid" style="margin-top:10px">
+<div class="grid marketLayout" style="margin-top:10px">
 <div>
-<label class="muted">Futures/markets</label>
-<select aria-label="Futures and markets" id="futures" multiple="" size="8">
+<div class="row"><strong>Markets</strong><small id="primaryMarket"></small></div>
+<div id="marketGrid" role="group" aria-label="Markets and ETF proxies"></div>
+<select aria-label="Futures and markets" hidden id="futures" multiple="" size="8">
 <option value="ES">ES – S&amp;P 500</option>
 <option value="NQ">NQ – Nasdaq 100</option>
 <option value="YM">YM – Dow</option>
@@ -131,19 +93,19 @@
 </select>
 </div>
 <div>
-<div class="muted">Trend/Risk timeframe</div>
+<div class="muted">Analysis window</div>
 <div class="seg" style="margin-top:6px">
 <button class="segbtn active" data-tf="15">15m</button>
 <button class="segbtn" data-tf="30">30m</button>
 <button class="segbtn" data-tf="60">60m</button>
 </div>
-<div class="muted" style="margin-top:6px">Trend/Risk use 1-minute Yahoo bars (via your proxy), mapped futures → ETFs.</div>
+<div class="muted" style="margin-top:6px">Trend and Risk use the first selected market’s ETF. One-minute bars can be delayed.</div>
 </div>
 </div>
-<div class="actions" style="margin-top:12px">
-<button class="primary" id="start"><i class="fa-solid fa-bolt"></i> Analyze (Prep)</button>
-<button class="primary" id="runTrend"><i class="fa-solid fa-wave-square"></i> Analyze (Trend)</button>
-<button class="primary" id="runRisk"><i class="fa-solid fa-fire-flame-curved"></i> Analyze (Risk)</button>
+<div class="actions analysis">
+<button class="primary" id="start"><i class="fa-solid fa-bolt"></i> Prep</button>
+<button class="primary" id="runTrend"><i class="fa-solid fa-wave-square"></i> Trend</button>
+<button class="primary" id="runRisk"><i class="fa-solid fa-fire-flame-curved"></i> Risk</button>
 </div>
 </div>
 <!-- PREP -->
@@ -168,8 +130,8 @@
 </details>
 </div>
 <!-- RISK -->
-<div class="card" id="riskQuickTabs" class="tabs" aria-label="Quick switch between selected symbols"></div>
-<div id="riskOut" style="display:none">
+<div class="card tabs" id="riskQuickTabs" aria-label="Quick switch between selected symbols"></div>
+<div class="card" id="riskOut" style="display:none">
 <div class="row"><strong>Risk Read</strong><span class="muted">Window: <span id="riskWin">15m</span></span></div>
 <div class="seg" id="riskModeSeg" style="margin:6px 0 2px">
 <button class="segbtn active" data-mode="conservative">Conservative</button>
@@ -192,7 +154,7 @@
 </div>
 
 <!-- Explain Modal -->
-<div class="modal" id="explainModal" style="display:none;position:fixed;inset:0;z-index:200;align-items:center;justify-content:center;background:rgba(0,0,0,.6)">
+<div class="modal" id="explainModal" role="dialog" aria-modal="true" aria-labelledby="explainTitle" style="display:none;position:fixed;inset:0;z-index:200;align-items:center;justify-content:center;background:rgba(0,0,0,.6)">
 <div class="box" style="max-width:640px;width:calc(100% - 28px);background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:16px">
 <div class="row" style="justify-content:space-between;align-items:center">
 <strong id="explainTitle">Why?</strong>
@@ -213,57 +175,8 @@
 </div>
 <!-- slider bubble sync (minimal) -->
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+<script src="market.js"></script>
+<script src="journal.js"></script>
 <script src="main.js"></script>
 </body>
 </html>

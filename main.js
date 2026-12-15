@@ -1,15 +1,11 @@
 /* ---------------- Config ---------------- */
     const PROXY_RAW = 'https://script.google.com/macros/s/AKfycbztzwYcRxD3mQ2MgD99ubT3-nW-nQJiU-thNoUrdRuMkrTIF1LilnEyCbysHP6Z7HYf/exec?url=';
 
-    // ===== PnL API =====
-    const PNL_API = 'https://script.google.com/macros/s/AKfycbxlUD8DcZ-yFA7Hc-A-_ZnRlm4HfqGVoybR-os4Y2hCAzVIE8Tfn9XDd3pMDspWmvTE/exec'; // <-- no ?url=
-    const PNL_TOKEN = 'mWkV1zQ3WMVsoKKYXk2GJHOILSBIgPCK3KWCTsW4PLvV5i8M';
-
     /* ---- Custom Proxy + Fallbacks ---- */
     function getCustomProxy(){ return (localStorage.getItem('CUSTOM_PROXY')||'').trim(); }
     const PROXIES = [
-      () => (PROXY_RAW || '').trim(),  // your hardcoded Apps Script
-      () => getCustomProxy(),          // user-provided Apps Script
+      () => getCustomProxy(),
+      () => PROXY_RAW,
       'https://api.allorigins.win/raw?url=' // public fallback
     ];
     function wrapUrl(u, idx){
@@ -24,15 +20,16 @@
       for(let i=0;i<PROXIES.length;i++){
         const wrapped = wrapUrl(url, i);
         if(!wrapped) continue;
+        let to;
         try{
-          const c = new AbortController(); const to = setTimeout(()=>c.abort('timeout'), timeout);
+          const c = new AbortController(); to = setTimeout(()=>c.abort('timeout'), timeout);
           const res = await fetch(wrapped, Object.assign({signal:c.signal, cache:'no-store'}, options||{}));
-          clearTimeout(to);
           if(!res.ok) throw new Error('HTTP '+res.status);
-          used = (typeof PROXIES[i] === 'function') ? (PROXIES[i]===PROXIES[0]?'PROXY_RAW':'customProxy') : 'allorigins';
+          used = ['custom','default','fallback'][i];
           const data = type==='json' ? await res.json() : await res.text();
+          if(type==='json' && !data?.chart?.result?.[0]?.timestamp?.length) throw Error('Missing chart');
           return {ok:true, used, data};
-        }catch(e){ lastErr=e; }
+        }catch(e){ lastErr=e; }finally{clearTimeout(to)}
       }
       return {ok:false, error:String(lastErr||'unknown'), used};
     }
@@ -54,16 +51,17 @@
       }
       if(testBtn){
         testBtn.addEventListener('click', async()=>{
-          if(diagEl) diagEl.textContent = 'Testing Yahoo 1m via fallbacks...';
-          const url='https://query1.finance.yahoo.com/v8/finance/chart/SPY?range=1d&interval=1m&includePrePost=true';
-          const r = await fetchWithFallback(url,'json',10000,{});
-          if(r.ok){
-            if(diagEl) diagEl.innerHTML = `<span class="chip ok">OK via <b>${r.used}</b></span>`;
-            const c2=document.getElementById('conn2'); if(c2){ c2.className='chip ok'; c2.innerHTML='<i class="fa-solid fa-chart-line"></i> Data OK'; }
-          }else{
-            if(diagEl) diagEl.innerHTML = `<span class="chip bad">Failed: ${r.error}</span> • Try a Custom Proxy (Apps Script).`;
-            const c2=document.getElementById('conn2'); if(c2){ c2.className='chip bad'; c2.innerHTML='<i class="fa-solid fa-chart-line"></i> Data FAIL'; }
-          }
+          if(diagEl) diagEl.textContent = 'Checking selected market…';
+          testBtn.disabled=true;
+          try{
+            const etf=FUTURES_TO_ETF[getSelectedFutures()[0]]||'SPY';
+            const data=await fetchIntraday(etf);
+            const stale=showBarTime(data,etf);
+            diagEl.textContent=etf+' · '+data.bars.length+' valid bars'+(stale?' · Delayed':'');
+          }catch{
+            unavailable();
+            diagEl.textContent='No valid bars. Check your connection or proxy.';
+          }finally{testBtn.disabled=false;}
         });
       }
     
@@ -91,6 +89,9 @@
     const tabPrep=document.getElementById('tab-prep'), tabTrend=document.getElementById('tab-trend'), tabRisk=document.getElementById('tab-risk');
     const prepOut=document.getElementById('prepOut'), trendOut=document.getElementById('trendOut'), riskOut=document.getElementById('riskOut');
     function setTab(which){
+      if(which!=='risk')++riskRun;
+      if(which!=='trend')++trendRun;
+      document.getElementById('riskQuickTabs').hidden=which!=='risk';
       tabPrep.classList.toggle('active',which==='prep');
       tabTrend.classList.toggle('active',which==='trend');
       tabRisk.classList.toggle('active',which==='risk');
@@ -133,12 +134,12 @@ function refreshMarketStatus(){
   const mktStatusEl = document.getElementById('mktStatus');
   if(!mktStatusEl) return;
   mktStatusEl.classList.remove('ok','bad','warn');
-  let label = 'Market hours';
+  let label = 'Session unknown';
   if(mktReg.start && mktReg.end){
     const now = Date.now();
     const open = now >= mktReg.start && now <= mktReg.end;
     mktStatusEl.classList.add(open ? 'ok' : 'bad');
-    label = open ? 'Market OPEN' : 'Market CLOSED';
+    label = mktReg.etf+(open ? ' · Regular' : ' · Extended/closed');
   } else {
     mktStatusEl.classList.add('warn');
   }
@@ -156,14 +157,17 @@ async function updateMarketStatusInitial(){
   try{
     const sel = getSelectedFutures();
     const etf = FUTURES_TO_ETF[sel[0]||'ES']||'SPY';
+    mktReg.start=mktReg.end=null;refreshMarketStatus();
     mktReg.etf = etf;
     const all = await fetchIntraday(etf);
+    if(mktReg.etf!==etf)return;
+    showBarTime(all,etf);
     if(all && (all.regStart || all.regEnd)){
       setMarketStatusFrom(all.regStart, all.regEnd, etf);
     } else {
       refreshMarketStatus();
     }
-  }catch(_){ refreshMarketStatus(); }
+  }catch(_){ unavailable(); }
 }
 
     const futuresSel=document.getElementById('futures');
@@ -182,18 +186,17 @@ async function updateMarketStatusInitial(){
     const segBtns=document.querySelectorAll('.segbtn[data-tf]');
     function setTfActive(mins){
       segBtns.forEach(btn=>btn.classList.toggle('active',parseInt(btn.dataset.tf,10)===mins));
-      trendMinutes=mins; trendWinEl.textContent=mins+'m'; riskWinEl.textContent=mins+'m';
+      trendMinutes=mins; localStorage.setItem('tp.window',String(mins)); trendWinEl.textContent=mins+'m'; riskWinEl.textContent=mins+'m';
     }
     segBtns.forEach(btn=>btn.addEventListener('click',()=>setTfActive(parseInt(btn.dataset.tf,10))));
 
     /* ---------------- Keys ---------------- */
     function loadKeys(){gnewsEl.value=localStorage.getItem('GNEWS_KEY')||'';alphaEl.value=localStorage.getItem('ALPHA_KEY')||''}
-    function saveKeys(){localStorage.setItem('GNEWS_KEY',gnewsEl.value.trim());localStorage.setItem('ALPHA_KEY',alphaEl.value.trim());saveMsg.textContent='Saved ✓';setTimeout(()=>saveMsg.textContent='',1500)}
-    if(saveBtn){loadKeys(); saveBtn.addEventListener('click',saveKeys);}
+    if(saveBtn)loadKeys();
 
     /* ---------------- Futures helpers ---------------- */
     function getSelectedFutures(){return Array.from(futuresSel.selectedOptions).map(o=>o.value)}
-    document.querySelectorAll('.bundle[data-bundle]').forEach(b=>b.addEventListener('click',()=>{const arr=b.dataset.bundle.split(',');for(const o of futuresSel.options)o.selected=arr.includes(o.value)}));
+    document.querySelectorAll('.bundle[data-bundle]').forEach(b=>b.addEventListener('click',()=>{const arr=b.dataset.bundle.split(',');for(const o of futuresSel.options)o.selected=arr.includes(o.value);futuresSel.dispatchEvent(new Event('change',{bubbles:true}))}));
 
     function showPrepHeader(markets){nowEl.textContent=new Date().toLocaleString();focusEl.textContent=markets.join(', ')}
     function makeLinks(markets){const q=encodeURIComponent(markets.join(' ')||'ES NQ');linksEl.innerHTML=`<li><a target="_blank" href="https://www.google.com/search?q=index+futures">Index Futures Snapshot</a></li><li><a target="_blank" href="https://www.google.com/search?q=today+economic+calendar">Economic Calendar</a></li><li><a target="_blank" href="https://news.google.com/">Macro headlines</a></li><li><a target="_blank" href="https://news.google.com/search?q=${q}">News for ${markets.join(', ')}</a></li>`}
@@ -230,7 +233,8 @@ async function updateMarketStatusInitial(){
       return Array.from(scores.entries()).sort((a,b)=>b[1]-a[1]).slice(0,max).map(([key,score])=>({key,score,label:CAUSE_RULES.find(rr=>rr.key===key).label,sample:examples[key]}))
     }
     function moveDescriptor(pct){const ap=Math.abs(pct);if(ap>=2)return'surging';if(ap>=1)return'up solidly';if(ap>=0.5)return'firm';if(ap>=0.2)return'slightly higher';return'little changed'}
-    function buildWhyNarrative({dayRes,headlines}){const parts=[];if(dayRes?.ok){const dir=dayRes.pct>=0?'higher':'lower',tone=moveDescriptor(dayRes.pct);parts.push(`Markets are ${tone} (${dayRes.pct.toFixed(2)}% ${dir} for ${dayRes.etf} at the last close).`)}const causes=topCausesFromHeadlines(headlines,3);if(causes.length){parts.push(`Likely drivers: ${causes.map(c=>c.label).join(', ')}.`);const s=causes[0].sample;if(s)parts.push(`e.g., “${s.replace(/"/g,'')}”.`)}else parts.push(`No dominant driver detected; tone appears mixed.`);return parts.join(' ')}
+    function escapeText(text){const el=document.createElement('span');el.textContent=String(text);return el.innerHTML}
+    function buildWhyNarrative({dayRes,headlines}){const parts=[];if(dayRes?.ok){const dir=dayRes.pct>=0?'higher':'lower',tone=moveDescriptor(dayRes.pct);parts.push(`Daily change (${dayRes.pct.toFixed(2)}% ${dir} for ${dayRes.etf} at the last close).`)}const causes=topCausesFromHeadlines(headlines,3);if(causes.length){parts.push(`Related topics: ${causes.map(c=>c.label).join(', ')}.`);const s=causes[0].sample;if(s)parts.push(`e.g., “${s.replace(/"/g,'')}”.`)}else parts.push(`No dominant driver detected; tone appears mixed.`);return parts.join(' ')}
 
     /* ---------------- Fetch helpers ---------------- */
     async function fetchJsonOnce(u,t=9000){const c=new AbortController();const to=setTimeout(()=>c.abort('timeout'),t);try{const r=await fetch(u,{signal:c.signal,cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);return await r.json()}finally{clearTimeout(to)}}
@@ -250,7 +254,18 @@ async function updateMarketStatusInitial(){
       const akey=(localStorage.getItem('ALPHA_KEY')||'').trim();
       const etf=FUTURES_TO_ETF[markets[0]||'ES']||'SPY';
       if(akey){try{const url=`https://www.alphavantage.co/query?function=TIME_SERIES_DAILY&symbol=${etf}&apikey=${akey}`;const data=await fetchJsonRetry(url,2);const s=data['Time Series (Daily)']||{};const d=Object.keys(s).sort().reverse();if(d.length>=2){const c0=parseFloat(s[d[0]]['4. close']), c1=parseFloat(s[d[1]]['4. close']);const pct=((c0-c1)/c1)*100, delta=c0-c1;const closes=d.slice(0,10).reverse().map(k=>parseFloat(s[k]['4. close'])).filter(n=>isFinite(n));return {ok:true,etf,latest:d[0],prior:d[1],pct,delta,closes,source:'alpha'}}}catch(e){}}
-      try{const yUrl=`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(etf)}?range=15d&interval=1d&t=${Date.now()}`;const yData=await fetchJsonRetry(PROXY_RAW+encodeURIComponent(yUrl)+'&cb='+Date.now(),2);const r=yData?.chart?.result?.[0];const closes=r?.indicators?.quote?.[0]?.close?.filter(v=>v!=null)||[];if(closes.length>=2){const c0=closes.at(-1), c1=closes.at(-2);const pct=((c0-c1)/c1)*100, delta=c0-c1;const ts=r.timestamp||[];const toDate=t=>{const d=new Date(t*1000);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};const latest=ts.length?toDate(ts.at(-1)):'', prior=ts.length>1?toDate(ts.at(-2)):'';return {ok:true,etf,latest,prior,pct,delta,closes:closes.slice(-10),source:'yahoo-proxy'}}}catch(e){}
+      try {
+        const url='https://query1.finance.yahoo.com/v8/finance/chart/'+encodeURIComponent(etf)+'?range=1mo&interval=1d';
+        const data=await fetchJsonRetry(PROXY_RAW+encodeURIComponent(url),2);
+        const chart=data?.chart?.result?.[0];
+        const points=dailyPoints(chart);
+        if(points.length>=2){
+          const last=points.at(-1),previous=points.at(-2);
+          const delta=last.close-previous.close;
+          return {ok:true,etf,latest:last.date,prior:previous.date,pct:100*delta/previous.close,
+            delta,closes:points.slice(-10).map(p=>p.close),source:'Yahoo'};
+        }
+      } catch {}
       const sym=ETF_TO_STOOQ[etf]||'spy.us';const srcs=[`https://stooq.com/q/d/l/?s=${encodeURIComponent(sym)}&i=d&t=${Date.now()}`,`https://stooq.pl/q/d/l/?s=${encodeURIComponent(sym)}&i=d&t=${Date.now()}`];
       let lastErr=null;for(const u of srcs){try{const csv=await fetchTextRetry(PROXY_RAW+encodeURIComponent(u),2);const rows=csv.trim().split('\n');if(rows.length>=3){const last=rows.at(-1).split(','), prev=rows.at(-2).split(',');const c0=parseFloat(last[4]), c1=parseFloat(prev[4]);if(!isFinite(c0)||!isFinite(c1)) throw new Error('bad close');const pct=((c0-c1)/c1)*100, delta=c0-c1;const closes=rows.slice(-11).slice(1).map(r=>parseFloat(r.split(',')[4])).filter(v=>isFinite(v));return {ok:true,etf,latest:last[0],prior:prev[0],pct,delta,closes,source:u.includes('.pl')?'stooq-proxy(pl)':'stooq-proxy(com)'}}}catch(e){lastErr=e}}return {ok:false,reason:String(lastErr||'fetch failed')}}
     function sentimentFrom(h){const total=h.reduce((a,t)=>a+headlineScore(t),0);const [label,cls]=overallLabel(total);return {label,cls,total}}
@@ -395,37 +410,38 @@ async function updateMarketStatusInitial(){
     }
 
     /* ---------------- Prep summary ---------------- */
+    let prepRun=0;
     async function buildSummary(markets){
+      const run=++prepRun;
       nowEl.textContent=new Date().toLocaleString();
       const gkey=(localStorage.getItem('GNEWS_KEY')||'').trim(), akey=(localStorage.getItem('ALPHA_KEY')||'').trim();
       keyStatusEl.textContent=(!gkey||!akey)?'Using proxy for any missing services.':'Using saved API keys where available.';
       summaryEl.innerHTML='<span class="spinner"></span> Analyzing...';
-      let newsRes={ok:false,reason:'timeout'}, dayRes={ok:false,reason:'timeout'};
-      try{newsRes=await getHeadlines(markets)}catch(e){newsRes={ok:false,reason:String(e)}}
-      try{dayRes=await getLastDayMove(markets)}catch(e){dayRes={ok:false,reason:String(e)}}
+      const [newsRes,dayRes]=await Promise.all([getHeadlines(markets),getLastDayMove(markets)].map(task=>task.catch(()=>({ok:false}))));
+      if(run!==prepRun)return;
       const parts=[];
       if(newsRes.ok&&newsRes.headlines?.length){
         const senti=sentimentFrom(newsRes.headlines);
         const overall=senti.total>=2?'lean <b>bullish</b>':(senti.total<=-2?'lean <b>bearish</b>':'look <b>mixed/neutral</b>');
         parts.push(`<div class="pill ${senti.cls}"><i class="fa-regular fa-newspaper"></i> News sentiment (${newsRes.source}): <strong>${senti.label}</strong></div>`);
-        parts.push(`<p style="margin-top:8px">According to current news, <b>${markets.join(', ')}</b> ${overall} as of now.</p>`);
-        const top=newsRes.headlines.slice(0,5).map(h=>`<li>${h}</li>`).join('');
+        parts.push(`<p style="margin-top:8px">Headline keywords for <b>${markets.join(', ')}</b> ${overall} in this sample.</p>`);
+        const top=newsRes.headlines.slice(0,5).map(h=>`<li>${escapeText(h)}</li>`).join('');
         parts.push(`<details style="margin-top:6px"><summary>Top headlines</summary><ul>${top}</ul></details>`);
       } else {
-        parts.push(`<div class="muted"><i class="fa-regular fa-newspaper"></i> News sentiment unavailable${newsRes.reason?' ('+newsRes.reason+')':''}</div>`);
+        parts.push(`<div class="muted"><i class="fa-regular fa-newspaper"></i> News sentiment unavailable${newsRes.reason?' ('+escapeText(newsRes.reason)+')':''}</div>`);
       }
       if(dayRes.ok){
         const dir=dayRes.pct>=0?'▲':'▼',cls=dayRes.pct>=0?'ok':'bad';
         let weekendHint=''; try{const dL=new Date(dayRes.latest).getDay(),dP=new Date(dayRes.prior).getDay(); if(dL===1&&dP===5) weekendHint=' (Fri → Mon)';}catch(_){ }
-        parts.push(`<div class="pill ${cls}" style="margin-top:8px"><i class="fa-solid fa-chart-line"></i> Prev day (${dayRes.etf}, ${dayRes.source}): ${dir} ${dayRes.pct.toFixed(2)}% (close ${dayRes.latest}${weekendHint})</div>`);
+        parts.push(`<div class="pill ${cls}" style="margin-top:8px"><i class="fa-solid fa-chart-line"></i> Daily change (${dayRes.etf}, ${dayRes.source}): ${dir} ${dayRes.pct.toFixed(2)}% (close ${escapeText(dayRes.latest)}${weekendHint})</div>`);
       } else {
-        parts.push(`<div class="muted" style="margin-top:8px">Last day summary unavailable${dayRes.reason?' ('+dayRes.reason+')':''}</div>`);
+        parts.push(`<div class="muted" style="margin-top:8px">Last day summary unavailable${dayRes.reason?' ('+escapeText(dayRes.reason)+')':''}</div>`);
       }
       try{
         const showWhy=dayRes?.ok&&Math.abs(dayRes.pct)>=WHY_PCT;
         if(showWhy){
           const why=buildWhyNarrative({dayRes,headlines:(newsRes.ok?newsRes.headlines:[])});
-          parts.push(`<p style="margin-top:10px"><strong>Why?</strong> ${why}</p>`);
+          parts.push(`<p style="margin-top:10px"><strong>Why?</strong> ${escapeText(why)}</p>`);
         }
       }catch(_){ }
       summaryEl.innerHTML=parts.join('');
@@ -442,7 +458,7 @@ function notifyEnabled(){
 async function notifyNow(title, body){
   if(!notifyEnabled()) return;
   let perm = Notification.permission;
-  if(perm==='default'){ try{ perm = await Notification.requestPermission(); }catch(_){ } }
+
   if(perm!=='granted') return;
   try{ new Notification(title, { body }); }catch(_){}
 }
@@ -453,13 +469,15 @@ let _busyLastTick = Date.now();
 let _busyNotified = false;
 function busyTrackerTick(isBusy){
   const now = Date.now();
-  const dt = Math.max(0, now - _busyLastTick);
+  const gap = now - _busyLastTick;
+  if(gap>65000){ _busyStreakMs=0;_busyNotified=false; }
+  const dt = gap>65000 ? 0 : Math.max(0,gap);
   _busyLastTick = now;
   if(isBusy){
     _busyStreakMs += dt;
     if(!_busyNotified && _busyStreakMs >= 5*60*1000){
       _busyNotified = true;
-      notifyNow('Market is busy!', `Tape has been busy for ${(Math.round(_busyStreakMs/6000)/10).toFixed(1)} min.`);
+      if(localStorage.getItem('NOTIFY_BUSY5')!=='false')notifyNow('Market is busy!', `Tape has been busy for ${(Math.round(_busyStreakMs/6000)/10).toFixed(1)} min.`);
     }
   }else{
     _busyStreakMs = 0;
@@ -522,10 +540,10 @@ function busyTrackerTick(isBusy){
         <label class="row"><span>Alert if tape is <b>Busy ≥ 5 min</b></span>
           <input type="checkbox" id="nf_busy" ${prefs.busy5?'checked':''} />
         </label>
-        <label class="row"><span>Alert on <b>confidence drop</b> ≥ <b id="nf_dropLbl">${prefs.confDrop}%</b></span>
+        <label class="row"><span>Alert on <b>score drop</b> ≥ <b id="nf_dropLbl">${prefs.confDrop}%</b></span>
           <input type="range" min="3" max="20" step="1" id="nf_drop" value="${prefs.confDrop}" />
         </label>
-        <label class="row"><span>Alert when confidence in <b>50–60%</b> “weary” zone</span>
+        <label class="row"><span>Alert when score in <b>50–60%</b> “weary” zone</span>
           <input type="checkbox" id="nf_weary" ${prefs.weary?'checked':''} />
         </label>
         <label class="row"><span>Alert on <b>signal flip</b> (e.g., Bullish → Neutral/Bearish)</span>
@@ -566,6 +584,8 @@ function busyTrackerTick(isBusy){
               }
             }catch(_){}
           }
+          if(!('Notification' in window) || Notification.permission!=='granted')newPrefs.enabled=false;
+          if(on)on.checked=newPrefs.enabled;
           savePrefs(newPrefs);
         };
         // Save on any change
@@ -623,18 +643,42 @@ function busyTrackerTick(isBusy){
     }
   }catch(_){}
 })();/* ---------------- Intraday fetch ---------------- */
-    async function fetchIntraday(etf){
+    const inflight=new Map();
+    function fetchIntraday(etf){
+      if(!navigator.onLine)return Promise.reject(Error("Offline"));
+      if(!inflight.has(etf)) inflight.set(etf,readIntraday(etf).finally(()=>inflight.delete(etf)));
+      return inflight.get(etf);
+    }
+    function showBarTime(all,etf,node){
+      const t=all.bars.at(-1).t;
+      const age=Math.max(0,Math.floor((Date.now()-t)/60000));
+      const stale=barDelayed(t,Date.now());
+      const when=new Date(t).toLocaleString('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+' CT';
+      if(node) node.textContent='Last bar · '+when;
+      const chip=document.getElementById('conn2');
+      chip.textContent=etf+' · '+(stale?'Delayed':age+'m ago');
+      chip.title=when;
+      chip.className='chip '+(stale?'warn':'ok');
+      return stale;
+    }
+    function unavailable(){
+      const chip=document.getElementById('conn2');
+      chip.textContent=navigator.onLine?'Data unavailable':'Offline';
+      chip.className='chip warn';chip.title='';
+    }
+    async function readIntraday(etf){
       const u = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(etf)}?range=1d&interval=1m&includePrePost=true&t=${Date.now()}`;
       const _r = (typeof fetchWithFallback==='function') ? await fetchWithFallback(u,'json',12000,{}) : null;
-      const data = (_r && _r.ok) ? _r.data : await fetchJsonRetry(PROXY_RAW + encodeURIComponent(u), 2);
+      if(!_r?.ok)throw Error('Chart unavailable');
+      const data=_r.data;
       const r = data?.chart?.result?.[0];
       const q = r?.indicators?.quote?.[0];
       const ts = r?.timestamp || [];
       const out = [];
       for (let i = 0; i < ts.length; i++) {
         const o=q?.open?.[i], h=q?.high?.[i], l=q?.low?.[i], _c = q?.close?.[i], v = q?.volume?.[i] ?? 0;
-        const c = (_c!=null) ? _c : ((o!=null && h!=null && l!=null) ? (o+h+l)/3 : null);
-        if (c != null && h!=null && l!=null && o!=null) out.push({ t: ts[i] * 1000, o, h, l, c, v });
+        const c = _c;
+        if ([ts[i],o,h,l,c].every(n=>Number.isFinite(n)&&n>0) && Number.isFinite(v) && v>=0 && l<=Math.min(o,c) && h>=Math.max(o,c) && ts[i]*1000<=Date.now()+60000) out.push({ t: ts[i] * 1000, o, h, l, c, v });
       }
 
       // Pull regular trading period from Yahoo meta (NYSE session for ETFs)
@@ -642,6 +686,8 @@ function busyTrackerTick(isBusy){
       const regStart = (reg?.start ? reg.start * 1000 : null);
       const regEnd   = (reg?.end   ? reg.end   * 1000 : null);
 
+      if(!out.length) throw Error('No valid candles');
+      out.sort((a,b)=>a.t-b.t);
       return { bars: out, regStart, regEnd };
     }
     function filterToSession(bars, regStart, regEnd){
@@ -663,13 +709,6 @@ function busyTrackerTick(isBusy){
       const frac = ageMs/60000; // minute progress
       if(!isFinite(frac)) return 1;
       return Math.max(0.05, Math.min(1, frac)); // min visual width
-    }
-    function selectWindow(bars,minutes){
-      if(!bars.length) return [];
-      const cutoff=Date.now()-minutes*60*1000;
-      const recent=bars.filter(b=>b.t>=cutoff);
-      if(recent.length<Math.min(15,minutes)) return bars.slice(-Math.max(15,minutes));
-      return recent;
     }
     function statsTrend(windowBars){
       if(windowBars.length<5) return {ok:false,reason:'not enough bars'};
@@ -809,16 +848,20 @@ function leanWindowSmart(bars, minutesDesired){
       return {label,conf,text,forecast};
     }
 
+    let trendRun=0;
     async function buildTrend(markets){
+      const run=++trendRun;
       const etf=FUTURES_TO_ETF[markets[0]||'ES']||'SPY';
-      trendSymEl.textContent=etf; trendTimeEl.textContent=new Date().toLocaleString();
+      trendSymEl.textContent=etf; trendTimeEl.textContent='Checking…';
       trendSummaryEl.innerHTML='<span class="spinner"></span> Loading 1-minute bars...'; trendAdviceEl.innerHTML='';
       try{
-        const all=await fetchIntraday(etf); try{ setMarketStatusFrom(all.regStart, all.regEnd, etf); }catch(_){} const sessionBars=filterToSession(all.bars, all.regStart, all.regEnd); const win=selectWindow(sessionBars,trendMinutes); const info=statsTrend(win);
-        if(!info.ok){trendSummaryEl.innerHTML=`<span class="muted">Trend unavailable (${info.reason}
-        // Busy notification tracker
-        try{ busyTrackerTick(info.busyLabel==='Busy'); }catch(_){}
-)</span>`;drawTrend(trendCanvas,[]);return}
+        const all=await fetchIntraday(etf); if(run!==trendRun)return; const stale=showBarTime(all,etf,trendTimeEl); try{ setMarketStatusFrom(all.regStart, all.regEnd, etf); }catch(_){} const sessionBars=filterToSession(all.bars, all.regStart, all.regEnd); const win=selectWindow(sessionBars,trendMinutes); const info=statsTrend(win);
+        if(stale || !info.ok){
+          busyTrackerTick(false);
+          trendSummaryEl.textContent=stale?'Last session shown. Trend signals paused until new bars arrive.':'Trend unavailable · '+info.reason;
+          drawTrend(trendCanvas,win);return;
+        }
+        busyTrackerTick(info.busyLabel==='Busy');
         const dirPill=`<span class="pill ${info.dirClass}"><i class="fa-solid fa-arrow-trend-${info.direction==='Downtrend'?'down':'up'}"></i> ${info.direction}</span>`;
         const busyPill=`<span class="pill ${info.busyClass}"><i class="fa-solid fa-bolt"></i> ${info.busyLabel}</span>`;
         const pctStr=`${info.pct>=0?'▲':'▼'} ${info.pct.toFixed(2)}%`;
@@ -830,7 +873,13 @@ function leanWindowSmart(bars, minutesDesired){
         const advice=tradeSuggestion(info);
         trendAdviceEl.innerHTML=`<div class="pill autoscroll" id="trendRecPill" style="margin-top:10px;background:#2b2a31;border-color:#3a3941"><i class="fa-solid fa-lightbulb"></i>&nbsp; ${advice.text}</div><div class="muted" style="margin-top:6px;font-size:12px">Disclaimer: This summary is generated solely from current market data in this app and is for informational purposes only. It is not financial advice.</div>`; if (window.matchMedia('(max-width: 520px)').matches) { applyMarquee(document.getElementById('trendRecPill')); }
         const refEl=document.getElementById('trendRef'); if(refEl){refEl.textContent=new Date().toLocaleTimeString();refEl.classList.remove('flash');void refEl.offsetWidth;refEl.classList.add('flash')}
-      }catch(e){trendSummaryEl.innerHTML=`<span class="muted">Trend fetch failed (${String(e.message||e)})</span>`;drawTrend(trendCanvas,[])}
+      }catch(e){
+        if(run!==trendRun)return;
+        unavailable();
+        trendTimeEl.textContent='No current bar';
+        trendSummaryEl.textContent='Data unavailable. Check the connection and retry.';
+        drawTrend(trendCanvas,[]);
+      }
     }
 
     /* ---------------- Risk ---------------- */
@@ -960,25 +1009,22 @@ function leanWindowSmart(bars, minutesDesired){
       const cls=dir==='Bullish'?'ok':'bad'; return {dir,cls,pct};
     }
 
+    let riskRun=0;
     async function buildRisk(markets){
+      const run=++riskRun;
       const etf=FUTURES_TO_ETF[markets[0]||'ES']||'SPY';
-      riskSymEl.textContent=etf; riskTimeEl.textContent=new Date().toLocaleString();
+      riskSymEl.textContent=etf; riskTimeEl.textContent='Checking…';
       // No need to reposition the candles label; it sits next to the mode buttons.
       riskSummaryEl.innerHTML='<span class="spinner"></span> Loading 1-minute bars...'; riskAdviceEl.innerHTML='';
       try{
-        const all=await fetchIntraday(etf); try{ setMarketStatusFrom(all.regStart, all.regEnd, etf); }catch(_){}
+        const all=await fetchIntraday(etf); if(run!==riskRun)return; const stale=showBarTime(all,etf,riskTimeEl); try{ setMarketStatusFrom(all.regStart, all.regEnd, etf); }catch(_){}
         const sessionBars=filterToSession(all.bars, all.regStart, all.regEnd);
         const win=selectWindow(sessionBars,trendMinutes);
         const info=statsTrend(win);
-        if(!info.ok){
-          riskSummaryEl.innerHTML =
-            `<span class="muted">Risk read unavailable (${info.reason})</span>`;
-          // Busy notification tracker
-          try { busyTrackerTick(info.busyLabel === 'Busy'); } catch (_) {}
-          drawTrend(riskCanvas, []);
-          return;
+        if(stale || !info.ok){
+          riskSummaryEl.textContent=stale?'Last session shown. Risk alerts paused until new bars arrive.':'Risk unavailable · '+info.reason;
+          drawTrend(riskCanvas,win);return;
         }
-
         const dirPill=`<span class="pill ${info.dirClass}"><i class="fa-solid fa-arrow-trend-${info.direction==='Downtrend'?'down':'up'}"></i> ${info.direction}</span>`;
         const busyPill=`<span class="pill ${info.busyClass}"><i class="fa-solid fa-bolt"></i> ${info.busyLabel}</span>`;
         const pctStr=`${info.pct>=0?'▲':'▼'} ${info.pct.toFixed(2)}%`;
@@ -989,6 +1035,7 @@ function leanWindowSmart(bars, minutesDesired){
         setLegend(riskLegend);
 
         const N = Math.max(3, Math.min(15, riskCandlesN||3));
+        if(win.length<N){riskAdviceEl.textContent='Waiting for enough bars for this candle setting.';return;}
         let M = Math.min(6, win.length);
         if (M < 3) M = Math.min(3, win.length);
 
@@ -1039,9 +1086,9 @@ function leanWindowSmart(bars, minutesDesired){
         const pred = marketPrediction(info, win);
         try{ notifCheckPred(etf, pred, info); }catch(_){}
         const pctConf = Math.round(pred.conf*100);
-        const predEl = document.createElement('div');
+        const predEl = document.createElement('button');
         predEl.className='pill accent'; predEl.id='riskPredPill'; predEl.style.cursor='pointer'; predEl.title='Tap to see why';
-        predEl.innerHTML = `<i class="fa-solid fa-crystal-ball"></i>&nbsp; Prediction: <b>${pred.text}</b> <span class="muted" style="margin-left:6px">(${pctConf}% conf)</span> <span class="muted" style="margin-left:6px">Next 5m: ${pred.forecast}</span>`;
+        predEl.innerHTML = `<i class="fa-solid fa-crystal-ball"></i>&nbsp; Bias: <b>${pred.label}</b> <span class="muted" style="margin-left:6px">(score ${pctConf}/100)</span> <span class="muted" style="margin-left:6px">Next 5m: ${pred.forecast}</span>`;
 
         // Container for prediction and lean pills on the same line
         const pillRow = document.createElement('div');
@@ -1066,7 +1113,7 @@ function leanWindowSmart(bars, minutesDesired){
           }
           parts.push(`Recent momentum: <b>${ups} up</b> vs <b>${downs} down</b>`);
           parts.push(`Confidence adjustment: tape is <b>${info.busyLabel}</b>`);
-          openExplain({ title:'Why this prediction?', html:`<p>Prediction: <b>${pred.label}</b> (${Math.round(pred.conf*100)}% confidence)</p><ul style='margin-top:6px'>${parts.map(p=>`<li>${p}</li>`).join('')}</ul>` });
+          openExplain({ title:'How this score works', html:`<p>Bias: <b>${pred.label}</b> · ${Math.round(pred.conf*100)}/100. This rule-based score does not measure your odds of a profitable trade.</p><ul style='margin-top:6px'>${parts.map(p=>`<li>${p}</li>`).join('')}</ul>` });
         });
         pillRow.appendChild(predEl);
         // We'll attach the recommendation pill handler after appending the pill row
@@ -1076,7 +1123,7 @@ function leanWindowSmart(bars, minutesDesired){
 const lean = leanWindowSmart(win, M);
 if(lean){
   const pctStr = `${lean.pct>=0?'+':''}${lean.pct.toFixed(2)}%`;
-  const extra = document.createElement('div');
+  const extra = document.createElement('button');
   extra.className = `pill ${lean.cls}`;
   extra.title = `Score ${lean.score.toFixed(2)} • ${lean.reasons}`;
   extra.innerHTML =
@@ -1135,7 +1182,7 @@ if(lean){
               disc.style.fontSize='12px';
               refRow.parentElement.insertBefore(disc, refRow);
             }
-            disc.textContent='Disclaimer: This is an automated summary and not financial advice.';
+            disc.textContent='ETF proxy · Rule-based score, not a win probability. Verify live quotes independently.';
           }
         }
         const refEl=document.getElementById('riskRef'); if(refEl){refEl.textContent=new Date().toLocaleTimeString();refEl.classList.remove('flash');void refEl.offsetWidth;refEl.classList.add('flash')}
@@ -1152,7 +1199,13 @@ if(lean){
             }
           }));
         }catch(_){ }
-      }catch(e){riskSummaryEl.innerHTML=`<span class="muted">Risk fetch failed (${String(e.message||e)})</span>`;drawTrend(riskCanvas,[])}
+      }catch(e){
+        if(run!==riskRun)return;
+        unavailable();
+        riskTimeEl.textContent='No current bar';
+        riskSummaryEl.textContent='Data unavailable. Check the connection and retry.';
+        drawTrend(riskCanvas,[]);
+      }
     }
 
     /* ---------------- PnL chips ---------------- */
@@ -1164,126 +1217,25 @@ if(lean){
   else if(a < 0) elWrap.classList.add('bad');
   else elWrap.classList.add('warn');
 }
-    // ---------------- PnL totals with proxy fallback ----------------
-async function pnlGetTotals(){
-  if (!PNL_API || !PNL_TOKEN) {
-    chipAK.textContent='N/A'; chipBG.textContent='N/A';
-    chipAKAll.textContent='N/A'; chipBGAll.textContent='N/A';
-    return;
-  }
-  const url = `${PNL_API}?token=${encodeURIComponent(PNL_TOKEN)}&ts=${Date.now()}`;
-
-  async function tryDirect(){
-    const r = await fetch(url, { cache: 'no-store' });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    return await r.json();
-  }
-  async function tryProxy(){
-    if (typeof fetchWithFallback === 'function'){
-      const fr = await fetchWithFallback(url, 'json', 12000, {});
-      if (!fr.ok) throw new Error(fr.error || 'proxy fail');
-      return fr.data;
-    } else {
-      throw new Error('no proxy');
-    }
-  }
-
-  try {
-    let j;
-    try { j = await tryDirect(); }
-    catch { j = await tryProxy(); }
-
-    if (!j || !j.ok) throw new Error((j && j.error) || 'bad');
-
-    const ak  = Number(j.today?.AK || 0);
-    const bg  = Number(j.today?.BG || 0);
-    const aka = Number(j.all?.AK   || 0);
-    const bga = Number(j.all?.BG   || 0);
-
-    chipAK.textContent    = `$${ak.toFixed(2)}`;
-    chipBG.textContent    = `$${bg.toFixed(2)}`;
-    chipAKAll.textContent = `$${aka.toFixed(2)}`;
-    chipBGAll.textContent = `$${bga.toFixed(2)}`;
-    setChipColor(chipAKWrap, aka); setChipColor(chipBGWrap, bga); setChipColor(chipAKAllWrap, aka); setChipColor(chipBGAllWrap, bga);
-  } catch (e) {
-    chipAK.textContent='N/A'; chipBG.textContent='N/A';
-    chipAKAll.textContent='N/A'; chipBGAll.textContent='N/A';
-    chipAKWrap.classList.add('warn'); chipBGWrap.classList.add('warn'); if (chipAKAllWrap) chipAKAllWrap.classList.add('warn'); if (chipBGAllWrap) chipBGAllWrap.classList.add('warn');
-    // console.warn('[PnL] totals failed', e);
-  }
-}
-// ------------- PnL: list today's entries & undo last -------------
-// ------------- PnL: list today's entries (robust permutations) -------------
-
-
-
-
-
-
-async function pnlUndoLast(){
-  if (!PNL_API || !PNL_TOKEN) throw new Error('Missing API/token');
-  const payload = { token: PNL_TOKEN, action:'undo' };
-
-  async function tryDirect(){
-    // Try POST (preflight-safe) then form-encoded
-    try {
-      const r = await fetch(PNL_API, {
-        method: 'POST',
-        headers: { 'Content-Type':'text/plain;charset=UTF-8', 'Accept':'application/json' },
-        body: JSON.stringify(payload)
-      });
-      if (!r.ok) throw new Error('HTTP '+r.status);
-      const j = await r.json();
-      if (!j.ok) throw new Error(j.error || 'undo failed');
-      return j;
-    } catch (e){
-      const body = new URLSearchParams(payload).toString();
-      const r2 = await fetch(PNL_API, {
-        method: 'POST',
-        headers: { 'Content-Type':'application/x-www-form-urlencoded', 'Accept':'application/json' },
-        body
-      });
-      if (!r2.ok) throw new Error('HTTP '+r2.status);
-      const txt = await r2.text();
-      try { const j2 = JSON.parse(txt); if (!j2.ok) throw new Error(j2.error || 'undo failed'); return j2; }
-      catch { return { ok:true, raw:txt }; }
-    }
-  }
-  async function tryProxy(){
-    if(typeof fetchWithFallback!=='function') throw new Error('no proxy');
-    const url = `${PNL_API}?${new URLSearchParams(payload).toString()}`;
-    const fr = await fetchWithFallback(url,'json',12000);
-    if(!fr.ok) throw new Error(fr.error || 'proxy fail');
-    const j = fr.data;
-    if(!j || !j.ok) throw new Error(j?.error || 'undo failed');
-    return j;
-  }
-
-  try { return await tryDirect(); }
-  catch { return await tryProxy(); }
-}
-
-
     /* ---------------- Prep flow ---------------- */
-    function startAnalyze({linksOnly=false}={}){const sel=getSelectedFutures();const markets=sel.length?sel:['ES','NQ'];showPrepHeader(markets);makeLinks(markets);if(!linksOnly)buildSummary(markets);else summaryEl.innerHTML=`<span class="muted">Quick-links mode. Tap Analyze for auto-summary.</span>`;window.scrollTo({top:document.body.scrollHeight,behavior:'smooth'})}
+    function startAnalyze({linksOnly=false}={}){const sel=getSelectedFutures();const markets=sel.length?sel:['ES','NQ'];showPrepHeader(markets);makeLinks(markets);if(!linksOnly)buildSummary(markets);else summaryEl.innerHTML=`<span class="muted">Choose Prep to load headlines and daily moves.</span>`;if(!linksOnly)prepOut.scrollIntoView({block:'start'})}
 
     /* ---------------- Events ---------------- */
     document.getElementById('start').addEventListener('click',()=>{setNav('nav-prep');setTab('prep');startAnalyze({linksOnly:false})});
-    document.getElementById('runTrend').addEventListener('click',()=>{setNav('nav-trend');setTab('trend');const m=getSelectedFutures();buildTrend(m.length?m:['ES'])});
-    document.getElementById('runRisk').addEventListener('click',()=>{setNav('nav-risk');setTab('risk');const m=getSelectedFutures();buildRisk(m.length?m:['ES'])});
+    document.getElementById('runTrend').addEventListener('click',()=>{setNav('nav-trend');setTab('trend');const m=getSelectedFutures();buildTrend(m.length?m:['ES']);trendOut.scrollIntoView({block:'start'})});
+    document.getElementById('runRisk').addEventListener('click',()=>{setNav('nav-risk');setTab('risk');const m=getSelectedFutures();buildRisk(m.length?m:['ES']);riskOut.scrollIntoView({block:'start'})});
 
     document.addEventListener('DOMContentLoaded',()=>{
 
       // Aligned 30s refresh: fires exactly at :00 and :30 to catch new minute bars
       function refreshAllCharts(){
         const m=getSelectedFutures();
-        buildTrend(m.length?m:['ES']);
-        buildRisk(m.length?m:['ES']);
+        if(!document.hidden && trendOut.style.display!=='none')buildTrend(m.length?m:['ES']);
       }
       function scheduleAlignedRefresh(){
         const now=new Date();
         const s=now.getSeconds(), ms=now.getMilliseconds();
-        const until = ((30 - (s % 30)) % 30) * 1000 + (1000 - ms);
+        const until = (30 - s % 30) * 1000 - ms;
         setTimeout(()=>{
           refreshAllCharts();
           setInterval(refreshAllCharts, 30000);
@@ -1292,10 +1244,11 @@ async function pnlUndoLast(){
 
       // auto-scroll the top stat chips like a ticker
       const strip=document.querySelector('.statstrip'); if(strip && !window.matchMedia("(prefers-reduced-motion: reduce)").matches && window.matchMedia('(max-width: 520px)').matches) autoScrollContainer(strip, 18);
-      pnlGetTotals(); setInterval(pnlGetTotals,120000); const btn=document.getElementById('logPnl'), msg=document.getElementById('pnlMsg');
-      if(btn){btn.addEventListener('click',async()=>{try{const who=(document.querySelector('input[name="who"]:checked')||{}).value||'AK';const amt=(document.getElementById('pnlAmount')||{}).value||'';const note=(document.getElementById('pnlNote')||{}).value||'';if(!amt||isNaN(Number(amt))){msg.textContent='Enter a number (e.g. 125 or -75)';return}msg.textContent='Saving...';await pnlPostLog({user:who,amount:amt,note});msg.textContent='Saved ✓';document.getElementById('pnlAmount').value='';document.getElementById('pnlNote').value='';await pnlGetTotals();setTimeout(()=>msg.textContent='',1200)}catch(e){msg.textContent='Error: '+(e.message||e)}})}
-      const undoBtn=document.getElementById('undoLast'); if(undoBtn) undoBtn.addEventListener('click', async ()=>{ const msg=document.getElementById('pnlMsg'); try{ if(msg) msg.textContent='Undoing...'; await pnlUndoLast(); if(msg) msg.textContent='Undone ✓'; await pnlGetTotals(); setTimeout(()=>{ if(msg) msg.textContent=''; }, 1200);} catch(e){ if(msg) msg.textContent='Undo failed: '+(e.message||e); } });
-      setTfActive(15);
+      initJournal();
+      setTfActive(Number(localStorage.getItem('tp.window'))||15);
+      setupMarkets();
+      setTab("prep");
+      startAnalyze({linksOnly:true});
 
       // Start aligned refresh loop
       scheduleAlignedRefresh();
@@ -1305,7 +1258,7 @@ async function pnlUndoLast(){
       updateMarketStatusInitial();
       // Update on selection/bundle changes
       try{ document.getElementById('futures').addEventListener('change', ()=>updateMarketStatusInitial()); }catch(_){}
-      document.addEventListener('click', (ev)=>{ const b = ev.target && ev.target.closest && ev.target.closest('[data-bundle]'); if(b) setTimeout(updateMarketStatusInitial, 60); }, true);
+
     });
 
     
@@ -1315,7 +1268,7 @@ async function pnlUndoLast(){
       const m=document.getElementById('explainModal'); if(!m||m.dataset.bound==='1') return;
       m.dataset.bound='1';
       const c=document.getElementById('explainClose');
-      const close=()=>{ m.style.display='none'; };
+      const close=()=>{ m.style.display='none';m.returnTo?.focus(); };
       if(c){ c.addEventListener('click', (e)=>{ e.stopPropagation(); close(); }); }
       // click outside closes
       m.addEventListener('click', (e)=>{ if(e.target===m) close(); });
@@ -1327,10 +1280,13 @@ async function pnlUndoLast(){
       ensureExplainBindings();
       const t=document.getElementById('explainTitle'); const b=document.getElementById('explainBody');
       t.textContent=title; b.innerHTML=html;
+      m.returnTo=document.activeElement;
       m.style.display='flex';
+      document.getElementById('explainClose').focus();
     }
 
     function applyMarquee(el, minDur=10, pxPerSec=50){
+      if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
       if(!el) return;
       // Only marquee if it would overflow
       if (el.scrollWidth <= el.clientWidth + 1) return;
@@ -1362,57 +1318,6 @@ async function pnlUndoLast(){
       }
       requestAnimationFrame(step);
     }
-
-async function pnlPostLog({ user, amount, note }){
-  if (!PNL_API) throw new Error('PNL_API missing');
-  const payload = { token: PNL_TOKEN, user, amount, note };
-
-  async function tryDirect(){
-    // Try simple text/plain first (avoids CORS preflight in most browsers)
-    try {
-      const r = await fetch(PNL_API, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=UTF-8', 'Accept': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      const j = await r.json();
-      if (!j.ok) throw new Error(j.error || 'save failed');
-      return j;
-    } catch(e){
-      // Fallback: x-www-form-urlencoded (also avoids preflight)
-      const body = new URLSearchParams(payload).toString();
-      const r2 = await fetch(PNL_API, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json' },
-        body
-      });
-      if (!r2.ok) throw new Error('HTTP ' + r2.status);
-      const txt = await r2.text();
-      try {
-        const j2 = JSON.parse(txt);
-        if (!j2.ok) throw new Error(j2.error || 'save failed');
-        return j2;
-      } catch {
-        // If Apps Script returns plain OK
-        return { ok: true, raw: txt };
-      }
-    }
-  }
-  async function tryProxy(){
-    if(typeof fetchWithFallback !== 'function') throw new Error('no proxy');
-    const url = `${PNL_API}?${new URLSearchParams(payload).toString()}`;
-    const fr = await fetchWithFallback(url,'json',12000);
-    if(!fr.ok) throw new Error(fr.error || 'proxy fail');
-    const j = fr.data;
-    if(!j || !j.ok) throw new Error(j?.error || 'save failed');
-    return j;
-  }
-
-  try { return await tryDirect(); }
-  catch { return await tryProxy(); }
-}
-;
 
 (function(){
   const riskCandles = document.getElementById('riskCandles');
@@ -1467,7 +1372,7 @@ async function pnlPostLog({ user, amount, note }){
 (()=>{
   const safe = (fn)=>{ try{ fn(); }catch(_){} };
   const getActiveNavId = ()=>{
-    const a = document.querySelector('.topnav .active, [data-nav].active, .nav .active');
+    const a = document.querySelector('#nav-trend.active,#nav-risk.active');
     return a?.id || a?.getAttribute?.('data-nav') || '';
   };
   const getSymbols = ()=>{
@@ -1541,7 +1446,7 @@ function selectInDOM(sym){
   };
 
   const norm = s => (s||'').toUpperCase().trim().replace(/[^A-Z0-9]/g,'').slice(0,4);
-  const valid = s => /^[A-Z0-9]{1,4}$/.test(s||'');
+  const valid = s => Object.hasOwn(FUTURES_TO_ETF,s);
 
   let refreshTimer = null;
 
@@ -1553,7 +1458,7 @@ function selectInDOM(sym){
     const sel = row.querySelector('.qt-refresh');
     if (!sel) return;
     let v = sel.value || 'off';
-    if (v === 'off') { v = '30'; sel.value = '30'; }
+
     localStorage.setItem(LS.REFRESH, v);
     const n = parseInt(v, 10);
     const ms = Number.isFinite(n) ? n*1000 : 0; // supports 15/30/60/120/etc
@@ -1562,7 +1467,7 @@ function selectInDOM(sym){
       const active = row.querySelector('.tabbtn.active');
       const sym = active && active.dataset.sym;
       if (!sym) return;
-      try{ if (typeof selectInDOM==='function') selectInDOM(sym); }catch(_){}
+      if(riskOut.style.display==='none' || document.hidden)return;
       try{ if (typeof window.buildRisk==='function') window.buildRisk([sym]); }catch(_){}
     }, ms);
   }
@@ -1582,7 +1487,7 @@ function selectInDOM(sym){
     btn.type = 'button'; btn.textContent = '+ Add';
     btn.addEventListener('click', ()=>{
       const s = norm(inp.value);
-      if (!valid(s)) { inp.focus(); return; }
+      if (!valid(s)) { inp.setCustomValidity('Choose ES, NQ, YM, RTY, CL, GC, ZN or 6E'); inp.reportValidity(); inp.oninput=()=>inp.setCustomValidity(''); return; }
       ensureChip(s);
       activateChip(s);
       inp.value='';
@@ -1600,7 +1505,7 @@ function selectInDOM(sym){
       + '<option value="60">Every 60s</option>'
       + '<option value="120">Every 120s</option>';
     let saved = localStorage.getItem(LS.REFRESH);
-    if (!saved || saved === 'off') saved = '30';
+    if (!saved) saved = '30';
     sel.value = saved;
     sel.addEventListener('change', startTimer, false);
 
@@ -1645,7 +1550,6 @@ function selectInDOM(sym){
 
   function activateChip(sym){
     try{ if (typeof selectInDOM==='function') selectInDOM(sym); }catch(_){}
-    try{ if (typeof window.buildRisk==='function') window.buildRisk([sym]); }catch(_){}
     markActive(sym);
   }
 
@@ -1699,8 +1603,8 @@ function selectInDOM(sym){
     const syms = getSyms();
     syms.forEach(ensureChip);
     applySavedOrder();
-    const last = prefer || localStorage.getItem(LS.LAST) || (syms[0]||null);
-    if (last){
+    const last = prefer || syms[0] || null;
+    if (last && valid(last)){
       ensureChip(last);
       markActive(last);
     }
@@ -1820,31 +1724,6 @@ window.addEventListener('load', function(){
 });
 ;
 
-// Delegated click handler: only runs if core functions exist
-document.addEventListener('click', (ev)=>{
-  const el = ev.target && (ev.target.closest ? ev.target.closest('#start, #runTrend, #runRisk') : null);
-  if (!el) return;
-  try{
-    if (typeof window.setNav !== 'function' || typeof window.setTab !== 'function') return;
-    if (el.id === 'start'){
-      if (typeof window.startAnalyze === 'function'){
-        window.setNav('nav-prep'); window.setTab('prep'); window.startAnalyze({linksOnly:false});
-      }
-    } else if (el.id === 'runTrend'){
-      if (typeof window.buildTrend === 'function' && typeof window.getSelectedFutures === 'function'){
-        window.setNav('nav-trend'); window.setTab('trend');
-        const m = window.getSelectedFutures(); window.buildTrend(m.length? m : ['ES']);
-      }
-    } else if (el.id === 'runRisk'){
-      if (typeof window.buildRisk === 'function' && typeof window.getSelectedFutures === 'function'){
-        window.setNav('nav-risk'); window.setTab('risk');
-        const m = window.getSelectedFutures(); window.buildRisk(m.length? m : ['ES']);
-      }
-    }
-  }catch(e){ if (console && console.warn) console.warn('Analyze click failed:', e); }
-});
-;
-
 // Keep Analyze buttons (Prep/Trend/Risk) visually "pressed" after click
 (function(){
   function setAnalyzeActive(activeId){
@@ -1886,81 +1765,50 @@ document.addEventListener('click', (ev)=>{
   const WATCH_KEY='STOCK_WATCH_ENABLED';
   const watchBtn=document.getElementById('nav-watch');
   function isEnabled(){ try{return localStorage.getItem(WATCH_KEY)==='1';}catch(_){return false;} }
-  function setEnabled(v){
-    try{ localStorage.setItem(WATCH_KEY, v ? '1' : '0'); }catch(_){ }
-    // when enabling, force notification prefs on with safe defaults
-    try{
-      localStorage.setItem('NOTIFY_ENABLED', v ? 'true' : 'false');
-      if(v){
-        localStorage.setItem('NOTIFY_BUSY5','false');
-        localStorage.setItem('NOTIFY_CONF_DROP','100');
-        localStorage.setItem('NOTIFY_WEARY','false');
-        localStorage.setItem('NOTIFY_FLIP','false');
-        localStorage.setItem('NOTIFY_SEL_ONLY','false');
+  async function setEnabled(on){
+    if(on){
+      let granted=false;
+      try {
+        granted='Notification' in window && (Notification.permission==='granted' ||
+          (Notification.permission==='default' && await Notification.requestPermission()==='granted'));
+      } catch {}
+      if(!granted){
+        document.getElementById('sw_status').textContent='Notifications unavailable. Check browser permissions.';
+        return false;
       }
-    }catch(_){ }
-    // reflect both Watcher and bell icon state
-    try{
-      watchBtn && watchBtn.classList.toggle('active', !!v);
-      if(typeof setNotifEnabled==='function'){
-        setNotifEnabled(!!v);
-      }else{
-        const bell=document.getElementById('nav-bell'), icon=document.getElementById('bellIcon');
-        bell && bell.classList.toggle('active', !!v);
-        if(icon){ icon.classList.remove('fa-regular','fa-solid'); icon.classList.add(v?'fa-solid':'fa-regular','fa-bell'); }
-      }
-    }catch(_){ }
-    // request notification permission if turning on
-    if(v){
-      try{
-        Notification.requestPermission().then(perm=>{
-          if(perm==='granted'){
-            try{
-              localStorage.setItem('NOTIFY_ENABLED','true');
-              localStorage.setItem('NOTIFY_BUSY5','false');
-              localStorage.setItem('NOTIFY_CONF_DROP','100');
-              localStorage.setItem('NOTIFY_WEARY','false');
-              localStorage.setItem('NOTIFY_FLIP','false');
-              localStorage.setItem('NOTIFY_SEL_ONLY','false');
-            }catch(_){ }
-            if(typeof setNotifEnabled==='function') setNotifEnabled(true);
-            if(typeof initBell==='function') initBell();
-          }else if(perm==='denied'){
-            try{ localStorage.setItem(WATCH_KEY,'0'); localStorage.setItem('NOTIFY_ENABLED','false'); }catch(_){ }
-            if(typeof setNotifEnabled==='function') setNotifEnabled(false);
-            watchBtn && watchBtn.classList.toggle('active', false);
-            const bell=document.getElementById('nav-bell'), icon=document.getElementById('bellIcon');
-            if(bell) bell.classList.toggle('active', false);
-            if(icon){ icon.classList.remove('fa-solid'); icon.classList.add('fa-regular','fa-bell'); }
-            alert('Notifications blocked. Stock Watcher disabled.');
-          }
-        });
-      }catch(_){ }
+      setNotifEnabled(true);
     }
+    localStorage.setItem(WATCH_KEY,on?'1':'0');
+    watchBtn.classList.toggle('active',on);
+    return true;
   }
   function openWatchExplain(){
     const on=isEnabled();
     const html=`
       <div class="modal-head"><div class="icon"><i class="fa-regular fa-eye"></i></div><div class="title">Stock Watcher</div></div>
-      <div class="row"><div class="left"><i class="fa-solid fa-bell"></i>Send a notification <b>each refresh</b> for the current Risk view.</div><input type="checkbox" id="sw_on" ${on?'checked':''} /></div>
-      <div class="row"><div class="left"><i class="fa-solid fa-chart-line"></i>Includes <b>Recommendation</b> and <b>Prediction</b> for the active symbol.</div><span></span></div>
+      <div class="row"><div class="left"><i class="fa-solid fa-bell"></i>Send a notification <b>each refresh</b> for the current Risk view.</div><input type="checkbox" aria-label="Watch the current Risk view" id="sw_on" ${on?'checked':''} /></div>
+      <div class="row"><div class="left"><i class="fa-solid fa-chart-line"></i>Includes the risk summary and bias score for the active symbol.</div><span></span></div>
       <div class="row"><div class="left"><i class="fa-solid fa-filter"></i>Respects your selected symbols and timeframe.</div><span></span></div>
       <div class="hint">Uses your browser notifications. You may need to allow permission. Applies only while this tab is open.</div>
-      <div class="actions"><button class="btn" id="sw_save">${on?'Save':'Start Watching'}</button><button class="btn secondary" id="sw_close">Close</button></div>`;
+      <p id="sw_status" role="status"></p><div class="actions"><button class="btn" id="sw_save">Save</button><button class="btn secondary" id="sw_close">Close</button></div>`;
     if(typeof openExplain==='function'){
       openExplain({title:'',html});
       requestAnimationFrame(()=>{
         const $=s=>document.querySelector('#explainModal '+s);
         const tgl=$('#sw_on'), saveBtn=$('#sw_save'), closeBtn=$('#sw_close');
-        if(tgl) tgl.addEventListener('change', ()=>{ setEnabled(!!tgl.checked); });
-        if(saveBtn) saveBtn.addEventListener('click', ()=>{ const val=!!(tgl && tgl.checked); setEnabled(val); const m=document.getElementById('explainModal'); if(m) m.style.display='none'; });
+        if(saveBtn) saveBtn.onclick=async()=>{
+          saveBtn.disabled=true;
+          try{
+            if(await setEnabled(tgl.checked))document.getElementById('explainModal').style.display='none';
+          }finally{saveBtn.disabled=false}
+        };
         if(closeBtn) closeBtn.addEventListener('click', ()=>{ const m=document.getElementById('explainModal'); if(m) m.style.display='none'; });
       });
     }
   }
   if(watchBtn){
     watchBtn.addEventListener('click', (e)=>{ e.preventDefault(); e.stopPropagation(); openWatchExplain(); });
-    setEnabled(isEnabled());
+    watchBtn.classList.toggle('active',isEnabled());
   }
   window.addEventListener('riskUpdate', (ev)=>{
     if(!isEnabled() || !notifyEnabled()) return;
@@ -1993,61 +1841,13 @@ document.addEventListener('click', (ev)=>{
 
 
 (function(){
-  function ctHourMinute(d){
-    try{
-      const parts = new Intl.DateTimeFormat('en-US', {
-        timeZone:'America/Chicago',
-        hour12:false,
-        weekday:'short',
-        hour:'2-digit',
-        minute:'2-digit'
-      }).formatToParts(d);
-      let hh=0, mm=0, wd='Sun';
-      for(const p of parts){
-        if(p.type==='hour') hh = parseInt(p.value,10);
-        if(p.type==='minute') mm = parseInt(p.value,10);
-        if(p.type==='weekday') wd = p.value;
-      }
-      const map={Sun:0,Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6};
-      return {hh, mm, day:map[wd]};
-    }catch(_){ return {hh:d.getHours(), mm:d.getMinutes(), day:d.getDay()}; }
-  }
-  function isTopstepOpen(d){
-    const {hh, mm, day} = ctHourMinute(d||new Date());
-    // 24/5 schedule: closed 15:10–17:00 CT Mon–Thu, and from Fri 15:10 until Sun 17:00
-    if(day === 6) return false; // Saturday
-    if(day === 0 && hh < 17) return false; // Sunday before 5:00 pm CT
-    if(day === 5 && (hh>15 || (hh===15 && mm>=10))) return false; // Friday after 3:10 pm CT
-    const closed = ((hh>15 || (hh===15 && mm>=10)) && hh<17);
-    return !closed;
-  }
-  let marketHoursChipEl = null;
-  function findMarketHoursChip(){
-    if(marketHoursChipEl && marketHoursChipEl.isConnected) return marketHoursChipEl;
-    // Prefer explicit ids if present
-    let el = document.getElementById('marketHours') ||
-             document.getElementById('marketHoursChip') ||
-             document.getElementById('mktStatus');
-    if(!el){
-      // Fallback: look for a visible "Market hours" chip only (avoid touching other buttons)
-      const candidates = document.querySelectorAll('.chip, .pill, [class*="chip"], [class*="pill"]');
-      for(const c of candidates){
-        const txt = (c.textContent||'').trim().toLowerCase();
-        if(txt === 'market hours' || txt.indexOf('market hours') !== -1){
-          el = c;
-          break;
-        }
-      }
-    }
-    marketHoursChipEl = el || null;
-    return marketHoursChipEl;
-  }
+  function findMarketHoursChip(){ return document.getElementById('schedule'); }
   function update(){
     const chip = findMarketHoursChip();
     if(!chip) return; // do nothing if it's not there
     const open = isTopstepOpen(new Date());
-    chip.textContent = open ? 'Topstep: OPEN' : 'Topstep: CLOSED';
-    chip.title = 'Topstep trading window: Sun 5:00 pm – Fri 3:10 pm CT';
+    chip.textContent = open ? 'Regular window' : 'Outside hours';
+    chip.title = 'Typical Topstep hours only. Check for holidays and product exceptions.';
     chip.classList.remove('ok','bad','warn');
     chip.classList.add(open ? 'ok' : 'bad');
   }
@@ -2060,3 +1860,48 @@ document.addEventListener('click', (ev)=>{
   if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();
 })();
+
+
+function setupMarkets(){
+  const box=document.getElementById('marketGrid');
+  const saved=(localStorage.getItem('tp.markets')||'ES,NQ').split(',');
+  const options=[...futuresSel.options];
+  for(const option of options){
+    option.selected=saved.includes(option.value);
+    const button=document.createElement('button');
+    button.type='button';
+    button.textContent=option.value;
+    button.title=option.text;
+    button.setAttribute('aria-label',option.text);
+    const label=document.createElement('small');
+    label.textContent=FUTURES_TO_ETF[option.value];
+    button.append(label);
+    button.onclick=()=>{
+      if(option.selected && getSelectedFutures().length===1)return;
+      option.selected=!option.selected;
+      futuresSel.dispatchEvent(new Event('change',{bubbles:true}));
+    };
+    box.append(button);
+  }
+  function sync(){
+    if(!getSelectedFutures().length) options[0].selected=true;
+    const selected=getSelectedFutures();
+    localStorage.setItem('tp.markets',selected.join(','));
+    options.forEach((o,i)=>box.children[i].setAttribute('aria-pressed',o.selected));
+    document.getElementById('primaryMarket').textContent=selected[0]+' → '+FUTURES_TO_ETF[selected[0]];
+  }
+  sync();
+  futuresSel.addEventListener('change',()=>{
+    sync();
+    ++trendRun; ++riskRun; busyTrackerTick(false);
+    const m=getSelectedFutures();
+    if(trendOut.style.display!=='none')buildTrend(m);
+    if(riskOut.style.display!=='none')buildRisk(m);
+    ++prepRun;
+    summaryEl.textContent='Run Prep to refresh this selection.';
+    startAnalyze({linksOnly:true});
+  });
+}
+if('serviceWorker' in navigator && location.protocol!=='file:'){
+  navigator.serviceWorker.register('./sw.js').catch(()=>console.warn('Offline setup unavailable'));
+}

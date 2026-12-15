@@ -1,34 +1,25 @@
 const test = require('node:test');
 const assert = require('node:assert').strict;
 
-function ctHourMinute(d){
-  try{
-    const parts = new Intl.DateTimeFormat('en-US', {
-      timeZone:'America/Chicago',
-      hour12:false,
-      weekday:'short',
-      hour:'2-digit',
-      minute:'2-digit'
-    }).formatToParts(d);
-    let hh=0, mm=0, wd='Sun';
-    for(const p of parts){
-      if(p.type==='hour') hh = parseInt(p.value,10);
-      if(p.type==='minute') mm = parseInt(p.value,10);
-      if(p.type==='weekday') wd = p.value;
-    }
-    const map={Sun:0,Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6};
-    return {hh, mm, day:map[wd]};
-  }catch(_){ return {hh:d.getHours(), mm:d.getMinutes(), day:d.getDay()}; }
-}
+const {isTopstepOpen,selectWindow,barDelayed}=require('../market.js');
 
-function isTopstepOpen(d){
-  const {hh, mm, day} = ctHourMinute(d||new Date());
-  if(day === 6) return false;
-  if(day === 0 && hh < 17) return false;
-  if(day === 5 && (hh>15 || (hh===15 && mm>=10))) return false;
-  const closed = ((hh>15 || (hh===15 && mm>=10)) && hh<17);
-  return !closed;
-}
+test('midnight Central on Sunday is still weekend',()=>{
+  assert.equal(isTopstepOpen(new Date('2026-12-13T06:30:00Z')),false);
+});
+
+test('five-minute delayed and invalid candles pause signals',()=>{
+  assert.equal(barDelayed(0,299999),false);
+  assert.equal(barDelayed(0,300000),true);
+  assert.equal(barDelayed(NaN,300000),true);
+  assert.equal(barDelayed(400000,300000),true);
+});
+
+test('historical and sparse series use the last candle as the time anchor',()=>{
+  const bars=Array.from({length:60},(_,i)=>({t:i*60000}));
+  assert.deepEqual(selectWindow(bars,15),bars.slice(-15));
+  assert.deepEqual(selectWindow([bars[0],bars[59]],15),[bars[59]]);
+  assert.deepEqual(selectWindow([],60),[]);
+});
 
 test('closed on Saturday', () => {
   const dt = new Date('2024-06-15T18:00:00Z'); // Saturday 13:00 CT
@@ -60,3 +51,12 @@ test('open during regular hours', () => {
   assert.equal(isTopstepOpen(dt), true);
 });
 
+
+test('daily prices retain their own dates and skip unfinished sessions',()=>{
+  const {dailyPoints}=require('../market.js');
+  const start=Date.parse('2026-12-14T14:30Z')/1000;
+  const data={timestamp:[start-4*86400,start-3*86400,start],indicators:{quote:[{close:[101,null,108]}]},
+    meta:{currentTradingPeriod:{regular:{start,end:start+23400}}}};
+  assert.deepEqual(dailyPoints(data,start*1000+1000),[{date:'2026-12-10',close:101}]);
+  assert.equal(dailyPoints(data,(start+23401)*1000).at(-1).date,'2026-12-14');
+});
