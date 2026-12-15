@@ -1291,7 +1291,7 @@ async function pnlUndoLast(){
       }
 
       // auto-scroll the top stat chips like a ticker
-      const strip=document.querySelector('.statstrip'); if(strip && window.matchMedia('(max-width: 520px)').matches) autoScrollContainer(strip, 18);
+      const strip=document.querySelector('.statstrip'); if(strip && !window.matchMedia("(prefers-reduced-motion: reduce)").matches && window.matchMedia('(max-width: 520px)').matches) autoScrollContainer(strip, 18);
       pnlGetTotals(); setInterval(pnlGetTotals,120000); const btn=document.getElementById('logPnl'), msg=document.getElementById('pnlMsg');
       if(btn){btn.addEventListener('click',async()=>{try{const who=(document.querySelector('input[name="who"]:checked')||{}).value||'AK';const amt=(document.getElementById('pnlAmount')||{}).value||'';const note=(document.getElementById('pnlNote')||{}).value||'';if(!amt||isNaN(Number(amt))){msg.textContent='Enter a number (e.g. 125 or -75)';return}msg.textContent='Saving...';await pnlPostLog({user:who,amount:amt,note});msg.textContent='Saved ✓';document.getElementById('pnlAmount').value='';document.getElementById('pnlNote').value='';await pnlGetTotals();setTimeout(()=>msg.textContent='',1200)}catch(e){msg.textContent='Error: '+(e.message||e)}})}
       const undoBtn=document.getElementById('undoLast'); if(undoBtn) undoBtn.addEventListener('click', async ()=>{ const msg=document.getElementById('pnlMsg'); try{ if(msg) msg.textContent='Undoing...'; await pnlUndoLast(); if(msg) msg.textContent='Undone ✓'; await pnlGetTotals(); setTimeout(()=>{ if(msg) msg.textContent=''; }, 1200);} catch(e){ if(msg) msg.textContent='Undo failed: '+(e.message||e); } });

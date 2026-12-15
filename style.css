@@ -1241,3 +1241,20 @@ button, .btn, [role="button"], .tabbtn, .segbtn,
   /* Slider modal buttons text size */
   #sliderConfirm .btn{ font-size: 14px; }
 }
+
+/* Header controls remain usable without the external icon font. */
+.navicons button.iconbtn { padding: 0; width: 44px; height: 44px; color: #eeeaf6; }
+.navicons button.iconbtn svg { pointer-events: none; }
+#bellIcon[hidden] { display: none; }
+button:focus-visible, input:focus-visible, select:focus-visible {
+  outline: 3px solid #d2a0ff; outline-offset: 2px;
+}
+@media (max-width: 430px) {
+  .topbar { padding-inline: 9px; }
+  .topbar .navicons { gap: 4px; }
+  .topbar .brand { gap: 6px; }
+}
+@media (max-width: 365px) {
+  .topbar .brand .logo { display: none; }
+  .topbar .brand h1 { font-size: 14px; }
+}
