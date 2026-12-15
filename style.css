@@ -1241,3 +1241,52 @@ button, .btn, [role="button"], .tabbtn, .segbtn,
   /* Slider modal buttons text size */
   #sliderConfirm .btn{ font-size: 14px; }
 }
+
+/* Header controls remain usable without the external icon font. */
+.navicons button.iconbtn { padding: 0; width: 44px; height: 44px; color: #eeeaf6; }
+.navicons button.iconbtn svg { pointer-events: none; }
+#bellIcon[hidden] { display: none; }
+button:focus-visible, input:focus-visible, select:focus-visible {
+  outline: 3px solid #d2a0ff; outline-offset: 2px;
+}
+@media (max-width: 430px) {
+  .topbar { padding-inline: 9px; }
+  .topbar .navicons { gap: 4px; }
+  .topbar .brand { gap: 6px; }
+}
+@media (max-width: 365px) {
+  .topbar .brand .logo { display: none; }
+  .topbar .brand h1 { font-size: 14px; }
+}
+
+/* Market selection and analysis controls */
+#futures[hidden] { display:none!important; }
+#marketGrid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:7px; margin-top:9px; }
+#marketGrid button { display:grid; gap:3px; justify-items:center; padding:10px 0; border:1px solid #4b4856; border-radius:12px; color:#eeeaf5; background:#1b1920; font-size:15px; font-weight:700; }
+#marketGrid small { font:11px system-ui; color:#afaabd; }
+#marketGrid [aria-pressed=true] { background:#422865; border-color:#b386f4; }
+#marketGrid [aria-pressed=true] small, #primaryMarket { color:#e3ceff; }
+.hours { font-size:13px; color:#bdb6cb; margin:8px 0 15px; }
+.hours summary { cursor:pointer; }
+.hours a { color:#dab8ff; }
+.analysis { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:18px; }
+.analysis button.primary { padding:12px 4px; height:46px; border:1px solid #68517d; color:white; background:#352942; font-size:14px; }
+.analysis #start { background:#7137bf; border-color:#9154de; }
+#panel-pnl .actions { margin-top:10px; }
+#history { padding-left:1.25rem; overflow-wrap:anywhere; font-size:14px; }
+#history li { padding:6px 0; }
+#prepOut, #trendOut, #riskOut { scroll-margin-top:140px; overflow-wrap:anywhere; }
+@media(max-width:640px) {
+ .marketLayout.grid { grid-template-columns:minmax(0,1fr); }
+ #panel-settings input,#panel-pnl input:not([type=radio]) { min-width:0; width:100%; font-size:16px; }
+ .analysis button.primary { font-size:13px; }
+}
+#riskQuickTabs[hidden] { display: none !important; }
+#riskOut .sliderrow { display:grid !important; grid-template-columns:minmax(0,1fr) auto; align-items:center; }
+#riskOut .sliderrow > .muted { grid-column:1/-1; }
+#riskCandles { min-width:0; width:100%; }
+#riskSummary .pill,#trendSummary .pill { display:inline-flex; padding:6px 10px; font-size:13px; }
+#riskOut .chart,#trendOut .chart { min-height:200px; }
+#riskQuickTabs .qt-refresh { min-width:140px; }
+.analysis button.primary#start, .analysis button.primary#runRisk, .analysis button.primary#runTrend { background:#292532 !important; color:#f7f2ff !important; border-color:#584a68 !important; }
+.analysis button.primary[aria-pressed=true],.analysis button.primary.clicked { box-shadow:0 0 0 2px #bc8aff !important; }

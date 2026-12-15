@@ -1,85 +1,43 @@
-// sw.js — network-first for HTML, cache-first for static assets
-// Increase the cache version whenever assets change.  This forces browsers
-// to discard old caches and pull the latest files.
-const CACHE = 'trader-prep-v55';
-
-// A list of core assets to pre‑cache. Include the HTML entry point,
-// manifest, icons, and bundled static files.
+// Only cache the app shell. Market data and personal requests use the network.
+const CACHE = 'trader-prep-v57';
 const ASSETS = [
-  './',
-  './index.html',
-  './manifest.webmanifest',
-  './icon-192.png',
-  './icon-512.png',
-  './favicon-32.png',
-  './style.css',
-  './main.js'
+  './', './index.html', './manifest.webmanifest', './icon-192.png',
+  './icon-512.png', './favicon-32.png', './style.css', './main.js', './market.js', './journal.js'
 ];
+const shell = new Set(ASSETS.map(path => new URL(path, self.registration.scope).href));
 
-// Install: pre-cache core assets
-self.addEventListener('install', evt => {
-  evt.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)));
-  self.skipWaiting(); // take over ASAP
+self.addEventListener('install', event => {
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)).then(() => self.skipWaiting()));
 });
 
-// Activate: clean old caches
-self.addEventListener('activate', evt => {
-  evt.waitUntil(
-    caches.keys().then(keys =>
-      Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))
-    ).then(() => self.clients.claim())
-  );
+self.addEventListener('activate', event => {
+  event.waitUntil(caches.keys().then(keys => Promise.all(
+    keys.filter(key => /^trader-prep-v\d+$/.test(key) && key !== CACHE)
+      .map(key => caches.delete(key))
+  )).then(() => self.clients.claim()));
 });
 
-// Helper: treat navigations and HTML requests as "HTML"
-function isHTMLRequest(req) {
-  if (req.mode === 'navigate') return true;
-  const accept = req.headers.get('accept') || '';
-  return accept.includes('text/html');
-}
-
-// Fetch handler
-self.addEventListener('fetch', evt => {
-  const req = evt.request;
-  if (req.method !== 'GET') return; // don’t mess with POST/PUT/etc.
-
-  // NETWORK-FIRST for HTML (index & navigations)
-  if (isHTMLRequest(req)) {
-    evt.respondWith(
-      fetch(req)
-        .then(res => {
-          const copy = res.clone();
-          caches.open(CACHE).then(c => c.put(req, copy)).catch(()=>{});
-          return res;
-        })
-        .catch(() =>
-        // Fall back to the cached HTML entry point when offline. First try
-        // the request itself from the cache, then index.html.
-        caches.match(req).then(r =>
-          r || caches.match('./index.html')
-        )
-        )
-    );
-    return;
-  }
-
-  // CACHE-FIRST for everything else (icons, manifest, images, CSS, JS)
-  evt.respondWith(
-    caches.match(req).then(cached => {
-      if (cached) return cached;
-      return fetch(req).then(res => {
-        // Only cache valid, same-origin (or opaque) GET responses
-        const copy = res.clone();
-        caches.open(CACHE).then(c => c.put(req, copy)).catch(()=>{});
-        return res;
-      }).catch(() => cached); // if fetch fails, fall back (if any)
-    })
-  );
+self.addEventListener('fetch', event => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (req.mode === 'navigate') url.search = '';
+  if (!shell.has(url.href)) return;
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    if (req.mode === 'navigate') {
+      try {
+        const response = await fetch(req);
+        if (response.ok) return response;
+        return (await cache.match(url.href)) || response;
+      } catch {
+        return (await cache.match(url.href)) || Response.error();
+      }
+    }
+    return (await cache.match(req)) || fetch(req);
+  })());
 });
 
-// Optional: allow page to tell the SW to activate immediately
-self.addEventListener('message', evt => {
-  if (evt.data && evt.data.type === 'SKIP_WAITING') {
-    self.skipWaiting();
-  }
+self.addEventListener('message', event => {
+  if (event.data?.type === 'SKIP_WAITING') self.skipWaiting();
 });
