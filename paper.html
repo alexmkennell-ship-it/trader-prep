@@ -17,6 +17,11 @@
 <section id="login" hidden>
 <h2>Connect paper account</h2>
 <p>Enter your private desk passcode. Keep Alpaca and OpenAI keys in Cloudflare.</p>
+<details><summary>First time setup</summary>
+<p>In Cloudflare, open trader-prep-autopilot → Settings → Runtime variables and secrets. Add ALPACA_PAPER_KEY and ALPACA_PAPER_SECRET as encrypted secrets. For AI, add OPENAI_API_KEY. For automatic sessions, also set ALPACA_PAPER_ACCOUNT_ID to your dedicated paper account UUID.</p>
+<p>Create PAPER_DESK_TOKEN as a separate encrypted secret using a unique 32–200 character random password. Use only that password here. Anyone who knows it can control this paper desk.</p>
+<p>Connect first and check the paper balance. To allow paper orders, set RUN_MODE to STOCKS and PAPER_EXECUTE to YES in the Worker and deploy. Keep NO to stay locked. A backend rebuild may reset these switches.</p>
+</details>
 <label>Desk passcode<input id="pass" type="password" autocomplete="off" minlength="32" maxlength="200"></label>
 <button id="unlock" class="primary">Connect</button>
 </section>

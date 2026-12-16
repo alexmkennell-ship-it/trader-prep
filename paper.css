@@ -37,3 +37,5 @@ small{display:block;margin:5px 0}
 [hidden]{display:none!important}
 @media(min-width:760px){.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}#source{max-width:395px}}
 @media(max-width:390px){section{padding:12px}body{padding-inline:10px}button{padding-inline:8px}}
+
+details{overflow-wrap:anywhere;margin:16px 0}summary{color:#ceb3ff;cursor:pointer}
