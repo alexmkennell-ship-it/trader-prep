@@ -44,3 +44,7 @@ Private logs live at ~/.traderprep-autopilot/forward.jsonl, with state.json and 
 If a submission has an uncertain outcome the runner persists the client order ID and stops rather than retrying. Inspect that ID in the paper account before editing state or restarting. Never delete state while a position or order is open. If the runner was killed, verify it is not running before removing a stale runner.lock. Archive private logs/state before changing symbols, after all exposure has been closed. The browser replay lab is separate and imports only its documented quote schema; the forward log is not directly importable.
 
 References: https://docs.alpaca.markets/us/reference/optionsnapshots ; https://docs.alpaca.markets/us/docs/options-trading ; https://developers.openai.com/api/docs/guides/structured-outputs
+
+## Cloudflare option
+
+See [Cloudflare deployment](cloud-autopilot/README.md) for the separate private Worker with scheduled checks and durable state. Do not run both versions against the same paper account.
