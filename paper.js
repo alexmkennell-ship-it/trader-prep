@@ -60,8 +60,8 @@ function controls(){
  $('tradeAmount').disabled=busy||!!view?.auto||!!view?.pending;
  $('riskInfo').hidden=sim;
  $('action').textContent=mode===1?(sim?'See sample idea':'Ask AI for an idea'):(sim?'Start demo · 20 sec':'Start Autopilot · 30 min');
- for(const id of ['action','buy','sell','confirm','sellAll'])$(id).disabled=!!locked||(connected&&(!/^[A-Z]{1,5}$/.test(symbol())||(!validAmount()&&id!=='sellAll')));
- if(connected&&view?.fractionalVersion===1){const r=view.risk||{}; $('riskInfo').textContent='Desk buy attempts today: '+money(view.riskUsed)+' / '+money(r.dailyBuyMax)+' · Account loss from prior close: '+money(view.lossUsed)+' / '+money(r.dailyLossMax)+' entry threshold.';}else $('riskInfo').textContent='Fractional backend update required. Trading controls are locked until connected.';
+ for(const id of ['action','buy','sell','confirm','sellAll'])$(id).disabled=!!locked||(connected&&(!/^[A-Z]{1,5}$/.test(symbol())||(!validAmount()&&!['sellAll','confirm'].includes(id))));
+ if(connected&&view?.fractionalVersion===1){const r=view.risk||{}; $('riskInfo').textContent='Desk buy attempts today: '+money(view.riskUsed)+' / '+money(r.dailyBuyMax)+' · Account loss from prior close: '+(view.lossUsed==null?'Unavailable':money(view.lossUsed))+' / '+money(r.dailyLossMax)+' entry threshold.';}else $('riskInfo').textContent='Fractional backend update required. Trading controls are locked until connected.';
  $('help').textContent=(sim?[
  'Fictional DEMO shares · '+money(local.price)+' each. Practice fills at the reviewed price.',
  'Sample only. A local rule suggests buying when flat and selling when held. No AI call.',
