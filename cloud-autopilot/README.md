@@ -56,3 +56,7 @@ The authenticated POST /desk route on workers.dev is for the TraderPrep app only
 5. Set PAPER_EXECUTE to NO to lock orders. Stop sessions before changing configuration. No live order URL is implemented.
 
 Practice runs entirely in the browser on fictional prices with deterministic demo decisions. It resets on reload. For local verification run node --test cloud-autopilot/desk.test.mjs.
+
+## Fractional paper sizing
+
+The desk accepts a $1–$250 dollar budget (default $25) for assets Alpaca marks as fractionable. Server-side sizing rounds the share quantity down to nine decimal places, uses a day-limit order, and rechecks the quote and account before submission. The desk allows at most $250 in attempted buy notional per New York calendar day, and blocks new buys at a $25 account-equity loss from the previous close. These are fixed experimental limits; the loss gate does not guarantee a maximum loss or close existing positions. Orders placed outside the desk are not included in the buy-attempt counter. Sells can review a dollar amount or the available long position. Legacy automated sessions and review tickets are invalidated when upgraded. The browser locks trading if the fractional backend is not yet available.
