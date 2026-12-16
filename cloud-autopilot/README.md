@@ -5,17 +5,17 @@ This is an isolated private Worker, not a modification to the public TraderPrep 
 ## Deploy from a Windows terminal with Git and Node.js 22+
 
 ```powershell
-git clone --branch autopilot-paper-lab --single-branch https://github.com/alexmkennell-ship-it/trader-prep.git traderprep-autopilot
-cd traderprep-autopilot/cloud-autopilot
+git clone --branch autopilot-paper-lab --single-branch https://github.com/alexmkennell-ship-it/trader-prep.git trader-prep-autopilot
+cd trader-prep-autopilot/cloud-autopilot
 npx wrangler@4 login
 npx wrangler@4 deploy
 ```
 
-Review Wrangler's selected Cloudflare account and Worker name before confirming. This creates a separate Worker named traderprep-autopilot; stop if an unrelated Worker already uses this name.
+Review Wrangler's selected Cloudflare account and Worker name before confirming. This creates a separate Worker named trader-prep-autopilot; stop if an unrelated Worker already uses this name.
 
 ## Add encrypted Worker secrets
 
-Use the Cloudflare dashboard: Workers & Pages > traderprep-autopilot > Settings > Variables and Secrets. Add the following as **Secret**, not plain text, or use the CLI commands below. Paste each key only into the Cloudflare prompt, never into source files, GitHub, or chat.
+Use the Cloudflare dashboard: Workers & Pages > trader-prep-autopilot > Settings > Variables and Secrets. Add the following as **Secret**, not plain text, or use the CLI commands below. Paste each key only into the Cloudflare prompt, never into source files, GitHub, or chat.
 
 ```powershell
 npx wrangler@4 secret put ALPACA_PAPER_KEY
@@ -40,3 +40,7 @@ After confirming connectivity, select an exact valid standard OCC option symbol 
 The paper-order code is present but should remain disabled until end-to-end provider testing, forward-signal validation, and a reliable flow-data approach are complete. It requires explicit PAPER mode, PAPER_EXECUTE=YES, a fresh OPRA quote, and dedicated ALPACA_PAPER_ACCOUNT_ID secret. The experimental one-contract cap, $250 budget and three attempted entries/day apply. Limit orders may remain unfilled. Do not switch contracts while exposure exists. Manual reconciliation is required after uncertain order submission. The program has no public reset route. To stop new ticks, set RUN_MODE=OFF and deploy; if paper positions were ever enabled, supervise and close them separately in Alpaca Paper. Stopping the Worker does not liquidate positions.
 
 Validation: seven stubbed runtime/configuration checks passed before commit. Actual Wrangler build, Cloudflare deployment, remote scheduler and provider connectivity have not been run from ChatGPT. Full flow ingestion, dashboard integration, independent matched forward baselines and fill reconciliation remain future work.
+
+## Git-connected dashboard deployment
+
+For the separate trader-prep-autopilot Worker, set production branch to autopilot-paper-lab, root directory to cloud-autopilot, build command empty and deploy command to npx wrangler@4 deploy. Do not point it at the repo root or select static assets. Disable preview builds. Keep the existing trader-prep site unchanged.
