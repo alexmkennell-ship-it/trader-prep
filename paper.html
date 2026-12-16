@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111018">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://trader-prep-autopilot.alexmkennell.workers.dev; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>Paper Trading · Trader Prep</title>
+<link rel="stylesheet" href="paper.css"><link rel="manifest" href="manifest.webmanifest">
+<script defer src="paper.js"></script>
+</head>
+<body>
+<header><a href="./index.html">‹ Markets</a><strong>Trader Prep</strong><span>SIM ONLY</span></header>
+<main>
+<div class="row"><h1>Paper Trading</h1><button id="refresh">↻ Refresh</button></div>
+<div class="row" id="source"><button aria-pressed="true" id="practice">Practice</button><button id="connect" aria-pressed="false">Alpaca Paper</button></div>
+<section id="login" hidden>
+<h2>Connect paper account</h2>
+<p>Enter your private desk passcode. Keep Alpaca and OpenAI keys in Cloudflare.</p>
+<label>Desk passcode<input id="pass" type="password" autocomplete="off" minlength="32" maxlength="200"></label>
+<button id="unlock" class="primary">Connect</button>
+</section>
+<p id="message" role="status"></p>
+<div id="desk">
+<section id="balance">
+<div class="row"><span id="label"></span><span id="asof"></span></div>
+<div class="row"><strong id="equity"></strong><span id="day"></span></div>
+<div class="row"><span id="cash"></span><span id="power"></span></div>
+</section>
+<div class="row bar"><span id="state">Autopilot off</span><button id="stop">■ Stop Autopilot</button></div>
+<p id="notice"></p>
+<div class="grid">
+<div>
+<section>
+<div id="modes" class="row"><button aria-pressed="true">Manual</button><button aria-pressed="false">AI Assist</button><button aria-pressed="false">Autopilot</button></div>
+<p id="help"></p>
+<div class="row fields">
+<label>US stock<input id="symbol" value="DEMO" autocomplete="off" maxlength="5" autocapitalize="characters"></label>
+<label id="units">Shares<input id="qty" type="number" inputmode="numeric" min="1" max="10" value="1"></label>
+</div>
+<div class="row" id="trade"><button id="buy">Review buy</button><button id="sell">Review sell</button></div>
+<button class="primary" hidden id="action"></button>
+<div id="review" hidden><h2 id="summary"></h2><p id="reason"></p><button class="primary" id="confirm"></button><button id="discard">Discard</button></div>
+</section>
+<p id="foot"></p>
+</div>
+<div>
+<section><h2>Open positions</h2><div id="positions"></div></section>
+<section><h2>Order history</h2><div id="orders"></div></section>
+</div></div>
+</div>
+</main>
+</body></html>
