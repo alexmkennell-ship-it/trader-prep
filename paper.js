@@ -48,23 +48,28 @@ function item(target,left,right,detail){
  line.append(title,value);box.append(line,note);$(target).append(box);return box;
 }
 function clearTicket(){ticket=null;hide('review')}
+const tradeAmount=()=>Number($('tradeAmount').value);
+const validAmount=()=>Number.isFinite(tradeAmount())&&tradeAmount()>=1&&tradeAmount()<=250&&Math.abs(tradeAmount()*100-Math.round(tradeAmount()*100))<1e-7;
 function controls(){
  const sim=!connected;
- const locked=busy||!view?.enabled||view?.warning||view?.auto||view?.pending;
+ const locked=busy||!view?.enabled||view?.warning||view?.auto||view?.pending||(connected&&view?.fractionalVersion!==1);
  $('symbol').readOnly=sim;
  $('stockPicker').disabled=sim||busy||!!view?.auto||!!view?.pending;
  $('symbol').disabled=busy||!!view?.auto||!!view?.pending;
- $('trade').hidden=mode!==0;$('units').hidden=mode!==0;$('action').hidden=mode===0;
+ $('trade').hidden=mode!==0;$('units').hidden=!sim||mode!==0;$('dollars').hidden=sim;$('sellAll').hidden=sim||mode!==0;$('action').hidden=mode===0;
+ $('tradeAmount').disabled=busy||!!view?.auto||!!view?.pending;
+ $('riskInfo').hidden=sim;
  $('action').textContent=mode===1?(sim?'See sample idea':'Ask AI for an idea'):(sim?'Start demo · 20 sec':'Start Autopilot · 30 min');
- for(const id of ['action','buy','sell','confirm'])$(id).disabled=!!locked||(connected&&!/^[A-Z]{1,5}$/.test(symbol()));
+ for(const id of ['action','buy','sell','confirm','sellAll'])$(id).disabled=!!locked||(connected&&(!/^[A-Z]{1,5}$/.test(symbol())||(!validAmount()&&id!=='sellAll')));
+ if(connected&&view?.fractionalVersion===1){const r=view.risk||{}; $('riskInfo').textContent='Desk buy attempts today: '+money(view.riskUsed)+' / '+money(r.dailyBuyMax)+' · Account loss from prior close: '+money(view.lossUsed)+' / '+money(r.dailyLossMax)+' entry threshold.';}else $('riskInfo').textContent='Fractional backend update required. Trading controls are locked until connected.';
  $('help').textContent=(sim?[
  'Fictional DEMO shares · '+money(local.price)+' each. Practice fills at the reviewed price.',
  'Sample only. A local rule suggests buying when flat and selling when held. No AI call.',
  'Practice a two-step round trip. Buys one fictional share then sells it on the next cycle. No AI call.'
  ]:[
- '1–10 whole shares. Day limit at the latest IEX ask or bid, up to $1,000 per buy. Fills may differ or remain open.',
- 'AI reviews recent IEX bars and the quote. Buy or sell ideas require your approval. Each request may incur API charges.',
- 'Requires an empty dedicated paper account. AI checks one stock every 5 minutes for 30 minutes, even after closing the app. Up to one buy and one sell, one share, $250 max entry. API charges may apply.'
+ 'Set a dollar amount ($1–$250) for eligible fractional stocks or ETFs. Day-limit orders may fill partially or remain open. Sell all reviews your available long position.',
+ 'AI reviews recent IEX bars and the quote, using your dollar budget for buys. A sell idea closes the available long position. Your approval is required.',
+ 'Requires an empty dedicated paper account. AI checks one eligible stock every 5 minutes for 30 minutes. Up to one buy within your dollar budget and one sell. API charges may apply.'
  ])[mode];
 }
 function draw(data){
@@ -73,7 +78,7 @@ function draw(data){
  $('asof').textContent=connected?stamp(Date.now()):'Session only';
  $('equity').textContent=money(data.equity);fmt($('day'),data.day);$('day').append(connected?' today':' session');
  $('cash').textContent='Cash '+money(data.cash);$('power').textContent='Buying power '+money(data.power);
- $('state').textContent=data.auto?'Active · '+data.auto.symbol+' until '+new Date(data.auto.until).toLocaleTimeString():'Autopilot off';
+ $('state').textContent=data.auto?'Active · '+data.auto.symbol+(data.auto.budget?' · '+money(data.auto.budget):'')+' until '+new Date(data.auto.until).toLocaleTimeString():'Autopilot off';
  $('notice').textContent=[data.warning,!data.enabled?'Locked. The Worker needs STOCKS mode and PAPER_EXECUTE set to YES.':'',data.pending?'Order unconfirmed. Check Alpaca before submitting again.':'',data.notice].filter(Boolean).join(' ');
  $('foot').textContent=connected?'Stop prevents new automated orders. It leaves submitted orders and positions in place. Closing this page clears your passcode.':'Practice uses an invented price path. Reloading resets this account. No orders reach Alpaca.';
  $('positions').textContent=data.positions?.length?'':data.warning?'Unavailable':'No open positions';
@@ -147,11 +152,12 @@ $('stockPicker').onchange=()=>{
 for(const [i,b] of Array.from($('modes').children).entries())b.onclick=()=>{
  if(busy)return;mode=i;clearTicket();say('');for(const el of $('modes').children)el.setAttribute('aria-pressed',el===b);controls();
 };
-for(const side of ['buy','sell'])$(side).onclick=()=>{clearTicket();perform('review',{symbol:symbol(),side,qty:Number($('qty').value)})};
+for(const side of ['buy','sell'])$(side).onclick=()=>{clearTicket();perform('review',connected?{symbol:symbol(),side,amount:tradeAmount()}:{symbol:symbol(),side,qty:Number($('qty').value)})};
+$('sellAll').onclick=()=>{clearTicket();perform('review',{symbol:symbol(),side:'sell',amount:25,sellAll:true})};
 $('action').onclick=()=>{
  clearTicket();
- if(mode===1)return perform('assist',{symbol:symbol()});
- if(confirm(connected?'Allow automated Alpaca PAPER orders for '+symbol()+' for 30 minutes? Up to one $250 buy and one sell. Stops do not close positions.':'Start the fictional two-order demo?'))perform('start',{symbol:symbol(),confirm:true});
+ if(mode===1)return perform('assist',connected?{symbol:symbol(),amount:tradeAmount()}:{symbol:symbol()});
+ if(confirm(connected?'Allow automated Alpaca PAPER orders for '+symbol()+' for 30 minutes? Up to one '+money(tradeAmount())+' buy and one sell. Stops do not close positions.':'Start the fictional two-order demo?'))perform('start',connected?{symbol:symbol(),confirm:true,amount:tradeAmount()}:{symbol:symbol(),confirm:true});
 };
 $('confirm').onclick=()=>{
  if(!ticket||busy)return;const t=ticket;clearTicket();
@@ -159,6 +165,7 @@ $('confirm').onclick=()=>{
  perform('confirm',connected?{id:t.id}:{ticket:t});
 };
 $('symbol').oninput=()=>{clearTicket();controls()};
+$('tradeAmount').oninput=()=>{clearTicket();controls()};
 $('qty').oninput=$('discard').onclick=clearTicket;
 $('stop').onclick=()=>perform('stop');
 let last=0;
