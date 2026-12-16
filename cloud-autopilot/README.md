@@ -1,6 +1,6 @@
 # Cloudflare Autopilot deployment
 
-This is an isolated private Worker, not a modification to the public TraderPrep site. Uses a single SQLite-backed Durable Object for state and a 120-day private journal, plus a weekday once-per-minute UTC Cron Trigger. No public HTTP endpoint or preview URL. The first deployment uses CHECK mode; it will never submit orders in that mode. The Cloudflare Free plan supports SQLite Durable Objects, subject to its current quotas. Provider API usage and OPRA subscriptions may cost money.
+This is an isolated private Worker, not a modification to the public TraderPrep site. Uses a single SQLite-backed Durable Object for state and a 120-day private journal, plus a weekday once-per-minute UTC Cron Trigger. The stock desk exposes a bearer-protected route on workers.dev. Preview URLs remain disabled. The first deployment uses CHECK mode; it will never submit orders in that mode. The Cloudflare Free plan supports SQLite Durable Objects, subject to its current quotas. Provider API usage and OPRA subscriptions may cost money.
 
 ## Deploy from a Windows terminal with Git and Node.js 22+
 
@@ -44,3 +44,15 @@ Validation: seven stubbed runtime/configuration checks passed before commit. Act
 ## Git-connected dashboard deployment
 
 For the separate trader-prep-autopilot Worker, set production branch to autopilot-paper-lab, root directory to cloud-autopilot, build command empty and deploy command to npx wrangler@4 deploy. Do not point it at the repo root or select static assets. Disable preview builds. Keep the existing trader-prep site unchanged.
+
+## Paper Trading stock desk
+
+The authenticated POST /desk route on workers.dev is for the TraderPrep app only. Other routes return 404. Cron and the original options runner remain separate from browser requests. CHECK and NO are the deployed defaults. Production secrets must be encrypted. Revoke or rotate credentials previously stored in plaintext. Never paste provider keys into the app.
+
+1. Set ALPACA_PAPER_KEY and ALPACA_PAPER_SECRET for a dedicated simulated account. Set OPENAI_API_KEY for AI features. Set PAPER_DESK_TOKEN to a unique random password of 32–200 ASCII characters (use a password manager). This bearer credential grants full access to the desk. Use only on trusted devices. The app holds it in memory.
+2. Open Paper Trading → Alpaca Paper on the main TraderPrep site. Verify equity and positions in locked mode. Check Cloudflare logs for connectivity_passed if running the options connectivity test.
+3. To permit stock paper tickets, explicitly set RUN_MODE to STOCKS and PAPER_EXECUTE to YES in production runtime settings and deploy together. A Git build can reset these to the locked defaults. Never select PAPER for stocks. PAPER is the separate legacy options runner.
+4. For automatic sessions add ALPACA_PAPER_ACCOUNT_ID matching the dedicated paper account UUID. Start from flat with no open orders. Start requires an explicit in-app confirmation and permits at most two submissions over 30 minutes. Each check can cost OpenAI credits. Stop blocks new automated submissions, it does not cancel in-flight orders or flatten positions. Review outstanding orders directly at Alpaca after interruption. If a submit is ambiguous the desk blocks additional trades pending reconciliation against recent account orders. Do not retry blindly.
+5. Set PAPER_EXECUTE to NO to lock orders. Stop sessions before changing configuration. No live order URL is implemented.
+
+Practice runs entirely in the browser on fictional prices with deterministic demo decisions. It resets on reload. For local verification run node --test cloud-autopilot/desk.test.mjs.
