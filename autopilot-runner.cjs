@@ -73,6 +73,14 @@ async function main(){
  const result=await request(PAPER,"/v2/orders",{method:"POST",body:{symbol:c.symbol,type:"limit",time_in_force:"day",client_order_id,...intent,limit_price:String(intent.limit_price)}});
  log("paper_order",{id:result.id,client_order_id,status:result.status});state.pending=null;save();
  }
+ if(process.argv.includes("--check")){
+ const account=await request(PAPER,"/v2/account");if(c.accountId&&account.id!==c.accountId)throw Error("Paper account mismatch");
+ const contract=await request(PAPER,"/v2/options/contracts/"+encodeURIComponent(c.symbol));
+ const market=await request(DATA,"/v1beta1/options/snapshots?symbols="+encodeURIComponent(c.symbol)+"&feed="+c.feed);
+ if(!market.snapshots?.[c.symbol]?.latestQuote)throw Error("Market data check did not return a quote");
+ const g=await grade({sampledVolume:0,buyShare:0,classifiedShare:0,openInterest:0,spread:0.1,samples:0,source:"synthetic connectivity check only"});
+ log("connectivity_check",{paperAccount:"authenticated",contract:contract.symbol,marketData:"quote received; freshness not verified",ai:"structured output received",syntheticGrade:g});return;
+ }
  log("runner_started",{executionEnabled:c.execute,model:c.model});
  do{if(state.pending){log("manual_reconcile_required",{client_order_id:state.pending.client_order_id});break}try{await tick()}catch(e){log("error",{message:e.message});if(state.pending)break}if(process.argv.includes("--once"))break;await new Promise(r=>setTimeout(r,10000))}while(true)
 }
