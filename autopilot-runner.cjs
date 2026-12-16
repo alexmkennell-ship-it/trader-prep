@@ -42,7 +42,7 @@ async function main(){
  const clock=await request(PAPER,"/v2/clock");if(!clock.is_open){log("market_closed");return}
  const now=Date.now(),minutesLeft=(Date.parse(clock.next_close)-now)/60000;if(!Number.isFinite(minutesLeft)||minutesLeft<=0)throw Error("Invalid market clock");
  const day=new Intl.DateTimeFormat("en-CA",{timeZone:"America/New_York",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
- if(state.day!==day){state.day=day;state.entries=0;state.samples=[];state.seen=[];state.previous=null;save()}
+ if(state.day!==day){state.day=day;state.entries=0;state.samples=[];state.seen=[];state.previous=null;state.lastGradeAt=0;save()}
  const contract=await request(PAPER,"/v2/options/contracts/"+encodeURIComponent(c.symbol));
  const data=await request(DATA,"/v1beta1/options/snapshots?symbols="+encodeURIComponent(c.symbol)+"&feed="+c.feed);
  if(data.next_page_token)throw Error("Incomplete snapshot response");
@@ -50,20 +50,21 @@ async function main(){
  const identity=JSON.stringify([t.t,t.p,t.s,t.x,t.c]),tradeAge=now-Date.parse(t.t);
  state.samples=state.samples.filter(s=>now-s.observed<=300000);
  if(!state.seen.includes(identity)&&Number.isFinite(tradeAge)&&tradeAge>=0&&tradeAge<=300000&&Number.isInteger(t.s)&&t.s>0){
- state.samples.push({size:t.s,side:classify(t,state.previous),observed:now});state.seen.push(identity);state.seen=state.seen.slice(-1000)
+ state.samples.push({size:t.s,side:classify(t,state.previous),observed:Date.parse(t.t)});state.seen.push(identity);state.seen=state.seen.slice(-1000)
  }
  state.previous=q;save();
- const oi=Number(contract.open_interest);if(!Number.isFinite(oi)||oi<=0)throw Error("Missing usable open interest");
+ const oi=Number(contract.open_interest)||0;
  const f=features(state.samples,q,oi),signal=c.feed==="opra"&&fresh(q)&&qualifies(f);let g=null;
- if(signal){try{g=await grade({...f,feed:c.feed,openInterestDate:contract.open_interest_date});}catch(e){log("grade_error",{message:e.message})}}
+ if(signal&&now-(state.lastGradeAt||0)>=60000){state.lastGradeAt=now;save();try{g=await grade({...f,feed:c.feed,openInterestDate:contract.open_interest_date});}catch(e){log("grade_error",{message:e.message})}}
  log("observation",{quote:q,features:f,ruleSignal:signal,grade:g,model:c.model,source:"sampled snapshots; not complete OPRA flow",executionEnabled:c.execute});
  if(!c.execute)return;
  const account=await request(PAPER,"/v2/account");if(account.id!==c.accountId)throw Error("Paper account mismatch");
  const positions=await request(PAPER,"/v2/positions"),orders=await request(PAPER,"/v2/orders?status=open&limit=500");
+ log("paper_account",{equity:account.equity,cash:account.cash,positions:positions.map(p=>({symbol:p.symbol,qty:p.qty,avgEntry:p.avg_entry_price,unrealizedPnl:p.unrealized_pl})),orders:orders.map(o=>({id:o.id,status:o.status,side:o.side,filledQty:o.filled_qty}))});
  if(positions.some(p=>p.symbol!==c.symbol)||orders.some(o=>o.symbol!==c.symbol))throw Error("Dedicated paper account has unrelated exposure");
  const latest=await request(DATA,"/v1beta1/options/quotes/latest?symbols="+encodeURIComponent(c.symbol)+"&feed=opra");
  const quote=latest.quotes?.[c.symbol];
- const intent=orderIntent({positions,orders,quote,account,contract,grade:g?.grade,signal,minutesLeft,budget:250,entriesToday:state.entries});
+ const intent=orderIntent({positions,orders,quote,account,contract,grade:g?.grade,signal:signal&&Date.now()-now<=45000,minutesLeft:(Date.parse(clock.next_close)-Date.now())/60000,budget:250,entriesToday:state.entries});
  if(!intent)return;
  const client_order_id="tp-"+crypto.createHash("sha256").update(c.symbol+":"+day+":"+state.entries+":"+intent.side+":"+quote.t).digest("hex").slice(0,32);
  // Persist intent before network call. Never automatically retry an uncertain submission.
@@ -73,7 +74,7 @@ async function main(){
  log("paper_order",{id:result.id,client_order_id,status:result.status});state.pending=null;save();
  }
  log("runner_started",{executionEnabled:c.execute,model:c.model});
- do{if(state.pending){log("manual_reconcile_required",{client_order_id:state.pending.client_order_id});break}try{await tick()}catch(e){log("error",{message:e.message});if(state.pending)break}if(process.argv.includes("--once"))break;await new Promise(r=>setTimeout(r,60000))}while(true)
+ do{if(state.pending){log("manual_reconcile_required",{client_order_id:state.pending.client_order_id});break}try{await tick()}catch(e){log("error",{message:e.message});if(state.pending)break}if(process.argv.includes("--once"))break;await new Promise(r=>setTimeout(r,10000))}while(true)
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1});
 module.exports={fresh,features,qualifies,classify,orderIntent,parseGrade,config};
