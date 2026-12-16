@@ -38,8 +38,8 @@ export default {
  async fetch(){return new Response("Not found",{status:404})}
 };
 export class Autopilot extends DurableObject {
- constructor(ctx,env){super(ctx,env);this.running=false;this.db=ctx.storage.sql;this.db.exec("CREATE TABLE IF NOT EXISTS journal (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, event TEXT NOT NULL, payload TEXT NOT NULL)")}
- log(event,data={}){this.db.exec("INSERT INTO journal (ts,event,payload) VALUES (?,?,?)",Date.now(),event,JSON.stringify(data));console.log("Autopilot:",event)}
+ constructor(ctx,env){super(ctx,env);this.running=false;this.db=ctx.storage.sql;this.db.exec("CREATE TABLE IF NOT EXISTS journal (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, event TEXT NOT NULL, payload TEXT NOT NULL)");this.db.exec("CREATE INDEX IF NOT EXISTS journal_ts ON journal(ts)")}
+ log(event,data={}){this.db.exec("INSERT INTO journal (ts,event,payload) VALUES (?,?,?)",Date.now(),event,JSON.stringify(data));console.log("Autopilot:",event,event==="error"?String(data.message).slice(0,180):"")}
  async fetch(req){
   if(req.method!=="POST"||new URL(req.url).pathname!=="/tick")return json({error:"not found"},404);
   if(this.running)return json({status:"busy"});
@@ -53,6 +53,8 @@ export class Autopilot extends DurableObject {
   const save=()=>store.put("state",s);
   if(c.mode==="CHECK"){
    if(s.checkPassed)return;
+   if(Date.now()-(s.lastCheckAttempt||0)<900000)return;
+   s.lastCheckAttempt=Date.now();await save();
    const account=await api(env,PAPER,"/v2/account");
    const chain=await api(env,DATA,"/v1beta1/options/snapshots/SPY?feed="+c.feed+"&limit=1");
    if(!account.id||!Object.values(chain.snapshots||{}).some(x=>x.latestQuote))throw Error("Connectivity check missing account or option quote");
@@ -81,7 +83,7 @@ export class Autopilot extends DurableObject {
   if(signal){try{g=await grade(env,c,{...f,feed:c.feed,openInterestDate:contract.open_interest_date})}catch(e){this.log("grade_error",{message:e.message})}}
   this.log("observation",{symbol:c.symbol,feed:c.feed,quote:q,features:f,ruleSignal:signal,grade:g,model:c.model,source:"sparse sampled snapshots; not complete options flow"});
   // Retain 120 calendar days of private observations.
-  this.db.exec("DELETE FROM journal WHERE ts < ?",Date.now()-120*86400000);
+  if(s.lastPruneDay!==day){this.db.exec("DELETE FROM journal WHERE ts < ?",Date.now()-120*86400000);s.lastPruneDay=day;await save()}
   if(c.mode!=="PAPER")return;
   const account=await api(env,PAPER,"/v2/account");
   if(account.id!==env.ALPACA_PAPER_ACCOUNT_ID)throw Error("Dedicated paper account mismatch");
