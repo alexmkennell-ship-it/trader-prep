@@ -24,7 +24,7 @@ async function api(env,path,body,method=body?'POST':'GET'){
  const ai=path==='/v1/responses';
  const base=ai?'https://api.openai.com':path.startsWith('/v2/stocks/')?data:paper;
  const headers=ai?{Authorization:'Bearer '+env.OPENAI_API_KEY}:{'APCA-API-KEY-ID':env.ALPACA_PAPER_KEY,'APCA-API-SECRET-KEY':env.ALPACA_PAPER_SECRET};
- const r=await fetch(base+path,{headers:{...headers,'Content-Type':'application/json'},redirect:'error',method,body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(10000)});
+ const r=await fetch(base+path,{headers:{...headers,'Content-Type':'application/json'},redirect:'manual',method,body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(10000)});
  requireThat(r.ok,(ai?'OpenAI':base===paper?'Alpaca paper':'Alpaca data')+' returned '+r.status+'. Check credentials, permissions and orders.');
  return r.status===204?null:r.json();
 }

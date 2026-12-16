@@ -70,3 +70,15 @@ test('emergency stop while AI is working suppresses submission',async()=>{
  const work=send('tick');await new Promise(r=>setImmediate(r));await send('stop');release();await work;
  assert.equal(calls.length,0);assert.ok(!(await send('status')).auto);
 });
+test('provider redirects are rejected without following the Location header',async()=>{
+ const {send}=setup();
+ let hits=0;
+ global.fetch=async(url,opt)=>{
+  assert.equal(opt.redirect,'manual');
+  hits++;
+  return new Response(null,{status:302,headers:{Location:'https://example.invalid/'}});
+ };
+ const result=await send('review');
+ assert.match(result.error,/302/);
+ assert.equal(hits,6);
+});

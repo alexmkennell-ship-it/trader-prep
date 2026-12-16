@@ -28,7 +28,7 @@ function settings(env){
 }
 async function api(env,base,route,body){
  const headers=base===AI?{Authorization:"Bearer "+env.OPENAI_API_KEY}:{"APCA-API-KEY-ID":env.ALPACA_PAPER_KEY,"APCA-API-SECRET-KEY":env.ALPACA_PAPER_SECRET};
- const r=await fetch(base+route,{method:body===undefined?"GET":"POST",headers:{...headers,"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body),redirect:"error",signal:AbortSignal.timeout(12000)});
+ const r=await fetch(base+route,{method:body===undefined?"GET":"POST",headers:{...headers,"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body),redirect:"manual",signal:AbortSignal.timeout(12000)});
  if(!r.ok)throw Error(new URL(base).hostname+" HTTP "+r.status);return r.json();
 }
 async function grade(env,c,f){
@@ -56,8 +56,8 @@ export class Autopilot extends DurableObject {
   const save=()=>store.put("state",s);
   if(c.mode==="CHECK"){
    if(s.checkPassed)return;
-   if(Date.now()-(s.lastCheckAttempt||0)<900000)return;
-   s.lastCheckAttempt=Date.now();await save();
+   if(Date.now()-(s.lastCheckAttemptV2||0)<900000)return;
+   s.lastCheckAttemptV2=Date.now();await save();
    const account=await api(env,PAPER,"/v2/account");
    const chain=await api(env,DATA,"/v1beta1/options/snapshots/SPY?feed="+c.feed+"&limit=1");
    if(!account.id||!Object.values(chain.snapshots||{}).some(x=>x.latestQuote))throw Error("Connectivity check missing account or option quote");
