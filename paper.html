@@ -40,7 +40,11 @@
 <div id="modes" class="row"><button aria-pressed="true">Manual</button><button aria-pressed="false">AI Assist</button><button aria-pressed="false">Autopilot</button></div>
 <p id="help"></p>
 <div class="row fields">
-<label>US stock<input id="symbol" value="DEMO" autocomplete="off" maxlength="5" autocapitalize="characters"></label>
+<div class="symbol-field"><label for="stockPicker">Stock / ETF</label><select id="stockPicker"><option value="" disabled>Choose a stock or ETF</option><option value="DEMO" hidden selected>DEMO — Practice only</option>
+<optgroup label="Major US stocks"><option value="AAPL">AAPL — Apple</option><option value="AMZN">AMZN — Amazon</option><option value="AMD">AMD — AMD</option><option value="GOOGL">GOOGL — Alphabet</option><option value="META">META — Meta</option><option value="MSFT">MSFT — Microsoft</option><option value="NVDA">NVDA — NVIDIA</option><option value="TSLA">TSLA — Tesla</option></optgroup>
+<optgroup label="Other widely traded stocks"><option value="BAC">BAC — Bank of America</option><option value="COIN">COIN — Coinbase</option><option value="F">F — Ford</option><option value="JPM">JPM — JPMorgan</option><option value="PLTR">PLTR — Palantir</option><option value="SOFI">SOFI — SoFi</option><option value="WMT">WMT — Walmart</option></optgroup>
+<optgroup label="Index and sector ETFs"><option value="DIA">DIA — Dow Jones</option><option value="GLD">GLD — Gold</option><option value="IWM">IWM — Russell 2000</option><option value="QQQ">QQQ — Nasdaq-100</option><option value="SPY">SPY — S&amp;P 500</option><option value="TLT">TLT — Long Treasury bonds</option><option value="USO">USO — Crude oil</option><option value="VTI">VTI — Total US market</option><option value="XLE">XLE — Energy</option><option value="XLK">XLK — Technology</option></optgroup>
+<option value="CUSTOM">Other ticker…</option></select><label id="customTicker" hidden>Custom ticker<input id="symbol" value="DEMO" autocomplete="off" maxlength="5" autocapitalize="characters" spellcheck="false" placeholder="e.g. CAT"></label></div>
 <label id="units">Shares<input id="qty" type="number" inputmode="numeric" min="1" max="10" value="1"></label>
 </div>
 <div class="row" id="trade"><button id="buy">Review buy</button><button id="sell">Review sell</button></div>
