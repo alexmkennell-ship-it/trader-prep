@@ -1,0 +1,26 @@
+name = "traderprep-autopilot"
+main = "worker.mjs"
+compatibility_date = "2026-12-16"
+workers_dev = false
+preview_urls = false
+
+[vars]
+RUN_MODE = "CHECK"
+OPTION_FEED = "indicative"
+OPTION_SYMBOL = ""
+PAPER_EXECUTE = "NO"
+OPENAI_MODEL = "gpt-4o-mini"
+
+[triggers]
+crons = ["* * * * 1-5"]
+
+[observability]
+enabled = true
+
+[[durable_objects.bindings]]
+name = "AUTOPILOT"
+class_name = "Autopilot"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Autopilot"]
