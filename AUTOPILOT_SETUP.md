@@ -20,10 +20,11 @@ $env:OPTION_SYMBOL = Read-Host 'Exact OCC option symbol'
 $env:OPTION_FEED = 'indicative'
 $env:PAPER_EXECUTE = 'NO'
 node --test test/*.test.js
+node autopilot-runner.cjs --check
 node autopilot-runner.cjs --once
 node autopilot-runner.cjs
 ```
-The last command runs in the foreground with automatic polling; keep the computer awake, stop with Ctrl+C. No cloud job is deployed or configured. Running outside market hours logs market_closed and does not test data or AI connectivity. With an OPRA subscription, set OPTION_FEED=opra and retain PAPER_EXECUTE=NO first. Inspect several sessions of logs before enabling paper submission. The default model is gpt-4o-mini; OPENAI_MODEL can override it.
+The --check command authenticates to the paper endpoint, retrieves a quote and calls the AI with synthetic features without placing any orders. The last command runs in the foreground with automatic polling; keep the computer awake, stop with Ctrl+C. No cloud job is deployed or configured. Running outside market hours logs market_closed and does not test data or AI connectivity. With an OPRA subscription, set OPTION_FEED=opra and retain PAPER_EXECUTE=NO first. Inspect several sessions of logs before enabling paper submission. The default model is gpt-4o-mini; OPENAI_MODEL can override it.
 
 ## Optional paper broker execution
 
