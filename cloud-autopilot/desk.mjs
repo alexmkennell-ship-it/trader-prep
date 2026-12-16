@@ -46,10 +46,15 @@ function price(q,side){
  requireThat(age>=0&&age<60000&&Number.isFinite(q.ap)&&Number.isFinite(q.bp)&&q.bp>=1&&q.ap>=q.bp&&q.ap/q.bp<=1.02,'Quote unavailable, stale or spread exceeds 2%.');
  return Number((side==='buy'?q.ap:q.bp).toFixed(2));
 }
-async function account(env){
+async function readPaperAccount(env){
  requireThat(env.ALPACA_PAPER_KEY&&env.ALPACA_PAPER_SECRET,'Missing Alpaca paper credentials.');
  const a=await api(env,'/v2/account');
- requireThat(a.id&&a.status==='ACTIVE'&&!a.trading_blocked&&!a.account_blocked,'Paper account unavailable.');
+ requireThat(typeof a.id==='string'&&uuid.test(a.id),'Paper account UUID unavailable.');
+ return a;
+}
+async function account(env){
+ const a=await readPaperAccount(env);
+ requireThat(a.status==='ACTIVE'&&!a.trading_blocked&&!a.account_blocked,'Paper account unavailable.');
  if(env.ALPACA_PAPER_ACCOUNT_ID)requireThat(a.id===env.ALPACA_PAPER_ACCOUNT_ID,'Paper account mismatch.');
  return a;
 }
@@ -119,7 +124,12 @@ async function run(obj,body,tick){
   const meta={fractionalVersion:1,risk,enabled:enabled(env),auto:active(s)?s.auto:null,notes:s.notes,pending:s.pending,notice:s.notice};
   if(meta.auto)meta.auto={symbol:s.auto.symbol,until:s.auto.until,count:s.auto.count,budget:s.auto.budget??25};
   try{
-   const [a,positions,orders]=await Promise.all([account(env),api(env,'/v2/positions'),api(env,'/v2/orders?status=all&limit=50')]);
+   const a=await readPaperAccount(env);
+   meta.paperAccountId=a.id;
+   meta.accountIdStatus=!env.ALPACA_PAPER_ACCOUNT_ID?'missing':env.ALPACA_PAPER_ACCOUNT_ID===a.id?'matched':'mismatch';
+   if(meta.accountIdStatus==='mismatch')return {fractionalVersion:1,risk,enabled:false,paperAccountId:a.id,accountIdStatus:'mismatch',warning:'Paper account mismatch. Copy the authenticated UUID below into Cloudflare.'};
+   requireThat(a.status==='ACTIVE'&&!a.trading_blocked&&!a.account_blocked,'Paper account unavailable.');
+   const [positions,orders]=await Promise.all([api(env,'/v2/positions'),api(env,'/v2/orders?status=all&limit=50')]);
    const list=orders.map(o=>({symbol:o.symbol,side:o.side,qty:o.qty,filled:o.filled_qty,price:o.filled_avg_price||o.limit_price,status:o.status,at:Date.parse(o.created_at),id:o.id,client_order_id:o.client_order_id}));
    if(s.pending&&list.some(o=>o.client_order_id===s.pending)){s.pending=null;meta.pending=null;await save()}
    return {...meta,riskUsed:daily(s,a).attempted,lossUsed:Number.isFinite(+a.equity)&&Number.isFinite(+a.last_equity)?Math.max(0,+a.last_equity-+a.equity):null,equity:a.equity,cash:a.cash,power:a.buying_power,day:a.equity-a.last_equity,positions:positions.map(p=>({symbol:p.symbol,qty:p.qty,entry:p.avg_entry_price,last:p.current_price,pnl:p.unrealized_pl})),orders:list};
