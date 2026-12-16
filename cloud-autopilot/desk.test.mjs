@@ -4,7 +4,7 @@ import {handle,route} from './desk.mjs';
 function setup(){
  const env={RUN_MODE:'STOCKS',PAPER_EXECUTE:'YES',ALPACA_PAPER_KEY:'stub',ALPACA_PAPER_SECRET:'stub',OPENAI_API_KEY:'stub',ALPACA_PAPER_ACCOUNT_ID:'sandbox'};
  const obj={env,ctx:{storage:{async get(){},async put(){}}}};
- const calls=[],data={orders:[],positions:[],age:0,price:42};
+ const calls=[],data={orders:[],positions:[],age:0,price:42,fractionable:true,equity:2000,lastEquity:2000};
  global.fetch=async(url,opt)=>{
   const path=new URL(url).pathname;
   assert.ok(['paper-api.alpaca.markets','data.alpaca.markets','api.openai.com'].includes(new URL(url).hostname));
@@ -16,9 +16,9 @@ function setup(){
   if(path==='/v1/responses'&&data.block)await data.block;
   const now=new Date(Date.now()-data.age).toISOString();
   const results={
-   '/v2/account':{status:'ACTIVE',id:'sandbox',cash:2000,buying_power:2000},
+   '/v2/account':{status:'ACTIVE',id:'sandbox',cash:2000,buying_power:2000,equity:data.equity,last_equity:data.lastEquity},
    '/v2/clock':{is_open:true,next_close:new Date(Date.now()+3600000)},
-   '/v2/assets/ABC':{symbol:'ABC',class:'us_equity',status:'active',tradable:true},
+   '/v2/assets/ABC':{symbol:'ABC',class:'us_equity',status:'active',tradable:true,fractionable:data.fractionable},
    '/v2/stocks/ABC/quotes/latest':{quote:{ap:data.price,bp:data.price-.01,t:now}},
    '/v2/orders':data.orders,'/v2/positions':data.positions,
    '/v2/stocks/ABC/bars':{bars:Array(5).fill({t:now,c:42,v:22})},
@@ -81,4 +81,35 @@ test('provider redirects are rejected without following the Location header',asy
  const result=await send('review');
  assert.match(result.error,/302/);
  assert.equal(hits,6);
+});
+
+test('dollar tickets buy fractional quantities under budget at high share prices',async()=>{
+ const {send,calls,data}=setup();data.price=400;
+ const {ticket}=await send('review',{amount:25});
+ assert.equal(ticket.qty,0.0625);assert.equal(ticket.limit,400);
+ await send('confirm',{id:ticket.id});assert.equal(calls[0].qty,'0.0625');assert.equal(calls[0].time_in_force,'day');
+});
+test('fractional eligibility and budget are checked server-side',async()=>{
+ const {send,data}=setup();data.fractionable=false;
+ assert.match((await send('review',{amount:25})).error,/not eligible/);
+ data.fractionable=true;
+ for(const amount of [0,251,-1,12.345,'25'])assert.ok((await send('review',{amount})).error);
+});
+test('daily attempted-buy cap includes previous submissions',async()=>{
+ const {send,calls,data}=setup();data.price=400;
+ let r=await send('review',{amount:200});await send('confirm',{id:r.ticket.id});
+ assert.match((await send('review',{amount:51})).error,/Daily buy cap/);
+ assert.equal(calls.length,1);
+});
+test('daily loss gate blocks buys but allows closing a fractional long',async()=>{
+ const {send,data,calls}=setup();data.price=400;data.equity=1975;
+ assert.match((await send('review',{amount:25})).error,/Daily loss threshold/);
+ data.positions=[{symbol:'ABC',side:'long',qty:'0.0625',qty_available:'0.0625'}];
+ const {ticket}=await send('review',{amount:25,side:'sell',sellAll:true});
+ assert.equal(ticket.qty,0.0625);await send('confirm',{id:ticket.id});assert.equal(calls[0].side,'sell');
+});
+test('Autopilot accepts high-price eligible ticker using dollar cap',async()=>{
+ const {send,data,calls}=setup();data.price=400;
+ assert.ok((await send('start',{confirm:true,amount:25})).message);
+ await send('tick');assert.equal(calls[0].qty,'0.0625');
 });
