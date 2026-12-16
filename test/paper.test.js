@@ -13,3 +13,5 @@ test('stock picker includes stocks, index ETFs, custom ticker and practice-only 
  for(const ticker of ['AAPL','NVDA','SPY','QQQ','IWM','DIA','CUSTOM','DEMO']) assert.ok(html.includes('value="'+ticker+'"'));
  assert.ok(html.includes('id="stockPicker"')&&html.includes('id="customTicker" hidden'));
 });
+
+test('fractional desk exposes dollar sizing and full-position review',()=>{const html=fs.readFileSync('paper.html','utf8'),js=fs.readFileSync('paper.js','utf8');assert.match(html,/id="tradeAmount"[^>]*value="25"/);assert.match(html,/id="sellAll"/);assert.match(js,/fractionalVersion!==1/);assert.match(js,/amount:tradeAmount\(\)/);});
