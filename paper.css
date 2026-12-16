@@ -43,3 +43,5 @@ details{overflow-wrap:anywhere;margin:16px 0}summary{color:#ceb3ff;cursor:pointe
 .symbol-field{flex:2;min-width:0}.symbol-field label{display:block}.symbol-field select{display:block;width:100%;min-height:44px;font:inherit;font-size:16px;border:1px solid var(--line);border-radius:12px;background:#14141d;color:#f9f6ff;padding:9px 12px;margin:5px 0 16px}.symbol-field select:disabled{opacity:.55}.fields{align-items:flex-start}.fields #units{min-width:76px;max-width:110px}
 
 .fields #dollars{min-width:105px;max-width:140px}#sellAll{width:100%;margin-top:8px}#riskInfo{font-size:12px;color:var(--soft);margin:12px 0;line-height:1.5}
+
+.account-id-row{align-items:center;flex-wrap:nowrap}.account-id-row input{min-width:0;flex:1;margin:5px 0;text-transform:none;font-family:monospace;font-size:14px}.account-id-row button{flex-shrink:0;white-space:nowrap}#copyAccountStatus{color:var(--mint)}

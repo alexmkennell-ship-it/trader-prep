@@ -15,3 +15,5 @@ test('stock picker includes stocks, index ETFs, custom ticker and practice-only 
 });
 
 test('fractional desk exposes dollar sizing and full-position review',()=>{const html=fs.readFileSync('paper.html','utf8'),js=fs.readFileSync('paper.js','utf8');assert.match(html,/id="tradeAmount"[^>]*value="25"/);assert.match(html,/id="sellAll"/);assert.match(js,/fractionalVersion!==1/);assert.match(js,/amount:tradeAmount\(\)/);});
+
+test('account UUID display is read-only and authenticated-only',()=>{const html=fs.readFileSync('paper.html','utf8'),js=fs.readFileSync('paper.js','utf8');assert.match(html,/id="paperAccountInfo" hidden/);assert.match(html,/id="paperAccountId"[^>]*readonly/);assert.match(js,/connected&&typeof data\?\.paperAccountId/);assert.match(js,/navigator\.clipboard\.writeText\(id\)/);});

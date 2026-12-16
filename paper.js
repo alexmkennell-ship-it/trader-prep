@@ -72,14 +72,27 @@ function controls(){
  'Requires an empty dedicated paper account. AI checks one eligible stock every 5 minutes for 30 minutes. Up to one buy within your dollar budget and one sell. API charges may apply.'
  ])[mode];
 }
+function showAccountInfo(data){
+ const id=connected&&typeof data?.paperAccountId==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(data.paperAccountId)?data.paperAccountId:'';
+ $('paperAccountId').value=id;
+ $('paperAccountInfo').hidden=!id;
+ $('copyAccountStatus').textContent='';
+ $('accountMatch').textContent=data?.accountIdStatus==='matched'?'Configured UUID matches.':data?.accountIdStatus==='mismatch'?'Configured UUID does not match. Trading stays locked.':'Account UUID is not configured for Autopilot.';
+}
+$('copyAccountId').onclick=async()=>{
+ const field=$('paperAccountId'),id=field.value;
+ if(!connected||!id||$('paperAccountInfo').hidden)return;
+ try{await navigator.clipboard.writeText(id);$('copyAccountStatus').textContent='UUID copied.';}
+ catch{field.focus();field.select();field.setSelectionRange(0,id.length);$('copyAccountStatus').textContent='UUID selected. Use your device’s Copy command.';}
+};
 function draw(data){
- view=data;
+ view=data;showAccountInfo(data);
  $('label').textContent=connected?'Alpaca • Paper equity':'Practice • Fictional equity';
  $('asof').textContent=connected?stamp(Date.now()):'Session only';
  $('equity').textContent=money(data.equity);fmt($('day'),data.day);$('day').append(connected?' today':' session');
  $('cash').textContent='Cash '+money(data.cash);$('power').textContent='Buying power '+money(data.power);
  $('state').textContent=data.auto?'Active · '+data.auto.symbol+(data.auto.budget?' · '+money(data.auto.budget):'')+' until '+new Date(data.auto.until).toLocaleTimeString():'Autopilot off';
- $('notice').textContent=[data.warning,!data.enabled?'Locked. The Worker needs STOCKS mode and PAPER_EXECUTE set to YES.':'',data.pending?'Order unconfirmed. Check Alpaca before submitting again.':'',data.notice].filter(Boolean).join(' ');
+ $('notice').textContent=[data.warning,!data.enabled&&data.accountIdStatus!=='mismatch'?'Locked. The Worker needs STOCKS mode and PAPER_EXECUTE set to YES.':'',data.pending?'Order unconfirmed. Check Alpaca before submitting again.':'',data.notice].filter(Boolean).join(' ');
  $('foot').textContent=connected?'Stop prevents new automated orders. It leaves submitted orders and positions in place. Closing this page clears your passcode.':'Practice uses an invented price path. Reloading resets this account. No orders reach Alpaca.';
  $('positions').textContent=data.positions?.length?'':data.warning?'Unavailable':'No open positions';
  for(const p of data.positions||[])item('positions',p.qty+' × '+p.symbol,money(p.pnl)+' open','Entry '+money(p.entry)+' · Last '+money(p.last));
@@ -129,7 +142,7 @@ async function perform(action,params={}){
 }
 function change(remote){
  if(busy||view?.auto){say('Stop Autopilot or wait for the current request first.');return}
- version++;ready=false;connected=remote;token='';view=null;clearTicket();say('');local.auto=null;
+ version++;ready=false;connected=remote;token='';view=null;showAccountInfo(null);clearTicket();say('');local.auto=null;
  $('practice').setAttribute('aria-pressed',!remote);$('connect').setAttribute('aria-pressed',remote);
  $('stockPicker').value=remote?'':'DEMO';$('symbol').value=remote?'':'DEMO';hide('customTicker');$('pass').value='';
  if(remote){hide('desk');show('login');$('pass').focus()}else refresh();
