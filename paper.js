@@ -52,9 +52,11 @@ function controls(){
  const sim=!connected;
  const locked=busy||!view?.enabled||view?.warning||view?.auto||view?.pending;
  $('symbol').readOnly=sim;
+ $('stockPicker').disabled=sim||busy||!!view?.auto||!!view?.pending;
+ $('symbol').disabled=busy||!!view?.auto||!!view?.pending;
  $('trade').hidden=mode!==0;$('units').hidden=mode!==0;$('action').hidden=mode===0;
  $('action').textContent=mode===1?(sim?'See sample idea':'Ask AI for an idea'):(sim?'Start demo · 20 sec':'Start Autopilot · 30 min');
- for(const id of ['action','buy','sell','confirm'])$(id).disabled=!!locked;
+ for(const id of ['action','buy','sell','confirm'])$(id).disabled=!!locked||(connected&&!/^[A-Z]{1,5}$/.test(symbol()));
  $('help').textContent=(sim?[
  'Fictional DEMO shares · '+money(local.price)+' each. Practice fills at the reviewed price.',
  'Sample only. A local rule suggests buying when flat and selling when held. No AI call.',
@@ -124,7 +126,7 @@ function change(remote){
  if(busy||view?.auto){say('Stop Autopilot or wait for the current request first.');return}
  version++;ready=false;connected=remote;token='';view=null;clearTicket();say('');local.auto=null;
  $('practice').setAttribute('aria-pressed',!remote);$('connect').setAttribute('aria-pressed',remote);
- $('symbol').value=remote?'':'DEMO';$('pass').value='';
+ $('stockPicker').value=remote?'':'DEMO';$('symbol').value=remote?'':'DEMO';hide('customTicker');$('pass').value='';
  if(remote){hide('desk');show('login');$('pass').focus()}else refresh();
 }
 $('practice').onclick=()=>change(false);$('connect').onclick=()=>change(true);
@@ -133,6 +135,15 @@ $('unlock').onclick=()=>{if(busy)return;const value=$('pass').value.trim();$('pa
  token=value;perform('refresh')};
 $('refresh').onclick=()=>{if(!connected||ready)perform('refresh')};
 const symbol=()=>$('symbol').value.trim().toUpperCase();
+$('stockPicker').onchange=()=>{
+ if(!connected||busy||view?.auto||view?.pending)return;
+ clearTicket();say('');
+ const choice=$('stockPicker').value;
+ $('symbol').value=choice==='CUSTOM'?'':choice;
+ $('customTicker').hidden=choice!=='CUSTOM';
+ if(choice==='CUSTOM')$('symbol').focus();
+ controls();
+};
 for(const [i,b] of Array.from($('modes').children).entries())b.onclick=()=>{
  if(busy)return;mode=i;clearTicket();say('');for(const el of $('modes').children)el.setAttribute('aria-pressed',el===b);controls();
 };
@@ -147,7 +158,8 @@ $('confirm').onclick=()=>{
  if(Date.now()>=t.until)return say('Review expired.');
  perform('confirm',connected?{id:t.id}:{ticket:t});
 };
-$('symbol').oninput=$('qty').oninput=$('discard').onclick=clearTicket;
+$('symbol').oninput=()=>{clearTicket();controls()};
+$('qty').oninput=$('discard').onclick=clearTicket;
 $('stop').onclick=()=>perform('stop');
 let last=0;
 setInterval(()=>{
