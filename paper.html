@@ -32,6 +32,7 @@
 <div class="row"><strong id="equity"></strong><span id="day"></span></div>
 <div class="row"><span id="cash"></span><span id="power"></span></div>
 </section>
+<section id="paperAccountInfo" hidden><h2>Alpaca paper account UUID</h2><p id="accountMatch"></p><label for="paperAccountId">Account identifier</label><div class="row account-id-row"><input id="paperAccountId" type="text" readonly autocomplete="off" spellcheck="false"><button id="copyAccountId" type="button">Copy UUID</button></div><p>Paste this into Cloudflare → trader-prep-autopilot → Settings → Variables and Secrets → ALPACA_PAPER_ACCOUNT_ID, then deploy and refresh.</p><p id="copyAccountStatus" role="status"></p></section>
 <div class="row bar"><span id="state">Autopilot off</span><button id="stop">■ Stop Autopilot</button></div>
 <p id="notice"></p>
 <div class="grid">
