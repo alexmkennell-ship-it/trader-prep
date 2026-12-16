@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {handle,route} from './desk.mjs';
 function setup(){
- const env={RUN_MODE:'STOCKS',PAPER_EXECUTE:'YES',ALPACA_PAPER_KEY:'stub',ALPACA_PAPER_SECRET:'stub',OPENAI_API_KEY:'stub',ALPACA_PAPER_ACCOUNT_ID:'sandbox'};
+ const env={RUN_MODE:'STOCKS',PAPER_EXECUTE:'YES',ALPACA_PAPER_KEY:'stub',ALPACA_PAPER_SECRET:'stub',OPENAI_API_KEY:'stub',ALPACA_PAPER_ACCOUNT_ID:'12345678-1234-1234-1234-123456789abc'};
  const obj={env,ctx:{storage:{async get(){},async put(){}}}};
  const calls=[],data={orders:[],positions:[],age:0,price:42,fractionable:true,equity:2000,lastEquity:2000};
  global.fetch=async(url,opt)=>{
@@ -16,7 +16,7 @@ function setup(){
   if(path==='/v1/responses'&&data.block)await data.block;
   const now=new Date(Date.now()-data.age).toISOString();
   const results={
-   '/v2/account':{status:'ACTIVE',id:'sandbox',cash:2000,buying_power:2000,equity:data.equity,last_equity:data.lastEquity},
+   '/v2/account':{status:'ACTIVE',id:'12345678-1234-1234-1234-123456789abc',cash:2000,buying_power:2000,equity:data.equity,last_equity:data.lastEquity},
    '/v2/clock':{is_open:true,next_close:new Date(Date.now()+3600000)},
    '/v2/assets/ABC':{symbol:'ABC',class:'us_equity',status:'active',tradable:true,fractionable:data.fractionable},
    '/v2/stocks/ABC/quotes/latest':{quote:{ap:data.price,bp:data.price-.01,t:now}},
@@ -112,4 +112,23 @@ test('Autopilot accepts high-price eligible ticker using dollar cap',async()=>{
  const {send,data,calls}=setup();data.price=400;
  assert.ok((await send('start',{confirm:true,amount:25})).message);
  await send('tick');assert.equal(calls[0].qty,'0.0625');
+});
+
+test('authenticated status shows provider UUID without unlocking a mismatch',async()=>{
+ const {send,env,calls}=setup();
+ const expected=env.ALPACA_PAPER_ACCOUNT_ID;
+ env.ALPACA_PAPER_ACCOUNT_ID='wrong';
+ const status=await send('status');
+ assert.equal(status.paperAccountId,expected);
+ assert.equal(status.accountIdStatus,'mismatch');
+ assert.equal(status.enabled,false);
+ assert.equal(status.positions,undefined);
+ assert.match((await send('review',{amount:25})).error,/Paper account mismatch/);
+ assert.equal(calls.length,0);
+ delete env.ALPACA_PAPER_ACCOUNT_ID;
+ assert.equal((await send('status')).accountIdStatus,'missing');
+ assert.match((await send('start',{confirm:true,amount:25})).error,/dedicated paper account UUID/);
+ env.ALPACA_PAPER_ACCOUNT_ID=expected;
+ assert.equal((await send('status')).accountIdStatus,'matched');
+ assert.equal((await send('status')).enabled,true);
 });
