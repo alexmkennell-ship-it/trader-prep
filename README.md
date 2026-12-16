@@ -17,3 +17,7 @@ The service worker caches only application files. Quotes, headlines and active-v
 ## Development
 
 Run `node --test test/*.test.js` for session boundaries, delayed bars, sparse chart series and daily close alignment. Update the shell version in sw.js whenever a cached file changes. Deploy the HTML, CSS, manifest, icons and all four browser scripts over HTTPS.
+
+## Autopilot Lab (experimental)
+
+See [setup and safety notes](AUTOPILOT_SETUP.md) for the local paper-only runner and credential configuration. No secrets belong in the browser or repository.

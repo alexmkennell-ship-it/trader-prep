@@ -1,8 +1,8 @@
 // Only cache the app shell. Market data and personal requests use the network.
-const CACHE = 'trader-prep-v57';
+const CACHE = 'trader-prep-v58';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest', './icon-192.png',
-  './icon-512.png', './favicon-32.png', './style.css', './main.js', './market.js', './journal.js'
+  './icon-512.png', './favicon-32.png', './style.css', './main.js', './market.js', './journal.js', './autopilot.html', './autopilot.js'
 ];
 const shell = new Set(ASSETS.map(path => new URL(path, self.registration.scope).href));
 
