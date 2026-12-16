@@ -113,6 +113,7 @@ async function run(obj,body,tick){
   return {message:'Automation stopped. Review any open orders separately.'};
  }
  if(tick&&!active(s))return {};
+ if(tick&&s.auto?.budget===undefined){s.auto=null;s.notice='Previous session stopped by fractional upgrade. Review positions and start a new session.';await save();return {}}
  if(tick&&(!enabled(env)||s.pending)){s.auto=null;s.notice='Stopped. Check configuration and pending orders.';await save();return {}}
  if(action==='status'){
   const meta={fractionalVersion:1,risk,enabled:enabled(env),auto:active(s)?s.auto:null,notes:s.notes,pending:s.pending,notice:s.notice};
@@ -154,7 +155,7 @@ async function run(obj,body,tick){
  requireThat(!active(s),'Stop Autopilot first.');
  if(action==='confirm'){
   const t=s.ticket;
-  requireThat(t&&t.id===body.id,'Ticket consumed or expired.');
+  requireThat(t&&t.id===body.id&&t.fractionalVersion===1,'Ticket consumed, expired or from an older version. Review a new ticket.');
   s.ticket=null;await save();return submit(env,storage,s,t);
  }
  requireThat(['review','assist','start'].includes(action),'Unknown action.');
@@ -181,7 +182,7 @@ async function run(obj,body,tick){
  requireThat(qtyValid(qty)&&(budget!==null||Number.isInteger(qty)&&qty<=10)&&(Number.isInteger(qty)||snap.asset.fractionable===true),'Invalid share quantity or asset not fractionable.');
  if(idea.side==='buy')checkBuy(s,snap.a,qty,limit);
  else requireThat(+(snap.p?.qty_available??snap.p?.qty)>=qty,'No available shares to sell.');
- const ticket={...idea,symbol,qty,limit,id:crypto.randomUUID(),until:Date.now()+30000};
+ const ticket={...idea,symbol,qty,limit,id:crypto.randomUUID(),until:Date.now()+30000,fractionalVersion:1};
  s.ticket={...ticket,account:snap.a.id};await save();return {ticket};
 }
 export async function handle(obj,req,tick=false){
