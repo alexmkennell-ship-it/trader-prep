@@ -213,7 +213,7 @@ async function scanLate(env,storage,s){
   requireThat(s.lateWatch.every(w=>w.account===a.id),'Watched account changed.');
   // Legacy watches lack submittedAt: query from before their retirement by a day.
   // If history is truncated, never infer absence from an incomplete response.
-  const earliest=Math.min(...s.lateWatch.map(w=>Number.isFinite(w.submittedAt)?w.submittedAt:w.at-86400000));
+  const earliest=s.lateWatch.reduce((min,w)=>Math.min(min,Number.isFinite(w.submittedAt)?w.submittedAt:w.at-86400000),Infinity);
   requireThat(Number.isFinite(earliest),'Invalid watch timestamp.');
   const orders=await api(env,'/v2/orders?status=all&limit=500&after='+encodeURIComponent(new Date(earliest-60000).toISOString()));
   requireThat(Array.isArray(orders),'Incomplete late order history.');
@@ -225,8 +225,8 @@ async function scanLate(env,storage,s){
    logFill(storage.sql,a.id,o);refs.push(w.ref);
   }
   if(refs.length){s.lateAlert=[...new Set([...(s.lateAlert||[]),...refs])];s.stopped=true;s.ticket=null;if(s.auto&&!s.auto.bought)s.auto=null;}
-  s.lateWatchError=orders.length>=500;
- }catch{s.lateWatchError=true}
+  s.lateWatchError=orders.length>=500;s.lateWatchReason=s.lateWatchError?'Order history reached 500 results; completeness cannot be verified.':null;
+ }catch{s.lateWatchError=true;s.lateWatchReason='Late-order scan failed or returned inconsistent data.'}
  await storage.put('desk',s);
 }
 async function reconcilePending(env,storage,s,operator=false){
@@ -343,7 +343,7 @@ async function run(obj,body,tick){
   }
   const [positionsAgain,openAgain]=await Promise.all([api(env,'/v2/positions'),api(env,'/v2/orders?status=open&limit=500')]);
   requireThat(Array.isArray(positionsAgain)&&Array.isArray(openAgain)&&!positionsAgain.length&&!openAgain.length,'Account changed during release.');
-  disconnect(obj);s.auto=null;s.stopped=true;s.ticket=null;s.lateWatch=(s.lateWatch||[]).filter(w=>!(s.lateAlert||[]).includes(w.ref));s.lateAlert=[];s.notice='Operator released verified flat session. No order sent.';await save();return {message:s.notice};
+  disconnect(obj);s.auto=null;s.stopped=true;s.ticket=null;s.lateWatch=(s.lateWatch||[]).filter(w=>!(s.lateAlert||[]).includes(w.ref));s.lateAlert=[];if(!s.lateWatch.length){s.lateWatchError=false;s.lateScanAt=null}s.notice='Operator released verified flat session. No order sent.';await save();return {message:s.notice};
  }
  if(action==='reconcile'){
   const operator=body.brokerConfirmedAbsent===true;
@@ -367,7 +367,7 @@ async function run(obj,body,tick){
  if(tick&&s.auto?.budget===undefined){s.auto=null;s.notice='Previous session stopped by fractional upgrade. Review positions and start a new session.';await save();return {}}
  if(tick&&(!enabled(env)||s.pending)){s.auto=null;s.notice='Stopped. Check configuration and pending orders.';await save();return {}}
  if(action==='status'){
-  const meta={deskVersion:70,recoveryVersion:1,monitorVersion:1,monitor:monitoring(obj,s),guardVersion:1,fractionalVersion:1,risk,enabled:enabled(env),auto:active(s)?s.auto:null,notes:s.notes,pending:s.pending,notice:s.notice,lateAlert:s.lateAlert||[],lateWatchCount:s.lateWatch?.length||0,lateWatchError:!!s.lateWatchError,retryExitEligible:!!(s.auto?.guard&&s.auto.entry>0&&s.auto.exit&&(s.auto.exitAttempts||0)>=3&&!s.pending&&!s.auto.awaitingBroker&&!s.auto.stopRef&&!s.auto.exitRef),recovery:s.auto?.awaitingBroker||s.pending?{ref:s.auto?.awaitingBroker?.ref||s.pending,checks:s.auto?.awaitingBroker?.missingCount||s.pendingOrder?.missingCount||0,blocked:s.auto?.awaitingBroker?.blocked||s.pendingOrder?.blocked||null}:null};
+  const meta={deskVersion:70,recoveryVersion:1,monitorVersion:1,monitor:monitoring(obj,s),guardVersion:1,fractionalVersion:1,risk,enabled:enabled(env),auto:active(s)?s.auto:null,notes:s.notes,pending:s.pending,notice:s.notice,lateAlert:s.lateAlert||[],lateWatchCount:s.lateWatch?.length||0,lateWatchError:!!s.lateWatchError,lateWatchReason:s.lateWatchError?s.lateWatchReason:null,retryExitEligible:!!(s.auto?.guard&&s.auto.entry>0&&s.auto.exit&&(s.auto.exitAttempts||0)>=3&&!s.pending&&!s.auto.awaitingBroker&&!s.auto.stopRef&&!s.auto.exitRef),recovery:s.auto?.awaitingBroker||s.pending?{ref:s.auto?.awaitingBroker?.ref||s.pending,checks:s.auto?.awaitingBroker?.missingCount||s.pendingOrder?.missingCount||0,blocked:s.auto?.awaitingBroker?.blocked||s.pendingOrder?.blocked||null}:null};
   if(meta.auto?.guard){
    const g=s.auto;
    meta.protection={dip:g.dip,existing:!!g.existing,bought:g.bought,entry:g.entry,floor:g.floor,stop:g.unverified?'unverified':g.stopState,high:g.high,trail:g.trail,
