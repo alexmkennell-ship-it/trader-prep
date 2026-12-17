@@ -1348,3 +1348,16 @@ body[data-workspace=market-settings] .market-page-heading{display:none}
 #deskReturn[hidden],body[data-workspace=desk] #deskReturn{display:none!important}
 @media(max-width:520px){.topbar{padding-inline:9px;gap:6px}.topbar .brand .logo{display:none}.topbar .brand h1{font-size:17px}.topbar .navicons{gap:4px}.navicons .iconbtn{width:32px!important;height:36px!important}#paperOnly{margin-left:0;font-size:9px;letter-spacing:.5px}}
 @media(min-width:950px){#deskReturn{left:calc(var(--tp-rail-width) + 12px);right:12px;bottom:12px}}
+
+/* V72.2: center analysis-window labels without fixed-height line-box overflow. */
+.seg > button.segbtn[data-tf] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 64px;
+  height: 36px;
+  padding: 0 12px;
+  line-height: 1;
+  text-align: center;
+}
