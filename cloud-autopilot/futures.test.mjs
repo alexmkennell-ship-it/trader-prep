@@ -1,0 +1,51 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {futuresLab,decodeBars,requestSpec} from './futures.mjs';
+import {futuresReplay,syntheticFutures} from './futures-replay.mjs';
+const spec={product:'MES',start:'2026-01-05T14:30:00.000Z',end:'2026-01-05T16:30:00.000Z'};
+const records=()=>syntheticFutures().bars.map(b=>({hd:{ts_event:b.time,rtype:33,instrument_id:b.instrumentId},open:String(b.open),high:String(b.high),low:String(b.low),close:String(b.close),volume:String(b.volume)}));
+const ndjson=a=>a.map(x=>JSON.stringify(x)).join('\n');
+test('real-shaped JSON validates instrument, time, price and gaps',()=>{
+ const rows=records();rows.splice(20,1);const x=decodeBars(ndjson(rows),spec);
+ assert.equal(x.bars.length,120);assert.equal(x.bars[20].synthetic,true);
+ const r=futuresReplay(x);assert.equal(r.syntheticMinutes,1);assert.ok(!r.trades.some(t=>t.entryTime===x.bars[20].time||t.exitBar===x.bars[20].time));
+ rows[30].hd.instrument_id=2;assert.throws(()=>decodeBars(ndjson(rows),spec),/roll/);
+});
+test('reject excess gaps and invalid requested time or symbol',()=>{
+ const rows=records();rows.splice(20,4);assert.throws(()=>decodeBars(ndjson(rows),spec),/Missing/);
+ assert.throws(()=>requestSpec({...spec,product:'ES'}));assert.throws(()=>requestSpec({...spec,end:'2026-01-05T14:31:00.000Z'}));
+ assert.throws(()=>requestSpec(spec,Date.parse(spec.end)));
+});
+function setup(t){
+ let stored;let costs=[.02,.02],calls=[],fail=false;
+ const original=global.fetch;t.after(()=>global.fetch=original);
+ global.fetch=async(url,options)=>{
+  calls.push({url,options});
+  if(url.includes('metadata.get_cost'))return Response.json(costs.shift()??.02);
+  if(fail)throw Error('mock failure');
+  return new Response(ndjson(records()));
+ };
+ const obj={env:{DATABENTO_API_KEY:'fake-test-key-never-a-real-key'},ctx:{storage:{async get(){return structuredClone(stored)},async put(k,s){stored=structuredClone(s)}}}};
+ return {obj,calls,costs,setFail:()=>fail=true};
+}
+test('estimate is free-only; explicit single-use approval reserves before download',async t=>{
+ const {obj,calls}=setup(t);
+ assert.equal((await futuresLab(obj,{action:'futuresStatus'})).configured,true);assert.equal(calls.length,0);
+ const q=await futuresLab(obj,{action:'futuresQuote',...spec});assert.equal(q.quote.cost,.02);
+ assert.equal(calls.length,1);assert.match(calls[0].url,/metadata.get_cost/);
+ assert.ok((await futuresLab(obj,{action:'futuresReplay',id:q.quote.id})).error);assert.equal(calls.length,1);
+ const x=await futuresLab(obj,{action:'futuresReplay',id:q.quote.id,confirm:true});assert.equal(x.result.source,'databento');assert.equal(x.estimatedReserved,.02);assert.equal(calls.length,3);assert.equal(calls[2].options.method,'POST');
+ assert.ok((await futuresLab(obj,{action:'futuresReplay',id:q.quote.id,confirm:true})).error);assert.equal(calls.length,3);
+ assert.equal(x.result.netPnl,x.result.trades.reduce((a,b)=>a+b.pnl,0));
+});
+test('price increases and excessive estimates never download',async t=>{
+ const {obj,calls,costs}=setup(t);costs.splice(0,2,.02,.03);
+ const q=await futuresLab(obj,{action:'futuresQuote',...spec});assert.ok((await futuresLab(obj,{action:'futuresReplay',id:q.quote.id,confirm:true})).error);
+ assert.equal(calls.length,2);assert.ok(calls.every(x=>x.url.includes('metadata.get_cost')));
+});
+test('failure consumes approval and reservation; retry cannot duplicate charges',async t=>{
+ const {obj,calls,setFail}=setup(t);const q=await futuresLab(obj,{action:'futuresQuote',...spec});setFail();
+ assert.ok((await futuresLab(obj,{action:'futuresReplay',id:q.quote.id,confirm:true})).error);
+ assert.equal((await futuresLab(obj,{action:'futuresStatus'})).estimatedReserved,.02);
+ assert.ok((await futuresLab(obj,{action:'futuresReplay',id:q.quote.id,confirm:true})).error);assert.equal(calls.length,3);
+});
