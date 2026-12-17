@@ -7,6 +7,7 @@ const origin='https://trader-prep.alexmkennell.workers.dev';
 const paper='https://paper-api.alpaca.markets',data='https://data.alpaca.markets';
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 class DeskError extends Error {}
+class EntrySkipped extends DeskError {}
 class ProviderError extends DeskError {constructor(message,status){super(message);this.status=status}}
 function requireThat(ok,msg){if(!ok)throw new DeskError(msg)}
 function safe(e){return e instanceof DeskError?e.message:'Provider unavailable. Check recent orders and refresh.'}
@@ -54,6 +55,7 @@ function checkBuy(s,a,qty,limit){const cost=qty*limit;requireThat(dayLoss(a)<ris
 function sellQty(p,budget,limit){const available=Number(p?.qty_available??p?.qty);requireThat(Number.isFinite(available)&&available>0,'No available long shares to sell.');const q=budget==null?available:Math.min(available,Math.floor(budget/limit*1e9)/1e9);requireThat(qtyValid(q),'Sell quantity exceeds supported precision or limit.');return q}
 
 function validateSymbol(x){requireThat(typeof x==='string'&&/^[A-Z]{1,5}$/.test(x),'Enter a stock ticker of 1–5 letters.')}
+function entryCheck(q){if(!entryEligible(q))throw new EntrySkipped('Entry filter · quote stale or spread above 20 bps');}
 function price(q,side){
  const age=Date.now()-Date.parse(q?.t);
  requireThat(age>=0&&age<60000&&Number.isFinite(q.ap)&&Number.isFinite(q.bp)&&q.bp>=1&&q.ap>=q.bp&&q.ap/q.bp<=1.02,'Quote unavailable, stale or spread exceeds 2%.');
@@ -72,7 +74,7 @@ async function account(env){
  requireThat(a.id===env.ALPACA_PAPER_ACCOUNT_ID,'Paper account mismatch.');
  return a;
 }
-async function snapshot(env,symbol){
+async function snapshot(env,symbol,filteredEntry=false){
  validateSymbol(symbol);
  const [a,clock,asset,positions,orders,tick]=await Promise.all([
  account(env),api(env,'/v2/clock'),api(env,'/v2/assets/'+symbol),api(env,'/v2/positions'),
@@ -82,7 +84,7 @@ async function snapshot(env,symbol){
  requireThat(!orders.length,'Wait for open orders or cancel them first.');
  const p=positions.find(x=>x.symbol===symbol);
  requireThat(!p||p.side==='long','Short positions are unsupported.');
- price(tick.quote,'buy');
+ if(filteredEntry){entryCheck(tick.quote)}else price(tick.quote,'buy');
  return {a,p,q:tick.quote,positions,asset,close:Date.parse(clock.next_close)};
 }
 async function propose(env,symbol,snap,budget=25){
@@ -94,15 +96,18 @@ async function propose(env,symbol,snap,budget=25){
  try{input=features({symbol,q,bars:bars.bars,benchmark:symbol==='SPY'?bars.bars:benchmark?.bars,close:snap.close,budget,shares:Number(p?.qty||0),now})}
  catch{throw new DeskError('Need recent completed IEX minute bars.')}
  const system='Paper stock simulation only. Compare completed minute OHLCV bars, rolling 30-minute VWAP if available, price range, spread cost, minutes to close and SPY context if available. Missing features are unknown, never invent them. Prefer hold unless evidence supports an entry after estimated spread cost. Avoid chasing a move or assuming a rising price will continue. Choose buy when flat, sell only an existing long, or hold. Give a short factual reason, no forecasts.';
+ const model=env.OPENAI_MODEL||'gpt-4o-mini';
+ const sampling=/^gpt-4o-mini(?:-\d{4}-\d{2}-\d{2})?$/.test(model)?{temperature:0}:{};
+ const promptMeta={system,requestedModel:model,temperature:sampling.temperature??null};
  let result;
- try{result=await api(env,'/v1/responses',{model:env.OPENAI_MODEL||'gpt-4o-mini',store:false,max_output_tokens:240,
+ try{result=await api(env,'/v1/responses',{model,...sampling,store:false,max_output_tokens:240,
  input:[{role:'system',content:system},{role:'user',content:JSON.stringify(input)}],
  text:{format:{type:'json_schema',name:'paper',strict:true,schema:{type:'object',additionalProperties:false,properties:{side:{type:'string',enum:['buy','sell','hold']},reason:{type:'string'}},required:['side','reason']}}}})}
- catch(e){e.strategyInput=input;throw e}
+ catch(e){e.strategyInput=input;e.promptMeta=promptMeta;throw e}
  const tokens=usage(result,env.OPENAI_MODEL||'gpt-4o-mini');
  let choice;
  try{choice=JSON.parse(result.output?.flatMap(o=>o.content||[]).find(c=>c.type==='output_text')?.text||'{}')}catch{}
- const context={usage:tokens,strategyInput:input,promptVersion:1};
+ const context={usage:tokens,strategyInput:input,promptVersion:2,promptMeta};
  if(result.status!=='completed'||!['buy','sell','hold'].includes(choice?.side)||typeof choice.reason!=='string')
   return {side:'error',reason:'AI response unavailable.',...context};
  if(choice.side==='buy'&&p||choice.side==='sell'&&!(Number(p?.qty_available??p?.qty)>0))
@@ -116,7 +121,7 @@ function logDecision(db,snap,symbol,idea,source,budget){
 async function evaluate(obj,snap,symbol,budget,source){
  let idea;
  try{idea=await propose(obj.env,symbol,snap,budget)}
- catch(e){logDecision(obj.ctx.storage.sql,snap,symbol,{side:'error',reason:safe(e),strategyInput:e.strategyInput,promptVersion:1},source,budget);throw e}
+ catch(e){logDecision(obj.ctx.storage.sql,snap,symbol,{side:'error',reason:safe(e),strategyInput:e.strategyInput,promptVersion:2,promptMeta:e.promptMeta},source,budget);throw e}
  const id=logDecision(obj.ctx.storage.sql,snap,symbol,idea,source,budget);
  requireThat(idea.side!=='error','AI unavailable.');
  return {...idea,id};
@@ -129,10 +134,10 @@ async function submit(env,storage,s,ticket,auto=false){
  if(s.lateWatch?.length)await scanLate(env,storage,s);
  requireThat(!s.lateAlert?.length&&!s.lateWatchError&&(!s.lateWatch?.length||Date.now()-s.lateScanAt<60000),'Late order surveillance requires review.');
  requireThat(enabled(env)&&ticket.until>Date.now(),'Ticket expired or trading disabled.');
- const {a,p,q,positions,asset,close:snapClose}=await snapshot(env,symbol);
+ const {a,p,q,positions,asset,close:snapClose}=await snapshot(env,symbol,auto&&side==='buy'&&s.auto?.strategyVersion===1);
  requireThat(ticket.account===a.id,'Account changed.');
  const mark=price(q,side);
- if(auto&&side==='buy'&&s.auto?.strategyVersion===1){requireThat(entryEligible(q),'Autopilot entry quote stale or spread above 20 bps.');requireThat(Math.abs(q.ap/limit-1)*10000<=strategy.maxEntryDriftBps,'Autopilot entry quote moved more than 20 bps.');}
+ if(auto&&side==='buy'&&s.auto?.strategyVersion===1){entryCheck(q);if(Math.abs(q.ap/limit-1)*10000>strategy.maxEntryDriftBps)throw new EntrySkipped('Entry filter · quote moved more than 20 bps');}
  requireThat(['buy','sell'].includes(side)&&qtyValid(qty)&&(Number.isInteger(qty)||asset.fractionable===true)&&Number.isFinite(limit)&&limit>=1&&Math.abs(mark/limit-1)<=.02,'Quote changed. Review a new ticket.');
  if(auto&&side==='buy')requireThat(active(s)&&Date.now()<s.auto.until&&(!s.auto.manage||Date.now()<snapClose-300000),'Entry window has ended.');
  if(auto&&side==='sell'&&s.auto?.manage)requireThat(+p?.qty===qty&&qty<=s.auto.maxQty,'Position changed. Review account.');
@@ -415,6 +420,7 @@ async function run(obj,body,tick){
   const closing=auto.manage&&Date.now()>=auto.close-300000;
   if(!deadline&&!closing&&auto.next>Date.now())return {};
   auto.next=Date.now()+290000;await save();
+  let entrySnap,entryIdea;
   try{
    requireThat(env.ALPACA_PAPER_ACCOUNT_ID===auto.account&&auto.count<2,'Session limit reached.');
    if(auto.manage&&auto.bought){
@@ -432,7 +438,7 @@ async function run(obj,body,tick){
     auto.filled=+order.filled_qty;
     if(!auto.filled){s.auto=null;s.notice='Buy ended without a fill.';await save();return {}}
    }
-   const snap=await snapshot(env,auto.symbol);
+   const snap=await snapshot(env,auto.symbol);entrySnap=snap;
    if(auto.manage&&auto.bought)requireThat(+snap.p?.qty===auto.filled&&+snap.p.avg_entry_price>0,'Position changed. Review account.');
    requireThat(snap.positions.length===(auto.bought?1:0)&&(!auto.bought||Number(snap.p?.qty)>0),'Unexpected position. Review account.');
    const budget=auto.budget??25;
@@ -448,6 +454,7 @@ async function run(obj,body,tick){
     idea={side:'hold',reason:'Entry filter · quote stale or spread above 20 bps'};idea.id=logDecision(storage.sql,snap,auto.symbol,idea,'Entry filter',budget);
    }else idea=await evaluate(obj,snap,auto.symbol,budget,'AI Autopilot');
    if(!active(s)||auto!==s.auto)return {};
+   entryIdea=idea;
    s.notice=idea.side+' · '+idea.reason;
    if(idea.side!=='hold'){const limit=price(snap.q,idea.side);const qty=idea.side==='buy'?dollarsToQty(budget,limit,snap.asset):sellQty(snap.p,null,limit);await submit(env,storage,s,{...idea,account:auto.account,symbol:auto.symbol,qty,limit,id:idea.id,until:Date.now()+20000},true);}
    if(auto.guard&&auto.bought&&s.auto===auto)return guardTick(obj,s);
@@ -455,6 +462,11 @@ async function run(obj,body,tick){
   }catch(e){
    if(auto!==s.auto)return {};
    if(auto.guard&&auto.bought){s.notice='Entry status uncertain. Checking Alpaca.';await save();return guardTick(obj,s)}
+   if(e instanceof EntrySkipped&&auto.strategyVersion===1&&!auto.bought&&!s.pending&&!s.stopped&&active(s)){
+    s.notice=e.message+' · next scheduled check';
+    if(entrySnap)logDecision(storage.sql,entrySnap,auto.symbol,{side:'hold',reason:e.message,relatedDecision:entryIdea?.id},'Entry filter',auto.budget);
+    await save();return {};
+   }
    if(auto.manage&&auto.bought&&auto.count===1&&!s.pending&&active(s)&&
       (!(e instanceof DeskError)||/^(Quote unavailable|Alpaca data|Alpaca paper|OpenAI|AI unavailable)/.test(e.message))){
     auto.next=0;s.notice='Retrying position check · '+safe(e);
