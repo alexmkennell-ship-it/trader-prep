@@ -24,8 +24,9 @@ test('shell routes keep one authenticated frame, validate message sender and war
  const origin='https://test.example',location={origin,hash:'#paper'};
  const frame={isConnected:false,contentWindow:{postMessage:(msg,target)=>messages.push({page:msg.page,target})},remove(){this.isConnected=false}};
  const links=['markets','autopilot','journal','lab','settings'].map(page=>({dataset:{page},setAttribute(k,v){attrs[page]=v},removeAttribute(){delete attrs[page]}}));
- const document={createElement:()=>frame,querySelectorAll:()=>links,body:{dataset:{},append(f){attaches++;f.isConnected=true}},documentElement:{style:{}}};
- const window={addEventListener:(k,f)=>{events[k]=f},scrollTo(){}};
+ const banner={},label={dataset:{}};
+ const document={getElementById:id=>id==='deskReturn'?banner:label,createElement:()=>frame,querySelectorAll:()=>links,body:{dataset:{},append(f){attaches++;f.isConnected=true}},documentElement:{style:{}}};
+ const window={addEventListener:(k,f)=>{events[k]=f},removeEventListener:k=>{delete events[k]},scrollTo(){}};
  vm.runInNewContext(script,{document,window,location,confirm:()=>{prompts++;return allowLeave}});
  const receive=(data,source=frame.contentWindow,from=origin)=>events.message({data,source,origin:from});
  const go=hash=>{location.hash=hash;events.hashchange()};
@@ -39,17 +40,27 @@ test('shell routes keep one authenticated frame, validate message sender and war
  receive({type:'traderprep:navigate',page:'unknown'});assert.equal(location.hash,'#settings');
  receive({type:'traderprep:supervision',required:true});
  go('#markets');assert.equal(prompts,1);assert.equal(location.hash,'#settings');assert.equal(frame.isConnected,true);
- allowLeave=true;go('#markets');assert.equal(frame.isConnected,false);assert.equal(document.body.dataset.workspace,'markets');assert.equal(attrs.markets,'page');
- go('#paper');assert.equal(attaches,2);
- receive({type:'traderprep:ready'});assert.equal(messages.at(-1).page,'autopilot');
+ assert.equal(typeof events.beforeunload,'function');let prevented=false;events.beforeunload({preventDefault(){prevented=true}});assert.equal(prevented,true);
+ allowLeave=true;go('#markets');assert.equal(frame.isConnected,true);assert.equal(frame.hidden,true);assert.equal(frame.inert,true);assert.equal(banner.hidden,false);assert.equal(document.body.dataset.workspace,'markets');assert.equal(attrs.markets,'page');
+ go('#paper');assert.equal(attaches,1);assert.equal(frame.hidden,false);assert.equal(frame.inert,false);assert.equal(banner.hidden,true);assert.equal(messages.at(-1).page,'autopilot');
+ receive({type:'traderprep:mode',mode:'demo'});assert.equal(label.textContent,'DEMO');
+ receive({type:'traderprep:supervision',required:false});assert.equal(events.beforeunload,undefined);
 });
 test('desk page switching validates destination, discards review ticket and never invokes a trade',()=>{
  const source=js.slice(js.indexOf('function showPage(page)'),js.indexOf('function connectionUI()'));
- const nodes=Object.fromEntries(['autopilotPage','historyModal','lab','settingsPage','pageTitle','refresh'].map(id=>[id,{}]));
+ const nodes=Object.fromEntries(['autopilotPage','historyModal','lab','settingsPage','pageTitle','refresh','recoveryPanel'].map(id=>[id,{}]));
  let clears=0,loads=0,reports=0;
- const get=Function('$','clearTicket','loadLab','openJournal','document','window',`let currentPage='autopilot',labSeq=0,jSeq=0,selection=null,returnToLab=false,returnToJournal=false;const pages={autopilot:['autopilotPage','Autopilot'],journal:['historyModal','Journal'],lab:['lab','Strategy Lab'],settings:['settingsPage','Settings']};${source};return showPage`)(id=>nodes[id],()=>clears++,()=>loads++,()=>reports++,{}, {scrollTo(){}});
+ const get=Function('$','clearTicket','loadLab','openJournal','document','window',`let currentPage='autopilot',ready=true,labSeq=0,jSeq=0,selection=null,returnToLab=false,returnToJournal=false;const pages={autopilot:['autopilotPage','Autopilot'],journal:['historyModal','Journal'],lab:['lab','Strategy Lab'],settings:['settingsPage','Settings']};${source};return showPage`)(id=>nodes[id],()=>clears++,()=>loads++,()=>reports++,{}, {scrollTo(){}});
  get('journal');assert.equal(nodes.autopilotPage.hidden,true);assert.equal(nodes.historyModal.hidden,false);assert.equal(clears,1);assert.equal(reports,1);
  get('lab');assert.equal(loads,1);assert.equal(nodes.lab.hidden,false);
- get('settings');assert.equal(nodes.settingsPage.hidden,false);assert.equal(nodes.refresh.hidden,true);
+ get('settings');assert.equal(nodes.settingsPage.hidden,false);assert.equal(nodes.refresh.hidden,true);assert.equal(nodes.recoveryPanel.open,false);
  get('bogus');assert.equal(nodes.settingsPage.hidden,false);
+});
+
+test('priority position and stop precede detailed monitor, with version in Settings',()=>{
+ assert.ok(paper.indexOf('id="positions"')<paper.indexOf('id="monitorPanel"'));
+ assert.ok(paper.indexOf('id="protection"')<paper.indexOf('id="monitorPanel"'));
+ assert.match(paper,/<details id="monitorDetails">/);
+ assert.ok(paper.indexOf('id="deskBuild"')>paper.indexOf('id="settingsPage"'));
+ assert.match(paper,/<button id="refresh" hidden>/);
 });
