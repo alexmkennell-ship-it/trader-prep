@@ -58,3 +58,17 @@ test('Alpaca session label expires at the boundary or after a missed refresh',()
 });
 
 test('monitor displays distinct snapshot and price timestamps',()=>{const html=fs.readFileSync('paper.html','utf8'),js=fs.readFileSync('paper.js','utf8');for(const id of ['engineHeartbeat','engineTick','guardCheck','quoteAge','accountAge','openPnl','realizedPnl'])assert.ok(html.includes('id="'+id+'"'));assert.match(js,/if\(result.partial\)/);assert.match(js,/journal-tracked realized gross/);});
+
+test('monitor clock skew and stale/partial snapshots are represented honestly',()=>{
+ const js=fs.readFileSync('paper.js','utf8');
+ const source=js.slice(js.indexOf('let monitorServerAt='),js.indexOf('function showGuard'));
+ const nodes=new Map();const $=id=>{if(!nodes.has(id))nodes.set(id,{textContent:'',hidden:false});return nodes.get(id)};
+ let now=1000000;
+ const get=Function('$','show','hide','money','Date',source+';let connected=true,view=null;return {updateMonitor,setClock(a,b){monitorServerAt=a;monitorReceivedAt=b},disconnect(){connected=false}}')($,id=>$(id).hidden=false,id=>$(id).hidden=true,n=>'$'+Number(n).toFixed(2),{now:()=>now});
+ const server=500000;
+ get.setClock(server,now);get.updateMonitor({monitor:{at:server,lastQuote:server-5000,lastEngineTick:server-10000},partial:true,accountAsOf:server-20000,positions:[{pnl:.25}],journalRealized:{pnl:.44,count:2}});
+ assert.match($('engineHeartbeat').textContent,/0s ago/);assert.match($('quoteAge').textContent,/5s ago/);assert.match($('accountAge').textContent,/20s ago.*Cached/);
+ assert.match($('openPnl').textContent,/0.25/);assert.match($('realizedPnl').textContent,/0.44/);
+ now+=31000;get.updateMonitor({monitor:{at:server}});assert.match($('engineHeartbeat').textContent,/stale/);assert.match($('accountAge').textContent,/Unavailable/);
+ get.disconnect();get.updateMonitor();assert.equal($('monitorPanel').hidden,true);
+});
