@@ -2,7 +2,7 @@
 import {compareFutures} from './futures-replay.mjs';
 import {campaignVersion,campaignActions,campaignManage,loadRun,saveRun,nextSession,reportRun,completeSession,modelRevision} from './futures-campaign.mjs';
 const products=['MES','MNQ','MYM','M2K'],minute=60000;
-export const limits=Object.freeze({maxEstimatedPerRun:.10,maxEstimatedPerDay:.50,maxDownloadsPerDay:5,maxMinutes:360,quoteLifetimeMs:120000});
+export const limits=Object.freeze({maxEstimatedPerRun:.10,maxEstimatedPerDay:.50,maxDownloadsPerDay:100,maxMinutes:360,quoteLifetimeMs:120000});
 class LabError extends Error {}
 const need=(condition,message)=>{if(!condition)throw new LabError(message)};
 const day=()=>new Date().toISOString().slice(0,10);
@@ -97,6 +97,7 @@ export async function futuresLab(obj,body){
    }else spec=requestSpec(body);
    need(Date.now()-(state.lastQuote||0)>=5000,'Wait five seconds before requesting another estimate.');
    state.lastQuote=Date.now();state.ticket=null;await storage.put('futuresBudget',state);
+   need(state.downloads<limits.maxDownloadsPerDay,'Daily download limit reached. Resets at midnight UTC.');
    const cost=await estimate(env,spec);
    need(cost<=limits.maxEstimatedPerRun&&state.estimated+cost<=limits.maxEstimatedPerDay&&state.downloads<limits.maxDownloadsPerDay,'Estimate exceeds the lab spending or download limit.');
    state.ticket={id:crypto.randomUUID(),spec,cost,expires:Date.now()+limits.quoteLifetimeMs,...(campaign?{campaign}:{})};
@@ -117,11 +118,11 @@ export async function futuresLab(obj,body){
   const raw=await provider(env,'timeseries.get_range',t.spec,{encoding:'json',compression:'none',pretty_px:'true',pretty_ts:'true',map_symbols:'false',limit:String(limits.maxMinutes+1)},true);
   const input=decodeBars(raw,t.spec);
   if(run){try{completeSession(run,index,input,cost,input.missingEdges)}catch(e){throw new LabError('Data rejected by the campaign replay validator. The download may still be billed.')}
-   await saveRun(storage,run);return {futuresVersion:1,comparisonVersion:1,campaignVersion,run:reportRun(run),estimatedReserved:state.estimated,downloads:state.downloads};}
+   await saveRun(storage,run);return {futuresVersion:1,comparisonVersion:1,campaignVersion,run:reportRun(run),estimatedReserved:state.estimated,downloads:state.downloads,limits};}
   let comparison;try{comparison=compareFutures(input)}catch(e){throw new LabError('Data rejected by the replay validator. The download may still be billed.')}
   // No raw provider data stored or sent to the client. Private derived simulation only.
   const summary=comparison.portfolios[0];
-  return {futuresVersion:1,comparisonVersion:1,spec:t.spec,estimate:cost,estimatedReserved:state.estimated,downloads:state.downloads,missingEdges:input.missingEdges,result:summary,comparison};
+  return {futuresVersion:1,comparisonVersion:1,spec:t.spec,estimate:cost,estimatedReserved:state.estimated,downloads:state.downloads,missingEdges:input.missingEdges,result:summary,comparison,limits};
   }catch(e){if(run&&run.sessions[index].state==='reserved'){run.sessions[index].state='failed';run.sessions[index].reason='Download or simulation failed; data cost may have been billed.';await saveRun(storage,run)}throw e}
  }catch(e){return {error:e instanceof LabError?e.message:'Futures Lab unavailable. Check Databento usage before retrying.'}}
  finally{obj.futuresBusy=false}
