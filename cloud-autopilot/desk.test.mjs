@@ -1,5 +1,7 @@
 import {database} from './test-db.mjs';
-import {test} from 'node:test';
+import {test,mock} from 'node:test';
+// Regular-session fixtures must be independent of the time CI happens to run.
+mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-17T17:30:00Z')});
 import assert from 'node:assert/strict';
 import {handle,route} from './desk.mjs';
 function setup(){
@@ -513,4 +515,26 @@ test('V71 records AI inputs and rechecks spread before automated submission',asy
 });
 test('V71 older client cannot start new strategy',async()=>{
  const {send,calls}=setup();assert.match((await send('start',{confirm:true,strategyVersion:0})).error,/V71/);assert.equal(calls.length,0);
+});
+
+test('post-AI price drift skips a check without ending the entry window',async()=>{
+ const {send,data,calls,obj}=setup();const original=global.fetch;
+ let request;
+ global.fetch=async(url,opt)=>{if(url.includes('/v1/responses')){request=JSON.parse(opt.body);data.price=42.10}return original(url,opt)};
+ await send('start',{confirm:true});await send('tick');
+ assert.equal(calls.length,0);const status=await send('status');assert.ok(status.auto);
+ assert.match(status.notice,/next scheduled check/);
+ const d=await send('decisions');const hold=d.rows.find(x=>x.source==='Entry filter');
+ assert.ok(hold.relatedDecision);const ai=d.rows.find(x=>x.id===hold.relatedDecision);
+ assert.equal(ai.promptMeta.system,request.input[0].content);assert.equal(ai.promptMeta.temperature,0);
+ const state=await obj.deskReady;state.auto.next=0;
+ global.fetch=original;data.fill=true;await send('tick');
+ assert.equal(calls[0].type,'limit');assert.equal(calls[1].type,'stop');
+});
+test('very wide or old quotes skip rather than terminate an active entry window',async()=>{
+ const {send,data,calls,obj}=setup();
+ await send('start',{confirm:true});data.spread=2;await send('tick');
+ assert.ok((await send('status')).auto);assert.equal(calls.length,0);
+ data.spread=.01;data.age=65000;(await obj.deskReady).auto.next=0;
+ await send('tick');assert.ok((await send('status')).auto);assert.equal(calls.length,0);
 });
