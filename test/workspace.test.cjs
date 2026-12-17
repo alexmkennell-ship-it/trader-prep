@@ -74,7 +74,7 @@ test('workspace CSS ships with HTML and cannot be mixed with an older service wo
 });
 
 test('V73 version and futures lab controls exist; futures download is explicitly authorized',()=>{
- assert.match(html,/id="appVersion">v75\.3/);
+ assert.match(html,/id="appVersion">v75\.4/);
  assert.match(paper,/id="futuresLabPage" hidden/);
  assert.match(paper,/id="futuresDownload" class="primary" disabled/);
  const run=js.slice(js.indexOf('async function runFuturesReplay'),js.indexOf("$('stockLabTab').onclick"));
@@ -109,7 +109,7 @@ test('VWAP bounce replaces breakout for new runs and legacy studies remain reada
  assert.match(js,/const ids=\['sma','ema','vwap','vwapBounce','vwapBounceRelaxed','crt','momentum','adaptive'\]/);
  assert.match(js,/legacyCampaignIds/);
  assert.match(js,/writable=campaignRun\?\.editable===true/);
- assert.match(js,/strategyRevision:3/);
+ assert.match(js,/strategyRevision:4/);
 });
 
 test('batch requires explicit approval and stops after current request; capital and deletion are explicit',()=>{
@@ -118,4 +118,12 @@ test('batch requires explicit approval and stops after current request; capital 
  assert.match(run,/batchStop/);assert.match(run,/confirm:true/);assert.match(run,/batchNext!==index\+1/);
  assert.match(paper,/id="campaignCapital"/);assert.match(paper,/id="campaignBatchStop"/);
  assert.match(js,/futuresRunDelete'[^\n]*confirm:true/);
+});
+
+test('tick editor snapshots settings for new studies and keeps approved quote settings',()=>{
+ for(const key of ['fixedStop','fixedTarget','atrMin','atrMax','atrMultiplier','atrRewardRatio','crtMaxStop','crtMaxTarget'])assert.ok(paper.includes('id="tick_'+key+'"'));
+ assert.match(js,/tickSettings:\{\.\.\.tickSettings\}/);
+ assert.match(js,/sameTickSettings\(q\.tickSettings,r\.tickSettings\)/);
+ assert.match(js,/sameTickSettings\(a\.tickSettings/);
+ assert.match(js,/localStorage\.setItem\(tickStorageKey/);
 });
