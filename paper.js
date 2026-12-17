@@ -52,7 +52,7 @@ const tradeAmount=()=>Number($('tradeAmount').value);
 const validAmount=()=>Number.isFinite(tradeAmount())&&tradeAmount()>=1&&tradeAmount()<=250&&Math.abs(tradeAmount()*100-Math.round(tradeAmount()*100))<1e-7;
 function controls(){
  const sim=!connected;
- const locked=(connected&&(!view?.accountIdStatus||view.accountIdStatus!=='matched'||view?.deskVersion!==70||view?.recoveryVersion!==1||view?.partial))||(connected&&mode===2&&view?.guardVersion!==1)||busy||!view?.enabled||view?.warning||view?.auto||view?.pending||(connected&&view?.fractionalVersion!==1);
+ const locked=(connected&&(!view?.accountIdStatus||view.accountIdStatus!=='matched'||view?.deskVersion!==71||view?.strategyVersion!==1||view?.recoveryVersion!==1||view?.partial))||(connected&&mode===2&&view?.guardVersion!==1)||busy||!view?.enabled||view?.warning||view?.auto||view?.pending||(connected&&view?.fractionalVersion!==1);
  $('symbol').readOnly=sim;
  const recovery=view?.recovery,canRecover=connected&&view?.recoveryVersion===1&&view.accountIdStatus==='matched'&&!view.partial&&!busy;
  $('reconcilePending').hidden=sim||!(view?.pending||recovery);
@@ -82,7 +82,7 @@ function controls(){
  ]:[
  'Set a dollar amount ($1–$250) for eligible fractional stocks or ETFs. Day-limit orders may fill partially or remain open. Sell all reviews your available long position.',
  'AI reviews recent IEX bars and the quote, using your dollar budget for buys. A sell idea closes the available long position. Your approval is required.',
- 'Requires an empty dedicated paper account. AI checks for entry every 5 minutes for 30 minutes. One buy, then rule-based exits. A 1% DAY stop is requested after fill. At +1% a 0.5% trail arms. No profit cap. API charges may apply.'
+ 'Requires an empty dedicated paper account. AI checks every 5 minutes for a 30-minute entry window. New buys require fresh quotes and a spread of 20 bps (0.20%) or less. One buy, then rule-based exits; the no-gain review starts at fill. A 1% DAY stop is requested after fill. At +1% a 0.5% trail arms. No profit cap. API charges may apply.'
  ])[mode];
 }
 function showAccountInfo(data){
@@ -98,7 +98,7 @@ $('copyAccountId').onclick=async()=>{
  try{await navigator.clipboard.writeText(id);$('copyAccountStatus').textContent='UUID copied.';}
  catch{field.focus();field.select();field.setSelectionRange(0,id.length);$('copyAccountStatus').textContent='UUID selected. Use your device’s Copy command.';}
 };
-const exitTerms='SUPERVISED PAPER ONLY: stay available and monitor Alpaca; a lost order may leave shares unprotected until the broker confirms its status. Request a 1% DAY stop after fill. At +1% trail by 0.5% without a profit cap. Exit at or below entry after the 30-minute window, on a $25 daily account loss, on stop rejection, or 5 minutes before close. Managed exits cancel the stop before a market sell. Gaps and slippage are possible. Verify fills. Stop entries keeps V70 managed positions under exit protection. Manual or legacy positions require review.';
+const exitTerms='SUPERVISED PAPER ONLY: stay available and monitor Alpaca; a lost order may leave shares unprotected until the broker confirms its status. Request a 1% DAY stop after fill. At +1% trail by 0.5% without a profit cap. Exit at or below entry after the 30-minute post-fill review window (new V71 sessions), on a $25 daily account loss, on stop rejection, or 5 minutes before close. Managed exits cancel the stop before a market sell. Gaps and slippage are possible. Verify fills. Stop entries keeps managed positions under exit protection. Manual or legacy positions require review.';
 const ctClock=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
 function marketState(m,now){
  if(typeof m?.open!=='boolean'||!Number.isFinite(m.at)||!Number.isFinite(m.next)||Math.abs(now-m.at)>=45000||m.next<=now)return 'unknown';
@@ -111,7 +111,7 @@ function showStockClock(){
  label.dataset.state=state;
  const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
  if(next.textContent!==detail)next.textContent=detail;
- $('deskBuild').textContent='Paper v70'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+ $('deskBuild').textContent='Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
 }
 let monitorServerAt=0,monitorReceivedAt=0;
 const monitorNow=()=>monitorServerAt?monitorServerAt+Math.max(0,Date.now()-monitorReceivedAt):Date.now();
@@ -142,7 +142,7 @@ function showGuard(data){
   heading.textContent=g.exit?'Exit in progress':g.stop==='new'?'DAY stop on file · '+money(g.floor):'Stop status · '+(g.stop||'awaiting confirmation');
   detail.textContent=[g.entry?'Entry '+money(g.entry):'Waiting for fill',g.high?'Best bid seen '+money(g.high):'',
    g.trail?'Trail '+money(g.trail):'Trail arms at +1%',g.stream?'IEX streaming':g.stop==='new'?'Quote polling / connecting':'',g.exit,g.dip?dipText(g.dip):'Awaiting dip data',
-   g.stamp?'Last quote '+new Date(g.stamp).toLocaleTimeString():'',data.warning?'Status may be stale. Verify in Alpaca.':''].filter(Boolean).join(' · ');
+   data.auto?.holdUntil?'No-gain review '+new Date(data.auto.holdUntil).toLocaleTimeString():'',g.stamp?'Last quote '+new Date(g.stamp).toLocaleTimeString():'',data.warning?'Status may be stale. Verify in Alpaca.':''].filter(Boolean).join(' · ');
   return;
  }
  if(data.auto||!p){
@@ -152,7 +152,7 @@ function showGuard(data){
  }
  heading.textContent=p.symbol+' · Outside Autopilot';
  detail.textContent='TraderPrep sees '+p.qty+' shares at '+money(p.entry)+'. Check existing orders in Alpaca. Managing these shares requires confirmation during regular hours, no open orders and a single long position with a cost of $250 or less.';
- if(data.deskVersion===70&&data.recoveryVersion===1&&data.enabled&&data.accountAsOf&&!data.partial&&(!data.warning||data.lateWatchError||data.lateAlert?.length)&&!data.pending&&data.accountIdStatus==='matched'&&data.positions.length===1&&p.side==='long'&&+p.entry*+p.qty<=250.0000001){
+ if(data.deskVersion===71&&data.strategyVersion===1&&data.recoveryVersion===1&&data.enabled&&data.accountAsOf&&!data.partial&&(!data.warning||data.lateWatchError||data.lateAlert?.length)&&!data.pending&&data.accountIdStatus==='matched'&&data.positions.length===1&&p.side==='long'&&+p.entry*+p.qty<=250.0000001){
   show('adopt');
   $('adopt').onclick=()=>{
    if(busy||view!==data)return;
@@ -169,7 +169,7 @@ function draw(data){
  $('cash').textContent='Cash '+money(data.cash);$('power').textContent='Buying power '+money(data.power);
  $('state').textContent=data.auto?'Active · '+data.auto.symbol+(data.auto.budget?' · '+money(data.auto.budget):'')+(data.protection?.bought?' · Exit only':data.auto.managing?' · Exit only · 0.5% trail':' · Entries until '+new Date(data.auto.until).toLocaleTimeString()):'Autopilot off';
  $('notice').textContent=[data.warning,!data.enabled&&data.accountIdStatus!=='mismatch'?'Locked. The Worker needs STOCKS mode and PAPER_EXECUTE set to YES.':'',data.pending?'Order unconfirmed. Check Alpaca before submitting again.':'',data.notice].filter(Boolean).join(' ');
- $('foot').textContent=connected?'Stop entries prevents new automated buys. With engine V70, managed positions and outstanding entries remain under exit supervision. Manual or legacy positions require separate review. Closing this page clears your passcode.':'Practice uses an invented price path. Reloading resets this account. No orders reach Alpaca.';
+ $('foot').textContent=connected?'Stop entries prevents new automated buys. With engine V71, managed positions and outstanding entries remain under exit supervision. Manual or legacy positions require separate review. Closing this page clears your passcode.':'Practice uses an invented price path. Reloading resets this account. No orders reach Alpaca.';
  $('positions').textContent=data.positions?.length?'':data.warning?'Unavailable':'No open positions';
  for(const p of data.positions||[])item('positions',p.qty+' × '+p.symbol,money(p.pnl)+' open','Entry '+money(p.entry)+' · Last '+money(p.last)+(+p.entry>0&&+p.qty>0&&Number.isFinite(+p.pnl)?' · '+(100*+p.pnl/(+p.entry*+p.qty)).toFixed(2)+'%':''));
  $('orders').textContent=data.orders?.length?'':data.warning?'Unavailable':'No orders yet';
@@ -256,7 +256,7 @@ $('action').onclick=()=>{
  clearTicket();
  if(mode===1)return perform('assist',connected?{symbol:symbol(),amount:tradeAmount()}:{symbol:symbol()});
  if(connected&&view?.guardVersion!==1)return say('Refresh to load protection.');
- if(confirm(connected?'Allow one Alpaca PAPER buy of up to '+money(tradeAmount())+' in '+symbol()+' within 30 minutes? AI checks every 5 minutes while flat. Cancel any unfilled remainder. '+exitTerms:'Start the fictional two-order demo?'))perform('start',connected?{symbol:symbol(),confirm:true,manageExit:true,guardVersion:1,amount:tradeAmount()}:{symbol:symbol(),confirm:true});
+ if(confirm(connected?'Allow one Alpaca PAPER buy of up to '+money(tradeAmount())+' in '+symbol()+' within 30 minutes? AI checks every 5 minutes while flat. Cancel any unfilled remainder. '+exitTerms:'Start the fictional two-order demo?'))perform('start',connected?{symbol:symbol(),confirm:true,manageExit:true,guardVersion:1,strategyVersion:1,amount:tradeAmount()}:{symbol:symbol(),confirm:true});
 };
 $('confirm').onclick=()=>{
  if(!ticket||busy)return;const t=ticket;clearTicket();
@@ -266,7 +266,7 @@ $('confirm').onclick=()=>{
 $('symbol').oninput=()=>{clearTicket();controls()};
 $('tradeAmount').oninput=()=>{clearTicket();controls()};
 $('qty').oninput=$('discard').onclick=clearTicket;
-$('stop').onclick=()=>{if(connected&&view?.deskVersion!==70){if(!confirm('Older engine: Stop may leave an unprotected position. Verify directly in Alpaca. Continue?'))return}perform('stop')};
+$('stop').onclick=()=>{if(connected&&![70,71].includes(view?.deskVersion)){if(!confirm('Older engine: Stop may leave an unprotected position. Verify directly in Alpaca. Continue?'))return}perform('stop')};
 $('reconcilePending').onclick=()=>perform('reconcile');
 $('confirmAbsent').onclick=()=>{
  const ref=view?.recovery?.ref,account=view?.paperAccountId;
@@ -451,6 +451,8 @@ function renderEntry(d){
  if(d.status)jAdd(row,'p',d.status+' · '+d.qty+' shares · '+(d.orderType==='stop'?'Stop '+money(d.stopPrice):d.orderType==='market'?'Market':'Limit '+money(d.limit)));
  else if(['buy','sell'].includes(d.side))jAdd(row,'p','No submission recorded');
  if(d.dip)jAdd(row,'p',dipText(d.dip));
+ if(d.strategyInput)jAdd(row,'p','AI input · '+d.strategyInput.barsAvailable+' completed bars · Spread '+d.strategyInput.spreadBps+' bps · SPY return '+(d.strategyInput.spyReturnPct==null?'unavailable':d.strategyInput.spyReturnPct+'%'));
+ if(d.executionCosts){const c=d.executionCosts;jAdd(row,'p','Estimated execution cost vs quote: '+jMoney(c.fillVsMid)+' · half-spread '+jMoney(c.halfSpread)+' · fill vs touch '+jMoney(c.fillVsQuotedTouch)+(c.indicative?' · indicative quote':'')+' (excludes fees; includes price movement)');}
  if(d.avg){
   jAdd(row,'p',d.filled+' filled @ '+jMoney(d.avg)+' · '+jClock.format(d.fillTime)+' ET');
   if(d.side==='sell')jAdd(row,'p',d.pnl==null?'Entry basis unavailable':'Entry '+jMoney(d.basis)+' → Exit '+jMoney(d.avg)+' · '+jMoney(d.pnl),d.pnl>=0?'up':'down');
