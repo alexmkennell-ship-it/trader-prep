@@ -448,3 +448,45 @@ test('unrelated open order explains why missing evidence cannot advance',async()
  data.orders=[{id:crypto.randomUUID(),symbol:'XYZ',status:'new',client_order_id:'outside'}];
  await send('reconcile');const status=await send('status');assert.equal(status.recovery.checks,0);assert.match(status.recovery.blocked,/open broker order/);
 });
+
+test('late-watch scans use one history request per minute, including across restart',async()=>{
+ const {send,data,obj,env}=setup();
+ await send('status');
+ const state=await obj.deskReady;
+ state.lateWatch=Array.from({length:10},(_,i)=>({ref:'tpd-watch-'+i,account:env.ALPACA_PAPER_ACCOUNT_ID,symbol:'ABC',side:'buy',qty:.5,at:Date.now(),submittedAt:Date.now()-60000}));
+ const original=global.fetch;let list=0,individual=0;
+ global.fetch=async(url,opt)=>{if(url.includes('status=all&limit=500&after='))list++;if(url.includes('by_client_order_id'))individual++;return original(url,opt)};
+ await send('tick');await send('tick');assert.equal(list,1);assert.equal(individual,0);
+ const restored={env,ctx:{storage:{...obj.ctx.storage,async get(){return JSON.parse(JSON.stringify(state))}}}};
+ await handle(restored,null,true);assert.equal(list,1);
+ const saved=await restored.deskReady;saved.lateScanAt=Date.now()-60001;
+ await handle(restored,null,true);assert.equal(list,2);assert.equal(individual,0);
+});
+test('late history at provider limit locks new tickets rather than asserting complete surveillance',async()=>{
+ const {send,data,obj,env,calls}=setup();await send('status');const state=await obj.deskReady;
+ state.lateWatch=[{ref:'tpd-watch',account:env.ALPACA_PAPER_ACCOUNT_ID,symbol:'ABC',side:'buy',qty:.5,at:Date.now()}];
+ const original=global.fetch;
+ global.fetch=async(url,opt)=>url.includes('status=all&limit=500&after=')?Response.json(Array.from({length:500},(_,i)=>({client_order_id:'other-'+i}))):original(url,opt);
+ await send('tick');assert.equal((await send('status')).lateWatchError,true);
+ assert.match((await send('status')).lateWatchReason,/500/);assert.ok((await send('review')).error);assert.equal(calls.length,0);
+});
+test('explicit rejection does not add a watch',async()=>{
+ const {send,data,obj}=setup();const {ticket}=await send('review',{amount:25});data.reject=422;
+ await send('confirm',{id:ticket.id});assert.equal((await send('status')).lateWatchCount,0);
+});
+test('late-alert existing long may be protected but cannot initiate another buy',async()=>{
+ const {send,data,obj,env,calls}=setup();await send('status');
+ const state=await obj.deskReady;state.lateAlert=['tpd-late'];state.lateWatchError=true;
+ data.positions=[{symbol:'ABC',qty:'.5',avg_entry_price:'42',current_price:'42',side:'long'}];data.fill=true;
+ assert.ok((await send('review')).error);
+ const result=await send('protectExisting',{confirm:true,account:env.ALPACA_PAPER_ACCOUNT_ID,qty:.5,entry:42});
+ assert.ok(result.message);assert.deepEqual(calls.map(o=>o.type),['stop']);
+ assert.ok((await send('status')).lateAlert.length);
+});
+test('unflat managed session backs off after close',async()=>{
+ const {send,data,obj,calls}=setup();data.fill=true;await send('start',{confirm:true});await send('tick');
+ const state=await obj.deskReady;state.auto.close=Date.now()-1;
+ data.clock={is_open:false,next_close:new Date(Date.now()+86400000)};
+ data.positions.push({symbol:'XYZ',side:'long',qty:'1',avg_entry_price:'1'});
+ await send('tick');assert.ok(data.alarm-Date.now()>=59000);assert.equal(calls.length,2);
+});
