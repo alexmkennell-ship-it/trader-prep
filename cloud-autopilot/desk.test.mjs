@@ -236,10 +236,26 @@ test('existing position is detected read-only until confirmed and never generate
 });
 test('paper status uses Alpaca clock and discards stale readings without hiding positions',async()=>{
  const {send,data}=setup();
- const r=await send('status');assert.equal(r.market.open,true);assert.equal(r.deskVersion,69);
+ const r=await send('status');assert.equal(r.market.open,true);assert.equal(r.deskVersion,70);
  const next=Date.now()+900000;
  data.clock={timestamp:new Date(),is_open:false,next_open:new Date(next)};
  const closed=await send('status');assert.equal(closed.market.open,false);assert.equal(closed.market.next,next);
  data.clock.timestamp=new Date(Date.now()-60000);
  const stale=await send('status');assert.equal(stale.market,undefined);assert.deepEqual(stale.positions,[]);
+});
+
+test('busy status returns read-only heartbeat without acquiring or releasing trade lock',async()=>{
+ const {send,obj,calls,env}=setup();
+ obj.deskBusy=true;obj.lastEngineTick=Date.now()-1000;
+ obj.deskReady=Promise.resolve({auto:{guard:true,account:env.ALPACA_PAPER_ACCOUNT_ID,stamp:Date.now()-2000,stopState:'new',floor:40}});
+ const r=await send('status');
+ assert.equal(r.partial,true);assert.equal(r.monitorVersion,1);assert.equal(r.monitor.protection.floor,40);
+ assert.equal(r.accountAsOf,undefined);assert.equal(r.positions,undefined);assert.equal(obj.deskBusy,true);assert.equal(calls.length,0);
+ env.ALPACA_PAPER_ACCOUNT_ID='other';
+ assert.equal((await send('status')).monitor.protection,null);
+});
+test('full snapshot has independent timestamps and realized journal scope',async()=>{
+ const {send}=setup();
+ const r=await send('status');assert.equal(r.monitorVersion,1);assert.ok(r.monitor.at>0);assert.ok(r.accountAsOf>0);
+ assert.deepEqual(r.journalRealized,{count:0,pnl:0});
 });
