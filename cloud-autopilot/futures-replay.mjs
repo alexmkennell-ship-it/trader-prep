@@ -1,8 +1,9 @@
 "use strict";
-import {ruleFor,strategies,strategyRevision} from "./futures-rules.mjs";
+import {ruleFor,strategies,strategyRevision,normalizeTickSettings} from "./futures-rules.mjs";
 export function futuresReplay(input,settings={}) {
  const specs={MES:{tick:.25,multiplier:5},MNQ:{tick:.25,multiplier:2},MYM:{tick:1,multiplier:.5},M2K:{tick:.1,multiplier:5}};
  const {capital=500,margin=250,commission=1,slipTicks=1,stopTicks=12,targetTicks=24,maxDailyLoss=50,maxTrades=3,fast=5,slow=15,strategyId="sma"}=settings;
+ const cfg=normalizeTickSettings(settings.tickSettings??{fixedStop:stopTicks,fixedTarget:targetTicks});
  const spec=specs[input?.product];
  if(!strategies.some(x=>x.id===strategyId))throw Error("Unknown strategy");
  if(!spec||!["databento","synthetic"].includes(input?.source))throw Error("Select a supported product and source");
@@ -25,7 +26,7 @@ export function futuresReplay(input,settings={}) {
  let cash=capital,peak=capital,trough=capital,drawdown=0,pos=null,pending=null,entryDisabled=false;
  const trades=[],equity=[],decisions=[],diagnostics={};
  const count=k=>diagnostics[k]=(diagnostics[k]||0)+1;
- const tickValue=tick*multiplier,rule=ruleFor(strategyId,bars,diagnostics);
+ const tickValue=tick*multiplier,rule=ruleFor(strategyId,bars,diagnostics,cfg);
  const mark=ticks=>cash+(pos?(ticks-pos.entry)*pos.side*tickValue-commission:0);
  const observe=value=>{trough=Math.min(trough,value);peak=Math.max(peak,value);drawdown=Math.max(drawdown,peak-value);if(capital-value>=maxDailyLoss||value<0)entryDisabled=true;};
  function close(b,ticks,reason){
@@ -43,7 +44,7 @@ export function futuresReplay(input,settings={}) {
   if(pending&&!pos&&!entryDisabled&&!last&&trades.length<maxTrades&&cash<margin+commission)count('capitalBlockedSignals');
   if(pending?.stopLevel!==undefined){
    const fill=b.open+pending.side*slipTicks,risk=pending.side*(fill-pending.stopLevel),reward=pending.side*(pending.targetLevel-fill);
-   if(risk<1||risk>24||reward<risk){count('entryRiskRejected');pending=null}
+   if(risk<1||risk>cfg.crtMaxStop||reward<risk||(cfg.crtMaxTarget>0&&reward>cfg.crtMaxTarget)){count('entryRiskRejected');pending=null}
    else pending={...pending,stopTicks:risk,targetTicks:reward};
   }
   if(pending&&!pos&&!entryDisabled&&!last&&trades.length<maxTrades&&cash>=margin+commission){
@@ -74,12 +75,12 @@ export function futuresReplay(input,settings={}) {
    if(strategyId==='sma'){
     const a=mean(i,fast)-mean(i,slow),p=mean(i-1,fast)-mean(i-1,slow);
     const side=p<=0&&a>0?1:p>=0&&a<0?-1:0;
-    if(side){pending={side,stopTicks,targetTicks};count('signals')}
+    if(side){pending={side,stopTicks:cfg.fixedStop,targetTicks:cfg.fixedTarget};count('signals')}
    }else pending=rule(i);
    if(pending)decisions.push({time:b.time,action:"signal after close",side:pending.side===1?"long":"short"});
   }
  }
- return {strategyId,strategyRevision,source:input.source,syntheticMinutes:bars.filter(b=>b.synthetic).length,product:input.product,instrumentId:id,capital,assumedMargin:margin,endingEquity:cash,netPnl:cash-capital,fees:trades.reduce((s,t)=>s+t.fees,0),maxDrawdown:drawdown,minEquity:trough,maxEquity:peak,winRate:trades.length?trades.filter(t=>t.pnl>0).length/trades.length:null,entryDisabled,diagnostics,capitalBlockedAtStart:capital<margin+commission,capitalBlockedAtEnd:cash<margin+commission,trades,equity,decisions,baselinePnl:0,settings:{capital,margin,commission,slipTicks,stopTicks,targetTicks,maxDailyLoss,maxTrades,fast,slow}};
+ return {strategyId,strategyRevision,source:input.source,syntheticMinutes:bars.filter(b=>b.synthetic).length,product:input.product,instrumentId:id,capital,assumedMargin:margin,endingEquity:cash,netPnl:cash-capital,fees:trades.reduce((s,t)=>s+t.fees,0),maxDrawdown:drawdown,minEquity:trough,maxEquity:peak,winRate:trades.length?trades.filter(t=>t.pnl>0).length/trades.length:null,entryDisabled,diagnostics,capitalBlockedAtStart:capital<margin+commission,capitalBlockedAtEnd:cash<margin+commission,trades,equity,decisions,baselinePnl:0,settings:{capital,margin,commission,slipTicks,stopTicks:cfg.fixedStop,targetTicks:cfg.fixedTarget,maxDailyLoss,maxTrades,fast,slow,tickSettings:cfg}};
 }
 export function syntheticFutures(product="MES"){
  const ticks={MES:.25,MNQ:.25,MYM:1,M2K:.1};if(!ticks[product])throw Error("Unknown product");
@@ -94,9 +95,9 @@ export function syntheticFutures(product="MES"){
 }
 
 
-export function compareFutures(input,capital=500){
+export function compareFutures(input,capital=500,tickSettings){
  const portfolios=strategies.map(meta=>{
-  const {decisions,...result}=futuresReplay(input,{strategyId:meta.id,capital});
+  const {decisions,...result}=futuresReplay(input,{strategyId:meta.id,capital,tickSettings});
   return {...meta,...result};
  });
  return {comparisonVersion:1,strategyRevision,portfolios};
