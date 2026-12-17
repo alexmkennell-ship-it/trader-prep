@@ -1,0 +1,94 @@
+// Historical-data only. No brokerage API, trading credentials, scheduled downloads or automatic retries.
+import {futuresReplay} from './futures-replay.mjs';
+const products=['MES','MNQ','MYM','M2K'],minute=60000;
+export const limits=Object.freeze({maxEstimatedPerRun:.10,maxEstimatedPerDay:.50,maxDownloadsPerDay:5,maxMinutes:360,quoteLifetimeMs:120000});
+class LabError extends Error {}
+const need=(condition,message)=>{if(!condition)throw new LabError(message)};
+const day=()=>new Date().toISOString().slice(0,10);
+const queryTime=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\.000Z$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString()===s?Date.parse(s):NaN;
+export function requestSpec(body,now=Date.now()){
+ const {product,start,end}=body,from=queryTime(start),to=queryTime(end);
+ need(products.includes(product),'Select a supported micro futures contract.');
+ need(Number.isFinite(from)&&Number.isFinite(to)&&from%600000===0&&to%600000===0&&to-from>=30*minute&&to-from<=limits.maxMinutes*minute&&to<=now-24*60*minute,'Choose a completed 30–360 minute UTC window on 10-minute boundaries, at least 24 hours old.');
+ return {product,start,end};
+}
+function params(s){return {dataset:'GLBX.MDP3',schema:'ohlcv-1m',symbols:s.product+'.v.0',stype_in:'continuous',stype_out:'instrument_id',start:s.start,end:s.end}}
+async function provider(env,method,s,extra={},post=false){
+ const key=env.DATABENTO_API_KEY;
+ need(typeof key==='string'&&key.length>=20,'Databento key is not configured on the Worker.');
+ const p=params(s);if(method==='metadata.get_cost')delete p.stype_out;
+ const form=new URLSearchParams({...p,...extra});
+ const url='https://hist.databento.com/v0/'+method+(post?'':'?'+form);
+ let r;
+ try{r=await fetch(url,{method:post?'POST':'GET',redirect:'error',cache:'no-store',headers:{Authorization:'Basic '+btoa(key+':'),...(post?{'Content-Type':'application/x-www-form-urlencoded'}:{})},body:post?form:undefined,signal:AbortSignal.timeout(18000)})}catch{throw new LabError('Databento connection unavailable. Check the provider before retrying.')}
+ need(r.ok,'Databento returned HTTP '+r.status+'. Check data availability, entitlements and billing.');
+ need(!r.headers.get('x-warning'),'Databento returned a data warning. Review the selected window.');
+ const reader=r.body?.getReader();need(reader,'Empty provider response.');
+ let bytes=0,out='';const decoder=new TextDecoder('utf-8',{fatal:true});
+ try{while(true){const {done,value}=await reader.read();if(done)break;bytes+=value.byteLength;need(bytes<=512000,'Historical response exceeds the lab size limit.');out+=decoder.decode(value,{stream:true})}out+=decoder.decode()}finally{try{await reader.cancel()}catch{}}
+ return out;
+}
+async function estimate(env,s){
+ const text=await provider(env,'metadata.get_cost',s,{limit:String(limits.maxMinutes+1)});
+ let value;try{value=JSON.parse(text)}catch{}
+ need(typeof value==='number'&&Number.isFinite(value)&&value>=0,'Databento cost estimate unavailable.');
+ return value;
+}
+const decimal=v=>(typeof v==='number'||typeof v==='string'&&/^\d+(?:\.\d+)?$/.test(v))?Number(v):NaN;
+export function decodeBars(text,s){
+ const lines=text.trim().split(/\r?\n/).filter(Boolean);need(lines.length>=17&&lines.length<=limits.maxMinutes,'Not enough bars or unexpected provider row count.');
+ const from=Date.parse(s.start),to=Date.parse(s.end),bars=[];let previous=null,id=null,gaps=0;
+ for(const line of lines){
+  let r;try{r=JSON.parse(line)}catch{throw new LabError('Invalid Databento JSON record.')}
+  const raw=r?.hd?.ts_event,stamp=typeof raw==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00(?:\.0{1,9})?Z$/.test(raw)?Date.parse(raw):NaN;
+  const instrumentId=r?.hd?.instrument_id;
+  need(Number.isInteger(instrumentId)&&instrumentId>0&&r.hd.rtype===33&&Number.isFinite(stamp)&&stamp>=from&&stamp<to&&stamp%minute===0,'Unexpected Databento minute record.');
+  if(id===null)id=instrumentId;need(id===instrumentId,'Contract roll detected. Select a shorter single-contract window.');
+  if(previous){
+   const n=(stamp-Date.parse(previous.time))/minute-1;
+   need(Number.isInteger(n)&&n>=0&&n<=3,'Missing or unordered data; choose a smaller uninterrupted window.');
+   for(let j=1;j<=n;j++){const p=previous.close;bars.push({time:new Date(Date.parse(previous.time)+j*minute).toISOString(),instrumentId,open:p,high:p,low:p,close:p,volume:0,synthetic:true});gaps++}
+  }
+  const b={time:new Date(stamp).toISOString(),instrumentId,open:decimal(r.open),high:decimal(r.high),low:decimal(r.low),close:decimal(r.close),volume:decimal(r.volume)};
+  bars.push(b);previous=b;
+ }
+ need(gaps/bars.length<=.05,'Too many missing minutes for a reliable replay.');
+ const missingEdges=(Date.parse(bars[0].time)-from+to-minute-Date.parse(bars.at(-1).time))/minute;
+ need(missingEdges<=3,'Historical window is incomplete at its boundaries.');
+ return {source:'databento',product:s.product,bars,missingEdges};
+}
+export async function futuresLab(obj,body){
+ if(obj.futuresBusy)return {error:'Futures Lab busy. Wait for the current request to finish.'};
+ obj.futuresBusy=true;
+ const storage=obj.ctx.storage;
+ try{
+  const env=obj.env;
+  const state=await storage.get('futuresBudget')||{};
+  if(state.day!==day()){state.day=day();state.estimated=0;state.downloads=0;state.ticket=null}
+  if(body.action==='futuresStatus')return {futuresVersion:1,configured:!!env.DATABENTO_API_KEY,limits,estimatedReserved:state.estimated,downloads:state.downloads};
+  need(body.action==='futuresQuote'||body.action==='futuresReplay','Unknown futures lab action.');
+  if(body.action==='futuresQuote'){
+   const spec=requestSpec(body);
+   need(Date.now()-(state.lastQuote||0)>=5000,'Wait five seconds before requesting another estimate.');
+   state.lastQuote=Date.now();state.ticket=null;await storage.put('futuresBudget',state);
+   const cost=await estimate(env,spec);
+   need(cost<=limits.maxEstimatedPerRun&&state.estimated+cost<=limits.maxEstimatedPerDay&&state.downloads<limits.maxDownloadsPerDay,'Estimate exceeds the lab spending or download limit.');
+   state.ticket={id:crypto.randomUUID(),spec,cost,expires:Date.now()+limits.quoteLifetimeMs};
+   await storage.put('futuresBudget',state);
+   return {futuresVersion:1,quote:state.ticket,estimatedReserved:state.estimated,downloads:state.downloads,limits};
+  }
+  const t=state.ticket;
+  need(body.confirm===true&&typeof body.id==='string'&&t?.id===body.id&&Date.now()<t.expires,'Get a fresh estimate and explicitly confirm the download.');
+  const cost=await estimate(env,t.spec);
+  need(cost<=t.cost&&cost<=limits.maxEstimatedPerRun&&state.estimated+cost<=limits.maxEstimatedPerDay&&state.downloads<limits.maxDownloadsPerDay,'Estimate changed or budget exhausted. Request a new estimate.');
+  // Reserve original approved estimate and consume ID durably BEFORE paid request.
+  state.estimated+=t.cost;state.downloads++;state.ticket=null;await storage.put('futuresBudget',state);
+  const raw=await provider(env,'timeseries.get_range',t.spec,{encoding:'json',compression:'none',pretty_px:'true',pretty_ts:'true',map_symbols:'false',limit:String(limits.maxMinutes+1)},true);
+  const input=decodeBars(raw,t.spec);
+  let result;try{result=futuresReplay(input)}catch(e){throw new LabError('Data rejected by the replay validator. The download may still be billed.')}
+  // No raw provider data stored or sent to the client. Private derived simulation only.
+  const {decisions,...summary}=result;
+  return {futuresVersion:1,spec:t.spec,estimate:cost,estimatedReserved:state.estimated,downloads:state.downloads,missingEdges:input.missingEdges,result:summary};
+ }catch(e){return {error:e instanceof LabError?e.message:'Futures Lab unavailable. Check Databento usage before retrying.'}}
+ finally{obj.futuresBusy=false}
+}
