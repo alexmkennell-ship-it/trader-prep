@@ -22,6 +22,7 @@ const server=http.createServer((req,res)=>{
    page.on('dialog',d=>{dialogs++;return acceptDialog?d.accept():d.dismiss()});
    await page.route('**/*',async route=>{
     const req=route.request(),url=req.url();
+    if(url.startsWith(origin+'/')&&/\/(?:theme|style)\.css(?:\?|$)/.test(url))return route.abort(); // Simulate a stale or unavailable external stylesheet.
     if(url.startsWith(origin+'/'))return route.continue();
     if(url==='https://trader-prep-autopilot.alexmkennell.workers.dev/desk'){
      const headers={'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type'};
@@ -68,6 +69,11 @@ const server=http.createServer((req,res)=>{
    await page.locator('#deskFrame').waitFor({state:'hidden'});
    assert.equal(await page.locator('#deskFrame').count(),1);
    await page.locator('.market-page-heading').waitFor({state:'visible'});
+   const nav=page.locator('#workspaceNav'),icon=nav.locator('svg').first();
+   assert.equal(await nav.evaluate(el=>getComputedStyle(el).position),'fixed');
+   const box=await icon.boundingBox();assert.ok(box.width<=24&&box.height<=24,'Workspace icons must stay small without external CSS');
+   assert.equal(await page.locator('#nav-settings').isVisible(),false);
+
    await page.screenshot({path:'test-screenshots/markets-'+viewport.width+'.png'});
    await page.locator('[data-page="autopilot"]').click();await desk.locator('#balance').waitFor({state:'visible'});
    assert.equal(await desk.locator('#login').isVisible(),false);
