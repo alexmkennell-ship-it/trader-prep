@@ -306,3 +306,24 @@ test('guard stays active across close and Stop until unresolved position reconci
  await send('tick');assert.ok((await send('status')).auto);assert.equal(state.auto.marketClosed,true);
  assert.equal(calls.length,2);
 });
+
+test('persisted uncertain entry recovers after object eviction without another buy',async()=>{
+ const {send,obj,data,calls}=setup();data.fail=true;
+ await send('start',{confirm:true});await send('tick');assert.equal(calls.length,1);
+ const saved=JSON.parse(JSON.stringify(await obj.deskReady));
+ assert.ok(saved.pending);assert.equal(saved.auto.bought,true);
+ const entry={...calls[0],id:crypto.randomUUID(),status:'filled',filled_qty:calls[0].qty,filled_avg_price:'42'};
+ data.orders=[entry];data.positions=[{symbol:'ABC',side:'long',qty:entry.qty,avg_entry_price:'42',current_price:'42'}];data.fail=false;data.fill=true;
+ const restored={env:obj.env,ctx:{storage:{...obj.ctx.storage,async get(){return saved}}}};
+ await handle(restored,null,true);assert.equal(calls.length,2);assert.equal(calls[1].type,'stop');
+ const status=await (await handle(restored,{json:async()=>({action:'status'})})).json();assert.equal(status.pending,null);assert.ok(status.auto);
+ const savedAgain=JSON.parse(JSON.stringify(await restored.deskReady));
+ const next={env:obj.env,ctx:{storage:{...obj.ctx.storage,async get(){return savedAgain}}}};
+ await handle(next,null,true);assert.equal(calls.length,2);
+});
+test('definite rejection of automated entry ends guard and retains buy attempt budget',async()=>{
+ const {send,data,calls}=setup();data.reject=403;
+ await send('start',{confirm:true});await send('tick');
+ const status=await send('status');assert.equal(status.pending,null);assert.equal(status.auto,null);assert.ok(status.riskUsed>0);
+ await send('tick');assert.equal(calls.length,1);
+});
