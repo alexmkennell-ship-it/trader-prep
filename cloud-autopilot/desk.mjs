@@ -121,7 +121,7 @@ function logFill(db,accountId,order){
 async function submit(env,storage,s,ticket,auto=false){
  const {symbol,side,qty,limit,id,reason}=ticket;
  if(s.lateWatch?.length)await scanLate(env,storage,s);
- requireThat(!s.lateAlert?.length&&!s.lateWatchError,'Late order surveillance requires review.');
+ requireThat(!s.lateAlert?.length&&!s.lateWatchError&&(!s.lateWatch?.length||Date.now()-s.lateScanAt<60000),'Late order surveillance requires review.');
  requireThat(enabled(env)&&ticket.until>Date.now(),'Ticket expired or trading disabled.');
  const {a,p,q,positions,asset,close:snapClose}=await snapshot(env,symbol);
  requireThat(ticket.account===a.id,'Account changed.');
@@ -198,25 +198,34 @@ async function resolveMissing(read,expected,{operator=false}={}){
 // Keep retired potentially dispatched IDs across sessions and restarts. Never
 // silently expire them or submit/cancel an order from this read-only watcher.
 function rememberAbsent(s,intent){
- if(intent.phase==='prepared')return;
+ if(intent.phase==='prepared'||intent.phase==='rejected')return;
  const watches=s.lateWatch??=[];
- if(!watches.some(x=>x.ref===intent.ref))watches.push({ref:intent.ref,account:intent.account,symbol:intent.symbol,side:intent.side,qty:intent.qty,at:Date.now()});
+ if(!watches.some(x=>x.ref===intent.ref))watches.push({ref:intent.ref,account:intent.account,symbol:intent.symbol,side:intent.side,qty:intent.qty,at:Date.now(),submittedAt:intent.at});
 }
 async function scanLate(env,storage,s){
  if(!s.lateWatch?.length)return;
+ const now=Date.now();
+ if(Number.isFinite(s.lateScanAt)&&now-s.lateScanAt<60000)return;
+ // Persist the attempt timestamp before any provider request, including failures.
+ s.lateScanAt=now;await storage.put('desk',s);
  try{
   const a=await account(env);
-  const found=await Promise.all(s.lateWatch.map(async w=>{
-   requireThat(w.account===a.id,'Watched account changed.');
-   try{
-    const o=await api(env,'/v2/orders:by_client_order_id?client_order_id='+encodeURIComponent(w.ref));
-    requireThat(o?.client_order_id===w.ref&&uuid.test(o.id)&&o.symbol===w.symbol&&o.side===w.side&&Math.abs(+o.qty-+w.qty)<1e-9,'Late order identity unverified.');
-    logFill(storage.sql,a.id,o);return w.ref;
-   }catch(e){if(e instanceof ProviderError&&e.status===404)return null;throw e}
-  }));
-  s.lateWatchError=false;
-  const refs=found.filter(Boolean);
+  requireThat(s.lateWatch.every(w=>w.account===a.id),'Watched account changed.');
+  // Legacy watches lack submittedAt: query from before their retirement by a day.
+  // If history is truncated, never infer absence from an incomplete response.
+  const earliest=Math.min(...s.lateWatch.map(w=>Number.isFinite(w.submittedAt)?w.submittedAt:w.at-86400000));
+  requireThat(Number.isFinite(earliest),'Invalid watch timestamp.');
+  const orders=await api(env,'/v2/orders?status=all&limit=500&after='+encodeURIComponent(new Date(earliest-60000).toISOString()));
+  requireThat(Array.isArray(orders),'Incomplete late order history.');
+  const byRef=new Map(orders.map(o=>[o.client_order_id,o]));
+  const refs=[];
+  for(const w of s.lateWatch){
+   const o=byRef.get(w.ref);if(!o)continue;
+   requireThat(uuid.test(o.id)&&o.symbol===w.symbol&&o.side===w.side&&Math.abs(+o.qty-+w.qty)<1e-9,'Late order identity unverified.');
+   logFill(storage.sql,a.id,o);refs.push(w.ref);
+  }
   if(refs.length){s.lateAlert=[...new Set([...(s.lateAlert||[]),...refs])];s.stopped=true;s.ticket=null;if(s.auto&&!s.auto.bought)s.auto=null;}
+  s.lateWatchError=orders.length>=500;
  }catch{s.lateWatchError=true}
  await storage.put('desk',s);
 }
@@ -292,7 +301,7 @@ async function guardTick(obj,s,operatorRef=null){
  try{saveDip(storage.sql,g)}catch{console.warn("Dip journal unavailable")}
  if(s.auto===g&&g.exit)disconnect(obj);
  await save();
- if(current())await schedule(g.marketClosed||g.awaitingBroker?60000:g.unverified?5000:g.exit&&!g.exitRef?2000:g.exitRef||!g.stopRef||g.stopState!=='new'?2000:12000);
+ if(current())await schedule(g.marketClosed||g.awaitingBroker||Date.now()>=g.close?60000:g.unverified?5000:g.exit&&!g.exitRef?2000:g.exitRef||!g.stopRef||g.stopState!=='new'?2000:12000);
  else if(s.lateWatch?.length)await schedule(60000);
  return {};
 }
@@ -392,7 +401,7 @@ async function run(obj,body,tick){
   await api(env,'/v2/orders/'+body.id,null,'DELETE');return {message:'Cancel requested. Check order status.'};
  }
  requireThat(enabled(env)&&!s.pending,'Stock paper trading is locked or an order needs review.');
- requireThat(!s.lateAlert?.length&&!s.lateWatchError,'Late order surveillance requires review.');
+ if(action!=='protectExisting')requireThat(!s.lateAlert?.length&&!s.lateWatchError,'Late order surveillance requires review.');
  if(tick){
   const auto=s.auto;
   const deadline=auto.manage&&auto.bought&&Date.now()>=auto.until;
