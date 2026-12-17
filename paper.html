@@ -10,18 +10,18 @@
 <script defer src="paper.js"></script>
 </head>
 <body>
-<header class="standalone-header"><a href="./index.html">‹ Markets</a><strong>TraderPrep</strong><span>PAPER ONLY</span></header>
+<header class="standalone-header"><a href="./index.html">‹ Markets</a><strong>TraderPrep</strong><span id="standaloneMode">PAPER ONLY</span></header>
 <main>
-<div class="row page-heading"><div><small class="eyebrow">TRADING WORKSPACE</small><h1 id="pageTitle">Autopilot</h1></div><button id="refresh">↻ Refresh</button></div>
+<div class="row page-heading"><div><small class="eyebrow">TRADING WORKSPACE</small><h1 id="pageTitle">Autopilot</h1></div><button id="refresh" hidden>↻ Refresh</button></div>
 <div class="row" id="standaloneLinks"><button id="historyOpen">Journal</button><button id="labOpen">Strategy Lab</button><button id="settingsOpen">Settings</button><button id="backAutopilot">Autopilot</button></div>
 <p id="demoBanner" hidden role="status">DEMO · Fictional prices and funds. No Alpaca orders or AI requests.</p>
-<div class="row" id="paperClock"><div role="status"><strong id="stockState">Practice</strong><div id="stockNext"></div></div><small id="deskBuild">UI v72 · Paper v71</small></div>
+<div class="row" id="paperClock"><div role="status"><strong id="stockState">Practice</strong><div id="stockNext"></div></div></div>
 <p id="message" role="status"></p><button id="accountShortcut" hidden>Verify account in Settings</button>
 <div id="globalSafety" hidden><div class="row bar"><span id="state">Autopilot off</span><button id="stop">■ Stop entries</button></div>
-<p id="notice"></p><button id="reconcilePending" hidden>Reconcile pending order</button><p id="recoveryInfo" hidden></p><p id="lateOrderInfo" hidden role="alert"></p><button id="confirmAbsent" hidden>Confirm broker-verified absence</button><button id="releaseFlat" hidden>Release verified flat session</button><button id="retryExit" hidden>Authorize one exit retry</button></div>
+<p id="notice"></p><p id="lateOrderInfo" hidden role="alert"></p><details id="recoveryPanel" hidden open><summary>Order recovery controls</summary><button id="reconcilePending" hidden>Reconcile pending order</button><p id="recoveryInfo" hidden></p><button id="confirmAbsent" hidden>Confirm broker-verified absence</button><button id="releaseFlat" hidden>Release verified flat session</button><button id="retryExit" hidden>Authorize one exit retry</button></details></div>
 <div id="lab" class="workspace-page" hidden aria-labelledby="labTitle">
 <div class="row page-intro"><div><h2 id="labTitle">Stock strategy comparison</h2><p>Historical replay and simulated forward results.</p></div><button id="labClose">Autopilot</button></div>
-<section class="quiet-card"><h2>Futures Lab</h2><p>Historical futures replay · Databento integration is planned. No futures orders are enabled.</p></section>
+
 <div class="row" id="labTabs"><button id="replay">Replay</button><button id="forward">Forward test</button><button id="labReload">↻ Refresh</button></div>
 <p id="labStatus" role="status"></p>
 <button id="labConnect" class="primary">Connect for GLD results</button>
@@ -41,6 +41,7 @@
 <p>Each strategy invests its own cash in fractional shares. Signals fill at the next available five-minute open with a 0.05% cost per side. A missing bar can delay a fill. Max dip measures the largest decline from a portfolio peak at bar closes.</p>
 <p>For 30 minutes after entry, the strategy can exit on its own rule, a 1% loss or a 2% gain. Then a profitable trade trails its best closing price since the cutoff by 0.5%. It also exits if the estimated gain disappears. Strategies exit at the final five-minute bar’s open. Buy &amp; hold stays invested overnight as a benchmark.</p>
 <p>Simulations only. No broker orders or AI calls. Results can differ from actual fills.</p></details>
+<section class="quiet-card"><h2>Futures Lab</h2><p>Historical futures replay · Databento integration is planned. No futures orders are enabled.</p></section>
 </div>
 <div id="historyModal" class="workspace-page" hidden aria-labelledby="historyTitle">
 <div class="row page-intro"><div><h2 id="historyTitle">Paper-account performance</h2><p>Review confirmed fills and AI decisions separately.</p></div><button id="historyClose">Autopilot</button></div>
@@ -66,7 +67,7 @@
 <section><h2>Account source</h2><p>Paper account is the default. Demo is an offline, fictional workspace.</p><div class="row" id="source"><button id="connect" aria-pressed="true">Alpaca Paper</button><button aria-pressed="false" id="practice">Enable Demo</button></div><p id="connectionSummary" role="status"></p><button id="disconnectAccount">Disconnect paper account</button></section>
 <section id="paperAccountInfo" hidden><h2>Account verification</h2><p id="accountMatch"></p><label for="paperAccountId">Account identifier</label><div class="row account-id-row"><input id="paperAccountId" type="text" readonly autocomplete="off" spellcheck="false"><button id="copyAccountId" type="button">Copy UUID</button></div><details><summary>Account configuration instructions</summary><p>Paste this into Cloudflare → trader-prep-autopilot → Settings → Variables and Secrets → ALPACA_PAPER_ACCOUNT_ID, then deploy and refresh.</p></details><p id="copyAccountStatus" role="status"></p></section>
 <section><h2>Market data</h2><p>Manage the optional data keys and proxy used by the Markets tools. Broker and AI secrets remain in Cloudflare.</p><a class="text-link" href="./#market-settings" target="_top">Market data settings</a></section>
-<section><h2>About</h2><p>Interface v72 · Paper engine v71. Supervised paper trading only. No live trading or futures execution.</p></section>
+<section><h2>About</h2><p id="deskBuild">UI v72 · Paper v71</p><p> Supervised paper trading only. No live trading or futures execution.</p></section>
 </div>
 <div id="autopilotPage" class="workspace-page">
 <section id="login" hidden>
@@ -82,12 +83,9 @@
 </section>
 
 <div id="desk" hidden>
-<section id="balance">
-<div class="row"><span id="label"></span><small id="asof"></small></div>
-<div class="row"><strong id="equity"></strong><span id="day"></span></div>
-<div class="row"><span id="cash"></span><span id="power"></span></div>
-</section>
-<section id="monitorPanel" hidden><h2>Engine monitor</h2><div class="monitor-grid"><p id="engineHeartbeat"></p><p id="engineTick"></p><p id="guardCheck"></p><p id="quoteAge"></p><p id="accountAge"></p><p id="guardMonitor"></p><p id="openPnl"></p><p id="realizedPnl"></p></div><details><summary>Monitor details</summary><small>Heartbeat is a Worker response, not proof of execution. Protection checks and quotes are independently timestamped. Gross realized P&amp;L covers journal-tracked fills only; fees and outside trades may be missing.</small></details></section>
+<div id="priorityCards"><section><h2>Open positions</h2><div id="positions"></div></section>
+
+
 
 
 <section id="protection" hidden>
@@ -97,6 +95,12 @@
 <p>After a confirmed entry fill, TraderPrep requests a DAY sell stop 1% below the average fill, rounded down to cents. A fill can occur before the stop is accepted. If the stop is rejected, the app attempts a market exit. Unknown order states lock new entries until positively reconciled. Stop entries preserves active managed positions. Incomplete exits may be retried only after terminal-order and remaining-position verification; after three attempts, a fallback DAY stop is attempted when eligible. If protection cannot be verified, review Alpaca immediately.</p>
 <p>At a 1% gain, a 0.5% pullback from the highest observed bid triggers an exit. No fixed profit ceiling. For new V71 sessions, after a 30-minute post-fill window, a bid at or below entry also triggers an exit. New automated entries require IEX quotes no older than 15 seconds, with spread and quote drift limited to 20 bps. These filters do not tighten protective exits. A $25 account loss from the prior close or the final five minutes of the session triggers an exit attempt.</p>
 <p>For a managed market exit the app first cancels its own stop and verifies the remaining shares. There can be a gap in protection. IEX quotes can miss moves, and polling takes over if the stream fails. Check fills in Alpaca. DAY stops expire at the close.</p></details>
+</section>
+</div>
+<section id="balance">
+<div class="row"><span id="label"></span><small id="asof"></small></div>
+<div class="row"><strong id="equity"></strong><span id="day"></span></div>
+<div class="row"><span id="cash"></span><span id="power"></span></div>
 </section>
 <div class="grid">
 <div>
@@ -120,9 +124,10 @@
 <div id="review" hidden><h2 id="summary"></h2><p id="reason"></p><button class="primary" id="confirm"></button><button id="discard">Discard</button></div>
 </section>
 <p id="foot"></p>
+<section id="monitorPanel" hidden><h2>Engine monitor</h2><p id="engineHeartbeat"></p><details id="monitorDetails"><summary>Protection and account telemetry</summary><div class="monitor-grid"><p id="engineTick"></p><p id="guardCheck"></p><p id="quoteAge"></p><p id="accountAge"></p><p id="guardMonitor"></p><p id="openPnl"></p><p id="realizedPnl"></p></div><small>Heartbeat is a Worker response, not proof of execution. Protection checks and quotes are independently timestamped. Gross realized P&amp;L covers journal-tracked fills only; fees and outside trades may be missing.</small></details></section>
 </div>
 <div>
-<section><h2>Open positions</h2><div id="positions"></div></section>
+
 <section><h2>Order history</h2><div id="orders"></div></section>
 </div></div>
 </div>
