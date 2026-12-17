@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {protect,observe,stream,disconnect} from './guard.mjs';
+import {protect,observe,markSale,stream,disconnect} from './guard.mjs';
 const quote=(bp,age=0)=>({bp,ap:bp+.01,t:new Date(Date.now()-age).toISOString()});
 function setup(){
  const g={symbol:'GLD',account:'paper',buyRef:'buy',maxQty:.25,placed:Date.now(),until:Date.now()+1800000,close:Date.now()+3600000};
@@ -87,4 +87,15 @@ test('stream subscribes only after auth and wakes on trailing breach',async()=>{
   message({T:'q',S:'GLD',...quote(102)});message({T:'q',S:'GLD',...quote(101)});
   assert.equal(wake.at(-1),true);disconnect(obj);assert.equal(obj.feed,null);
  }finally{global.fetch=old}
+});
+test('dollar dip, recovery and partial exits use original lot and cumulative fills once',()=>{
+ const g={entry:100,qty:.25};
+ observe(g,quote(98,30000));assert.equal(g.dip,undefined);
+ for(const price of [98,104,101])observe(g,quote(price));
+ assert.deepEqual(g.dip,{basis:25,peak:1,worst:.5,drawdown:.75,existing:false});
+ const sale={client_order_id:'tpd-1',filled_qty:.125,filled_avg_price:102};
+ markSale(g,sale);markSale(g,sale);
+ observe(g,quote(96));assert.equal(g.dip.drawdown,1.25);
+ markSale(g,{...sale,filled_qty:.25,filled_avg_price:97});
+ assert.equal(g.dip.worst,.75);assert.equal(g.dip.drawdown,1.75);
 });

@@ -221,6 +221,7 @@ test('new paper session places a fractional stop, keeps monitoring and confirms 
  assert.equal(calls.length,2);
  const journal=await send('decisions');assert.equal(journal.summary.inputs,200);
  assert.ok(journal.groups.find(x=>x.source==='Broker stop').net<0);
+ assert.ok(Math.abs(journal.summary.worstDip-.60*calls[1].qty)<1e-8);assert.equal(journal.rows.filter(d=>d.dip).length,2);
 });
 test('existing position is detected read-only until confirmed and never generates a buy',async()=>{
  const {send,data,calls,env}=setup();data.fill=true;

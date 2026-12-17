@@ -30,6 +30,16 @@ function get(db,id,account){
  const r=[...db.exec('SELECT data FROM decisions WHERE id=? AND account=?',id,account)][0];
  return r?JSON.parse(r.data):null;
 }
+export function saveDip(db,g){
+ if(!g?.dip)return;
+ for(const ref of [g.buyRef,g.stopRef,g.exitRef]){
+  if(!ref?.startsWith('tpd-'))continue;
+  const d=get(db,ref.slice(4),g.account);
+  if(!d||d.symbol!==g.symbol||JSON.stringify(d.dip)===JSON.stringify(g.dip))continue;
+  d.dip=g.dip;
+  db.exec('UPDATE decisions SET data=? WHERE id=? AND account=?',JSON.stringify(d),d.id,g.account);
+ }
+}
 export function attempt(db,t,p){
  const d=get(db,t.id,t.account);if(!d)return;
  d.orderType=t.orderType||'limit';d.stopPrice=t.stopPrice;d.qty=t.qty;d.limit=t.limit;d.status='Unconfirmed';d.basis=Number(p?.avg_entry_price)||d.basis;
@@ -89,6 +99,8 @@ export function report(db,account,body){
  const [start,end]=period(body.date||day(Date.now()),body.kind||'day');
  const args=[account,start,end],where=' FROM decisions WHERE account=? AND dt>=? AND dt<?';
  const summary=db.exec(`SELECT count(*) n,
+  max(json_extract(data,'$.dip.worst')) worstDip,
+  max(json_extract(data,'$.dip.drawdown')) maxDrawdown,
   sum(json_extract(data,'$.side')='hold') holds,
   sum(json_extract(data,'$.side')='buy') buys,
   sum(json_extract(data,'$.side')='sell') sells,

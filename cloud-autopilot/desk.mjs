@@ -1,5 +1,5 @@
 import {protect,stream,disconnect} from './guard.mjs';
-import {init,usage,record,attempt,reconcile,sync,report} from './decisions.mjs';
+import {init,saveDip,usage,record,attempt,reconcile,sync,report} from './decisions.mjs';
 import {lab} from './lab.mjs';
 // Only this module handles the stock paper desk. Broker credentials stay here.
 const origin='https://trader-prep.alexmkennell.workers.dev';
@@ -180,6 +180,7 @@ async function guardTick(obj,s){
  }catch{
   if(s.auto===g){s.notice='URGENT · Protection or order unverified. Check Alpaca now. Retrying checks.';g.unverified=true}
  }
+ try{saveDip(storage.sql,g)}catch{console.warn("Dip journal unavailable")}
  if(s.auto===g&&g.exit)disconnect(obj);
  await save();
  if(current())await schedule(g.unverified?5000:g.exit&&!g.exitRef?650:g.exitRef||!g.stopRef||g.stopState!=='new'?2000:12000);
@@ -191,6 +192,7 @@ async function run(obj,body,tick){
  const save=()=>storage.put('desk',s);
  const {action,symbol}=body;
  if(action==='stop'){
+  try{saveDip(storage.sql,s.auto)}catch{}
   disconnect(obj);s.stopped=true;s.auto=null;s.ticket=null;s.notice='Automation stopped.';await save();
   return {message:'Automation stopped. Review any open orders separately.'};
  }
@@ -205,7 +207,7 @@ async function run(obj,body,tick){
   const meta={guardVersion:1,fractionalVersion:1,risk,enabled:enabled(env),auto:active(s)?s.auto:null,notes:s.notes,pending:s.pending,notice:s.notice};
   if(meta.auto?.guard){
    const g=s.auto;
-   meta.protection={existing:!!g.existing,bought:g.bought,entry:g.entry,floor:g.floor,stop:g.unverified?'unverified':g.stopState,high:g.high,trail:g.trail,
+   meta.protection={dip:g.dip,existing:!!g.existing,bought:g.bought,entry:g.entry,floor:g.floor,stop:g.unverified?'unverified':g.stopState,high:g.high,trail:g.trail,
     stream:!!obj.feed?.live&&Date.now()-obj.feed.last<15000,stamp:g.stamp,exit:g.exit};
   }
   if(meta.auto)meta.auto={symbol:s.auto.symbol,until:s.auto.until,close:s.auto.close,managing:!!(s.auto.manage&&s.auto.bought&&Date.now()>=s.auto.until),count:s.auto.count,budget:s.auto.budget??25};

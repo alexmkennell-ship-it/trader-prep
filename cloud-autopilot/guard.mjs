@@ -1,11 +1,35 @@
 // The stream can request a reconciliation. It never sends an order itself.
 const done=o=>['filled','canceled','expired','rejected'].includes(o.status);
 const matching=(o,g,ref,side)=>o?.client_order_id===ref&&o.side===side&&o.symbol===g.symbol&&typeof o.id==='string'&&/^[a-f0-9-]{36}$/.test(o.id);
+// Mark the original lot, carrying realized proceeds across partial exits.
+function markDip(g,price){
+ if(!(g.qty>0&&g.entry>0&&price>0))return;
+ let remaining=g.qty,pnl=0;
+ for(const sale of Object.values(g.sales||{})){
+  remaining-=sale.qty;pnl+=sale.qty*(sale.avg-g.entry);
+ }
+ if(remaining < -1e-8)return;
+ pnl+=Math.max(0,remaining)*(price-g.entry);
+ if(!Number.isFinite(pnl))return;
+ const d=g.dip??={basis:g.entry*g.qty,worst:0,peak:0,drawdown:0,existing:!!g.existing};
+ d.worst=Math.max(d.worst,-pnl);
+ d.peak=Math.max(d.peak,pnl);
+ d.drawdown=Math.max(d.drawdown,d.peak-pnl);
+}
+export function markSale(g,o){
+ const qty=+o.filled_qty,avg=+o.filled_avg_price,key=o.client_order_id;
+ if(!(qty>0&&qty<=g.qty&&avg>0&&Number.isFinite(avg)))return;
+ const sales=g.sales??={};
+ if(sales[key]?.qty>=qty)return;
+ const prev=sales[key];
+ sales[key]={qty,avg};
+ markDip(g,prev?(avg*qty-prev.avg*prev.qty)/(qty-prev.qty):avg);
+}
 export function observe(g,q,now=Date.now()){
  const t=Date.parse(q?.t),b=q?.bp;
  if(!Number.isFinite(t)||now-t>15000||t>now+1000||t<(g.stamp||0)||!Number.isFinite(b)||b<=0||
    !Number.isFinite(q.ap)||q.ap<b||q.ap/b>1.02||!g.entry)return false;
- g.stamp=t;g.bid=b;g.ask=q.ap;g.high=Math.max(g.high||g.entry,b);
+ markDip(g,b);g.stamp=t;g.bid=b;g.ask=q.ap;g.high=Math.max(g.high||g.entry,b);
  if(g.high>=g.entry*1.01)g.trail=g.high*.995;
  if(g.trail&&b<=g.trail)g.exit||='0.5% pullback after +1%';
  if(now>=g.until&&b<=g.entry)g.exit||='Entry window ended without a gain';
@@ -31,13 +55,13 @@ export async function stream(obj,g,current,wake){
    if(obj.feed!==f||!current())return drop();
    try{
     const rows=JSON.parse(typeof e.data==='string'?e.data:new TextDecoder().decode(e.data));
-    const wasHigh=g.high;
+    const wasHigh=g.high,wasWorst=g.dip?.worst,wasDrop=g.dip?.drawdown;
     for(const r of rows){
      if(r.T==='error')return drop();
      if(r.T==='success'&&r.msg==='authenticated')ws.send(JSON.stringify({action:'subscribe',quotes:[g.symbol]}));
      if(r.T==='q'&&r.S===g.symbol&&observe(g,r)){f.last=Date.now();f.live=true}
     }
-    if((g.exit&&!f.woken)||g.high!==wasHigh&&(!f.saved||Date.now()-f.saved>=2000)){
+    if((g.exit&&!f.woken)||(g.high!==wasHigh||g.dip?.worst!==wasWorst||g.dip?.drawdown!==wasDrop)&&(!f.saved||Date.now()-f.saved>=2000)){
      f.woken=!!g.exit;
      f.saved=Date.now();wake(!!g.exit);
     }
@@ -86,12 +110,14 @@ export async function protect(g,io){
   remaining=+(remaining-Number(stop.filled_qty)).toFixed(9);
   verify(remaining>=0&&remaining<=g.qty);
   g.stopState=stop.status;
+  markSale(g,stop);
   if(!done(stop)&&+stop.filled_qty>0)return 'Stop partially filled · verifying remainder';
   if(done(stop)&&remaining>0)g.exit||='Protective stop unavailable';
  }
  if(g.exitRef){
   exit=await lookup(g.exitRef,'sell');
   verify(+exit.qty===remaining&&exit.type==='market');
+  markSale(g,exit);
   if(!done(exit))return 'Exit '+exit.status+' · checking fill';
   remaining=+(remaining-Number(exit.filled_qty)).toFixed(9);
   if(remaining>0)return 'URGENT · Exit incomplete. Review remaining shares in Alpaca.';
@@ -122,7 +148,7 @@ export async function protect(g,io){
    log({client_order_id:ref,symbol:g.symbol,side:'sell',status:'rejected',filled_qty:'0'});
    return 'URGENT · Broker declined stop. Checking position for emergency exit.';
   }
-  verify(matching(order,g,ref,'sell'));log(order);
+  verify(matching(order,g,ref,'sell'));log(order);markSale(g,order);
   if(type==='stop'){
    g.stopState=order.status;
    if(order.status==='new')io.watch();
