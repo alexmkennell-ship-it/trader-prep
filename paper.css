@@ -177,3 +177,17 @@ a,summary{color:var(--tp-accent)}
 .futures-metrics strong{font-size:21px;letter-spacing:-.03em}
 #futuresCurve{width:100%;max-height:220px;color:var(--tp-accent);margin:12px 0}
 @media(min-width:760px){.futures-fields{grid-template-columns:1fr 1fr 1fr}.futures-metrics{grid-template-columns:repeat(4,minmax(0,1fr))}}
+
+/* V74: keep native iOS date fields inside the card. */
+.futures-fields input[type=datetime-local]{box-sizing:border-box;display:block;appearance:none;-webkit-appearance:none;width:100%;max-width:100%;min-width:0;padding-inline:8px}
+.futures-fields input::-webkit-date-and-time-value{text-align:center;min-width:0}
+.futures-fields label{display:block;overflow:hidden}
+.futures-fields label small{font-size:12px;color:var(--tp-accent);margin:5px 0}
+#futuresRanking{display:grid;gap:7px;margin:12px 0}
+.futures-rank{display:flex;align-items:center;justify-content:space-between;text-align:left;gap:8px;width:100%;min-height:58px;padding:10px;background:var(--tp-input)}
+.futures-rank>span{flex:1;min-width:0}
+.futures-rank small{font-weight:400;margin:4px 0 0}
+.futures-rank[aria-pressed=true]{background:var(--tp-raised);color:var(--tp-text);border-color:var(--tp-accent);box-shadow:inset 3px 0 var(--tp-accent)}
+.futures-detail{border-top:1px solid var(--tp-line);padding-top:12px;margin:18px 0 12px}
+.futures-detail h3{margin:0;font-size:17px}
+.futures-detail p{font-size:13px}
