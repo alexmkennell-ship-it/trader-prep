@@ -80,12 +80,23 @@ export async function protect(g,io){
  const verify=(ok)=>{if(!ok)throw Error('Account or order changed')};
  const account=await io.account();
  verify(account.id===g.account);check();
- const lookup=async(ref,side)=>{
-  const order=await read('/v2/orders:by_client_order_id?client_order_id='+encodeURIComponent(ref));
+ const lookup=async(ref,side,intent)=>{
+  let order;
+  if(io.resolve&&intent){
+   verify(intent.ref===ref&&intent.symbol===g.symbol&&intent.side===side&&intent.account===g.account);
+   const result=await io.resolve(intent);
+   if(result.waiting){g.awaitingBroker=intent;g.unverified=true;await save();return {waiting:true}}
+   if(g.awaitingBroker?.ref===ref)g.awaitingBroker=null;
+   if(result.absent){await save();return {absent:true}}
+   order=result.order;
+   verify(Math.abs(+order.qty-intent.qty)<1e-9);
+  }else order=await read('/v2/orders:by_client_order_id?client_order_id='+encodeURIComponent(ref));
   verify(matching(order,g,ref,side));log(order);return order;
  };
  if(!g.entry){
-  const buy=await lookup(g.buyRef,'buy');
+  const buy=await lookup(g.buyRef,'buy',g.buyIntent);
+  if(buy.waiting)return 'URGENT · Entry order unverified. Contact Alpaca; no new entries.';
+  if(buy.absent)return finish('Entry confirmed not submitted. No automatic retry.');
   verify(!g.buyId||g.buyId===buy.id);
   if(!done(buy)){
    if(g.entryClosed||+buy.filled_qty>0||Date.now()>=g.until||Date.now()-g.placed>30000){
@@ -110,11 +121,14 @@ export async function protect(g,io){
  const archive=(o,kind)=>{
   verify(done(o)&&Number.isFinite(+o.filled_qty)&&+o.filled_qty>=0&&+o.filled_qty<=+o.qty);
   (g.closedSells??=[]).push({ref:o.client_order_id,filled:+o.filled_qty,kind});
-  if(kind==='stop'){g.stopRef=null;g.stopQty=null}
-  else{g.exitRef=null;g.exitQty=null}
+  if(kind==='stop'){g.stopRef=null;g.stopQty=null;g.stopIntent=null}
+  else{g.exitRef=null;g.exitQty=null;g.exitIntent=null}
  };
  if(g.stopRef){
-  stop=await lookup(g.stopRef,'sell');
+  stop=await lookup(g.stopRef,'sell',g.stopIntent);
+  if(stop.waiting)return 'URGENT · Stop submission unverified. Contact Alpaca; no duplicate sell.';
+  if(stop.absent){g.stopRef=null;g.stopQty=null;g.stopIntent=null;g.stopState='absent';stop=null;g.exit||='Protective stop not submitted';await save()}
+  if(stop){
   verify(+stop.qty===(g.stopQty??g.qty)&&['stop','market'].includes(stop.type));
   remaining=+(remaining-Number(stop.filled_qty)).toFixed(9);
   verify(remaining>=0&&remaining<=g.qty);
@@ -122,15 +136,20 @@ export async function protect(g,io){
   markSale(g,stop);
   if(!done(stop)&&+stop.filled_qty>0)return 'Stop partially filled · verifying remainder';
   if(done(stop)&&remaining>0){archive(stop,'stop');stop=null;g.exit||='Protective stop unavailable';await save()}
+  }
  }
  if(g.exitRef){
-  exit=await lookup(g.exitRef,'sell');
+  exit=await lookup(g.exitRef,'sell',g.exitIntent);
+  if(exit.waiting)return 'URGENT · Exit submission unverified. Contact Alpaca; no duplicate sell.';
+  if(exit.absent){g.exitRef=null;g.exitQty=null;g.exitIntent=null;exit=null;await save()}
+  if(exit){
   verify(+exit.qty===(g.exitQty??remaining)&&+exit.qty===remaining&&exit.type==='market');
   markSale(g,exit);
   if(!done(exit))return 'Exit '+exit.status+' · checking fill';
   remaining=+(remaining-Number(exit.filled_qty)).toFixed(9);
   verify(remaining>=0);
   if(remaining>0){archive(exit,'exit');exit=null;await save()}
+  }
  }
  if(remaining===0){
   if(p&&+p.qty>0)return 'Sell filled · verifying position is flat';
@@ -155,18 +174,23 @@ export async function protect(g,io){
   check();
   const id=io.note(account,p,reason,remaining,type);
   const ref='tpd-'+id;
-  if(type==='stop'){g.stopRef=ref;g.stopQty=remaining;if(g.exit)g.fallbackAttempts=(g.fallbackAttempts||0)+1}
-  else{g.exitRef=ref;g.exitQty=remaining;g.exitAttempts=(g.exitAttempts||0)+1}
+  const intent={ref,account:g.account,symbol:g.symbol,side:'sell',qty:remaining,beforeQty:remaining,at:Date.now(),phase:'prepared'};
+  if(type==='stop'){g.stopRef=ref;g.stopQty=remaining;g.stopIntent=intent;if(g.exit)g.fallbackAttempts=(g.fallbackAttempts||0)+1}
+  else{g.exitRef=ref;g.exitQty=remaining;g.exitIntent=intent;g.exitAttempts=(g.exitAttempts||0)+1}
   await save();check();
   verify(Date.now()<close);
+  intent.phase='dispatching';await save();check();verify(Date.now()<close);
   const order=await post({symbol:g.symbol,qty:String(remaining.toFixed(9).replace(/0+$/,'').replace(/\.$/,'')),side:'sell',type,
    time_in_force:'day',client_order_id:ref,...(type==='stop'?{stop_price:g.floor.toFixed(2)}:{})});
   if(order?.orderDeclined||type==='stop'&&order.stopDeclined){
-   if(type==='stop'){g.stopRef=null;g.stopQty=null;g.stopState='rejected';g.exit||='Stop rejected · emergency exit'}else{g.exitRef=null;g.exitQty=null}
-   log({client_order_id:ref,symbol:g.symbol,side:'sell',status:'rejected',filled_qty:'0'});
+   intent.phase='rejected';
+   if(type==='stop'){g.stopState='rejected';g.exit||='Stop rejected · emergency exit'}
+   // The broker's rejection may still represent a duplicate ID: verify absence
+   // before clearing the identity or submitting a replacement.
+   if(!io.resolve){if(type==='stop'){g.stopRef=null;g.stopQty=null;g.stopIntent=null}else{g.exitRef=null;g.exitQty=null;g.exitIntent=null}}
    await save();return 'URGENT · Broker declined '+type+'. Rechecking remaining exposure.';
   }
-  verify(matching(order,g,ref,'sell'));log(order);markSale(g,order);
+  verify(matching(order,g,ref,'sell')&&+order.qty===remaining);intent.phase='acknowledged';log(order);markSale(g,order);
   if(type==='stop'){
    g.stopState=order.status;
    if(order.status==='new')io.watch();
