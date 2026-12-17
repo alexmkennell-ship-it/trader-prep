@@ -74,11 +74,19 @@ test('workspace CSS ships with HTML and cannot be mixed with an older service wo
 });
 
 test('V73 version and futures lab controls exist; futures download is explicitly authorized',()=>{
- assert.match(html,/id="appVersion">v73\.0/);
+ assert.match(html,/id="appVersion">v74\.0/);
  assert.match(paper,/id="futuresLabPage" hidden/);
  assert.match(paper,/id="futuresDownload" class="primary" disabled/);
  const run=js.slice(js.indexOf('async function runFuturesReplay'),js.indexOf("$('stockLabTab').onclick"));
  assert.ok(run.indexOf('if(!confirm(')<run.indexOf("api('futuresReplay'"));
  assert.match(run,/confirm:true/);
  assert.doesNotMatch(run,/perform\(|api\('start'|api\('confirm'/);
+});
+
+test('V74 comparison is labeled with no AI claim and Central time helpers',()=>{
+ assert.match(paper,/id="futuresRanking"/);
+ assert.match(paper,/id="futuresStartCT"/);
+ assert.match(paper,/id="futuresEndCT"/);
+ assert.match(js,/AI Autopilot not simulated/);
+ assert.match(js,/d\.comparisonVersion!==1/);
 });
