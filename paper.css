@@ -191,3 +191,18 @@ a,summary{color:var(--tp-accent)}
 .futures-detail{border-top:1px solid var(--tp-line);padding-top:12px;margin:18px 0 12px}
 .futures-detail h3{margin:0;font-size:17px}
 .futures-detail p{font-size:13px}
+
+/* V75 study controls and progress. */
+#futuresCampaignPanel .futures-card{margin-top:10px}
+#futuresCampaignPanel .row.lab-kind{gap:4px}
+#futuresCampaignPanel .row.lab-kind button{font-size:12px;min-width:0}
+.campaign-progress{height:9px;border-radius:6px;background:var(--tp-input);overflow:hidden;margin:12px 0}
+#campaignProgressBar{height:100%;width:0;background:var(--tp-accent)}
+#campaignRun button,#campaignRun .primary{margin-bottom:8px}
+#campaignRanking{display:grid;gap:7px;margin:12px 0}
+#campaignCurve{width:100%;max-height:220px;color:var(--tp-accent);margin:12px 0}
+#campaignApproval{border:1px solid var(--tp-line);border-radius:12px;padding:12px;margin:12px 0}
+#campaignStatus,#campaignProgress,#campaignBudget,#campaignPhaseNote,#campaignResultsNote,#campaignListNote,#campaignCompareNote{font-size:13px;overflow-wrap:anywhere}
+#futuresCampaignPanel select{display:block;width:100%;min-width:0;max-width:100%;font-size:16px;background:var(--tp-input);color:var(--tp-text);border:1px solid var(--tp-line);border-radius:11px;padding:10px;margin:6px 0;min-height:44px}
+#campaignEndDate{appearance:none;-webkit-appearance:none;min-width:0;max-width:100%;width:100%}
+.campaign-metrics strong{font-size:20px}
