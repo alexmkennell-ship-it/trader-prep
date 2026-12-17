@@ -75,6 +75,14 @@
 <section id="paperAccountInfo" hidden><h2>Alpaca paper account UUID</h2><p id="accountMatch"></p><label for="paperAccountId">Account identifier</label><div class="row account-id-row"><input id="paperAccountId" type="text" readonly autocomplete="off" spellcheck="false"><button id="copyAccountId" type="button">Copy UUID</button></div><p>Paste this into Cloudflare → trader-prep-autopilot → Settings → Variables and Secrets → ALPACA_PAPER_ACCOUNT_ID, then deploy and refresh.</p><p id="copyAccountStatus" role="status"></p></section>
 <div class="row bar"><span id="state">Autopilot off</span><button id="stop">■ Stop Autopilot</button></div>
 <p id="notice"></p>
+<section id="protection" hidden>
+<h2 id="guardTitle"></h2><p id="guardText"></p>
+<button id="adopt" hidden>Protect existing position</button>
+<details><summary>How exits work</summary>
+<p>After a confirmed entry fill, TraderPrep requests a DAY sell stop 1% below the average fill, rounded down to cents. A fill can occur before the stop is accepted. If the stop is rejected, the app attempts a market exit. Unknown order states require review.</p>
+<p>At a 1% gain, a 0.5% pullback from the highest observed bid triggers an exit. No fixed profit ceiling. After the 30-minute window, a bid at or below entry also triggers an exit. A $25 account loss from the prior close or the final five minutes of the session triggers an exit attempt.</p>
+<p>For a managed market exit the app first cancels its own stop and verifies the remaining shares. There can be a gap in protection. IEX quotes can miss moves, and polling takes over if the stream fails. Check fills in Alpaca. DAY stops expire at the close.</p></details>
+</section>
 <div class="grid">
 <div>
 <section>

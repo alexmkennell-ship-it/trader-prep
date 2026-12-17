@@ -31,3 +31,11 @@ test('Strategy Lab preview is separate from order controls and new sessions opt 
  assert.match(js,/api\(labMode\)/);
  assert.doesNotMatch(js.slice(js.indexOf('async function loadLab')), /perform\('|api\('start'/);
 });
+
+test('existing exposure and new sessions need separate explicit confirmations',()=>{
+ const js=fs.readFileSync('paper.js','utf8');
+ assert.match(js,/if\(confirm\(question\)\).*perform\('protectExisting'/);
+ assert.match(js,/manageExit:true,guardVersion:1/);
+ assert.match(js,/data.positions.length===1&&p.side==='long'/);
+ assert.match(js,/connected&&!data.auto&&o.client_order_id/);
+});

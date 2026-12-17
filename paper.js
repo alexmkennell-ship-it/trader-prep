@@ -52,7 +52,7 @@ const tradeAmount=()=>Number($('tradeAmount').value);
 const validAmount=()=>Number.isFinite(tradeAmount())&&tradeAmount()>=1&&tradeAmount()<=250&&Math.abs(tradeAmount()*100-Math.round(tradeAmount()*100))<1e-7;
 function controls(){
  const sim=!connected;
- const locked=busy||!view?.enabled||view?.warning||view?.auto||view?.pending||(connected&&view?.fractionalVersion!==1);
+ const locked=(connected&&mode===2&&view?.guardVersion!==1)||busy||!view?.enabled||view?.warning||view?.auto||view?.pending||(connected&&view?.fractionalVersion!==1);
  $('symbol').readOnly=sim;
  $('stockPicker').disabled=sim||busy||!!view?.auto||!!view?.pending;
  $('symbol').disabled=busy||!!view?.auto||!!view?.pending;
@@ -69,7 +69,7 @@ function controls(){
  ]:[
  'Set a dollar amount ($1–$250) for eligible fractional stocks or ETFs. Day-limit orders may fill partially or remain open. Sell all reviews your available long position.',
  'AI reviews recent IEX bars and the quote, using your dollar budget for buys. A sell idea closes the available long position. Your approval is required.',
- 'Requires an empty dedicated paper account. AI checks every 5 minutes for up to 30 minutes. Then profitable positions trail by 0.5% with minute checks. Exit at entry or below, or 5 minutes before close. Verify fills. Up to one buy within your dollar budget and one sell. API charges may apply.'
+ 'Requires an empty dedicated paper account. AI checks for entry every 5 minutes for 30 minutes. One buy, then rule-based exits. A 1% DAY stop is requested after fill. At +1% a 0.5% trail arms. No profit cap. API charges may apply.'
  ])[mode];
 }
 function showAccountInfo(data){
@@ -85,13 +85,43 @@ $('copyAccountId').onclick=async()=>{
  try{await navigator.clipboard.writeText(id);$('copyAccountStatus').textContent='UUID copied.';}
  catch{field.focus();field.select();field.setSelectionRange(0,id.length);$('copyAccountStatus').textContent='UUID selected. Use your device’s Copy command.';}
 };
+const exitTerms='Request a 1% DAY stop after fill. At +1% trail by 0.5% without a profit cap. Exit at or below entry after the 30-minute window, on a $25 daily account loss, on stop rejection, or 5 minutes before close. Managed exits cancel the stop before a market sell. Gaps and slippage are possible. Verify fills. Stopping leaves outstanding orders in place.';
+function showGuard(data){
+ const g=data.protection,p=data.positions?.[0];
+ hide('adopt');hide('protection');$('adopt').onclick=null;
+ if(!connected||data.guardVersion!==1)return;
+ show('protection');
+ const heading=$('guardTitle'),detail=$('guardText');
+ if(g?.bought){
+  heading.textContent=g.exit?'Exit in progress':g.stop==='new'?'DAY stop on file · '+money(g.floor):'Stop status · '+(g.stop||'awaiting confirmation');
+  detail.textContent=[g.entry?'Entry '+money(g.entry):'Waiting for fill',g.high?'Best bid seen '+money(g.high):'',
+   g.trail?'Trail '+money(g.trail):'Trail arms at +1%',g.stream?'IEX streaming':g.stop==='new'?'Quote polling / connecting':'',g.exit,
+   g.stamp?'Last quote '+new Date(g.stamp).toLocaleTimeString():'',data.warning?'Status may be stale. Verify in Alpaca.':''].filter(Boolean).join(' · ');
+  return;
+ }
+ if(data.auto||!p){
+  heading.textContent=data.auto?(g?'Watching for entry':'Legacy session'):'Paper protection';
+  detail.textContent=g?'AI reviews entries every 5 minutes. Price monitoring starts after entry.':data.auto?'Current session uses the earlier rules.':'New Autopilot sessions request a 1% DAY stop. A 0.5% trail arms at +1%. Manual orders require separate protection.';
+  return;
+ }
+ heading.textContent=p.symbol+' · Outside Autopilot';
+ detail.textContent='TraderPrep sees '+p.qty+' shares at '+money(p.entry)+'. Check existing orders in Alpaca. Managing these shares requires confirmation during regular hours, no open orders and a single long position with a cost of $250 or less.';
+ if(data.enabled&&!data.warning&&!data.pending&&data.accountIdStatus==='matched'&&data.positions.length===1&&p.side==='long'&&+p.entry*+p.qty<=250.0000001){
+  show('adopt');
+  $('adopt').onclick=()=>{
+   if(busy||view!==data)return;
+   const question='Manage the exit of all '+p.qty+' '+p.symbol+' PAPER shares at average entry '+money(p.entry)+'? No new buys. A sale may happen immediately if already below the stop. '+exitTerms;
+   if(confirm(question)){clearTicket();perform('protectExisting',{symbol:p.symbol,account:data.paperAccountId,qty:+p.qty,entry:+p.entry,guardVersion:1,confirm:true})}
+  };
+ }
+}
 function draw(data){
- view=data;showAccountInfo(data);
+ view=data;showAccountInfo(data);showGuard(data);
  $('label').textContent=connected?'Alpaca • Paper equity':'Practice • Fictional equity';
  $('asof').textContent=connected?stamp(Date.now()):'Session only';
  $('equity').textContent=money(data.equity);fmt($('day'),data.day);$('day').append(connected?' today':' session');
  $('cash').textContent='Cash '+money(data.cash);$('power').textContent='Buying power '+money(data.power);
- $('state').textContent=data.auto?'Active · '+data.auto.symbol+(data.auto.budget?' · '+money(data.auto.budget):'')+(data.auto.managing?' · Exit only · 0.5% trail':' · Entries until '+new Date(data.auto.until).toLocaleTimeString()):'Autopilot off';
+ $('state').textContent=data.auto?'Active · '+data.auto.symbol+(data.auto.budget?' · '+money(data.auto.budget):'')+(data.protection?.bought?' · Exit only':data.auto.managing?' · Exit only · 0.5% trail':' · Entries until '+new Date(data.auto.until).toLocaleTimeString()):'Autopilot off';
  $('notice').textContent=[data.warning,!data.enabled&&data.accountIdStatus!=='mismatch'?'Locked. The Worker needs STOCKS mode and PAPER_EXECUTE set to YES.':'',data.pending?'Order unconfirmed. Check Alpaca before submitting again.':'',data.notice].filter(Boolean).join(' ');
  $('foot').textContent=connected?'Stop prevents new automated orders. It leaves submitted orders and positions in place. Closing this page clears your passcode.':'Practice uses an invented price path. Reloading resets this account. No orders reach Alpaca.';
  $('positions').textContent=data.positions?.length?'':data.warning?'Unavailable':'No open positions';
@@ -99,9 +129,9 @@ function draw(data){
  $('orders').textContent=data.orders?.length?'':data.warning?'Unavailable':'No orders yet';
  for(const o of data.orders||[]){
   const reason=o.reason||data.notes?.find(n=>n.client_order_id===o.client_order_id)?.reason||'';
-  const row=item('orders',o.side.toUpperCase()+' '+o.qty+' '+o.symbol,o.status,stamp(o.at)+' · '+o.filled+' filled · '+money(o.price)+' '+reason);
-  if(connected&&o.client_order_id?.startsWith('tpd-')&&['new','accepted','partially_filled','pending_new'].includes(o.status)){
-   const b=document.createElement('button');b.textContent='Cancel order';b.onclick=()=>{if(confirm('Request cancellation of this paper order?'))perform('cancel',{id:o.id})};row.append(b);
+  const row=item('orders',o.side.toUpperCase()+' '+o.qty+' '+o.symbol,o.status,stamp(o.at)+' · '+o.filled+' filled · '+(o.type||'')+' '+(o.price==null?'':money(o.price))+' '+reason);
+  if(connected&&!data.auto&&o.client_order_id?.startsWith('tpd-')&&['new','accepted','partially_filled','pending_new'].includes(o.status)){
+   const b=document.createElement('button');b.textContent='Cancel order';b.onclick=()=>{if(confirm(o.type==='stop'?'Cancel this protective stop? Your paper position may be unprotected.':'Request cancellation of this paper order?'))perform('cancel',{id:o.id})};row.append(b);
   }
  }
  controls();
@@ -137,7 +167,7 @@ async function perform(action,params={}){
    $('reason').textContent=money(t.limit*t.qty)+' total · '+t.reason+' · Review expires in 30 seconds.';
    $('confirm').textContent=connected?'Submit paper limit order':'Confirm practice fill';show('review');
   }else await refresh(v);
- }catch(e){if(v===version){say(e.message);if(connected&&['confirm','stop','start'].includes(action))await refresh(v).catch(()=>{})}}
+ }catch(e){if(v===version){say(e.message);if(connected&&['confirm','stop','start','protectExisting'].includes(action))await refresh(v).catch(()=>{})}}
  finally{if(v===version){busy=false;controls()}}
 }
 function change(remote){
@@ -170,7 +200,8 @@ $('sellAll').onclick=()=>{clearTicket();perform('review',{symbol:symbol(),side:'
 $('action').onclick=()=>{
  clearTicket();
  if(mode===1)return perform('assist',connected?{symbol:symbol(),amount:tradeAmount()}:{symbol:symbol()});
- if(confirm(connected?'Allow automated Alpaca PAPER orders for '+symbol()+' with a 30-minute entry window? Afterward a winner trails by 0.5%, with a sell attempt at breakeven or below or 5 minutes before close. Unfilled buys can be canceled. Verify fills. Up to one '+money(tradeAmount())+' buy and one sell. Stops do not close positions.':'Start the fictional two-order demo?'))perform('start',connected?{symbol:symbol(),confirm:true,manageExit:true,amount:tradeAmount()}:{symbol:symbol(),confirm:true});
+ if(connected&&view?.guardVersion!==1)return say('Refresh to load protection.');
+ if(confirm(connected?'Allow one Alpaca PAPER buy of up to '+money(tradeAmount())+' in '+symbol()+' within 30 minutes? AI checks every 5 minutes while flat. Cancel any unfilled remainder. '+exitTerms:'Start the fictional two-order demo?'))perform('start',connected?{symbol:symbol(),confirm:true,manageExit:true,guardVersion:1,amount:tradeAmount()}:{symbol:symbol(),confirm:true});
 };
 $('confirm').onclick=()=>{
  if(!ticket||busy)return;const t=ticket;clearTicket();
@@ -186,7 +217,7 @@ setInterval(()=>{
  if(ticket&&ticket.until<=Date.now()){clearTicket();say('Review expired.')}
  if(!ready||busy||ticket)return;
  if(connected){
-  if(Date.now()-last>=20000&&!document.hidden){last=Date.now();const v=version;refresh(v).catch(()=>{if(version===v)say('Refresh failed. Values may be stale.')})}
+  if(Date.now()-last>=(view?.protection?.bought?7500:20000)&&!document.hidden){last=Date.now();const v=version;refresh(v).catch(()=>{if(version===v)say('Refresh failed. Values may be stale.')})}
   return;
  }
  local.price=+(50+Math.sin(++local.step*.73)*.64+Math.sin(local.step*.28)*.9).toFixed(2);
@@ -318,7 +349,7 @@ function renderEntry(d){
  jAdd(row,'p',d.source+' · Bid '+money(d.bid)+' / Ask '+money(d.ask));
  jAdd(row,'p',d.reason,'rationale');
  if(d.proposed)jAdd(row,'p','Original AI choice · '+d.proposed+' · '+d.originalReason);
- if(d.status)jAdd(row,'p',d.status+' · '+d.qty+' shares · Limit '+money(d.limit));
+ if(d.status)jAdd(row,'p',d.status+' · '+d.qty+' shares · '+(d.orderType==='stop'?'Stop '+money(d.stopPrice):d.orderType==='market'?'Market':'Limit '+money(d.limit)));
  else if(['buy','sell'].includes(d.side))jAdd(row,'p','No submission recorded');
  if(d.avg){
   jAdd(row,'p',d.filled+' filled @ '+jMoney(d.avg)+' · '+jClock.format(d.fillTime)+' ET');
