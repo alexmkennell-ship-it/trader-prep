@@ -145,6 +145,12 @@ async function submit(env,storage,s,ticket,auto=false){
  s.pending=null;await storage.put('desk',s);
  return {message:order.status+' · '+symbol+' · Check order history for fills.'};
 }
+function monitoring(obj,s){
+ const g=s?.auto,now=Date.now();
+ return {at:now,lastEngineTick:obj.lastEngineTick??null,lastGuardCheck:obj.lastGuardCheck??null,
+ lastQuote:g?.guard&&Number.isFinite(g.stamp)?g.stamp:null,stream:!!obj.feed?.live&&now-obj.feed.last<15000,
+ protection:g?.guard?{stop:g.unverified?'unverified':g.stopState||null,floor:g.floor??null,trail:g.trail??null,high:g.high??null,dip:g.dip??null,bid:g.bid??null,entry:g.entry??null,exit:g.exit??null}:null};
+}
 async function guardTick(obj,s){
  const {env,ctx}=obj,storage=ctx.storage,g=s.auto;
  const current=()=>s.auto===g&&!s.stopped&&enabled(env)&&env.ALPACA_PAPER_ACCOUNT_ID===g.account&&Date.now()<g.close;
@@ -173,6 +179,7 @@ async function guardTick(obj,s){
     return id;
    }
   });
+  obj.lastGuardCheck=Date.now();
   if(s.auto===g){
    s.notice=msg;
    if(g.finished){s.auto=null;disconnect(obj)}
@@ -204,7 +211,7 @@ async function run(obj,body,tick){
  if(tick&&s.auto?.budget===undefined){s.auto=null;s.notice='Previous session stopped by fractional upgrade. Review positions and start a new session.';await save();return {}}
  if(tick&&(!enabled(env)||s.pending)){s.auto=null;s.notice='Stopped. Check configuration and pending orders.';await save();return {}}
  if(action==='status'){
-  const meta={deskVersion:69,guardVersion:1,fractionalVersion:1,risk,enabled:enabled(env),auto:active(s)?s.auto:null,notes:s.notes,pending:s.pending,notice:s.notice};
+  const meta={deskVersion:70,monitorVersion:1,monitor:monitoring(obj,s),guardVersion:1,fractionalVersion:1,risk,enabled:enabled(env),auto:active(s)?s.auto:null,notes:s.notes,pending:s.pending,notice:s.notice};
   if(meta.auto?.guard){
    const g=s.auto;
    meta.protection={dip:g.dip,existing:!!g.existing,bought:g.bought,entry:g.entry,floor:g.floor,stop:g.unverified?'unverified':g.stopState,high:g.high,trail:g.trail,
@@ -225,7 +232,9 @@ async function run(obj,body,tick){
    for(const o of orders)logFill(storage.sql,a.id,o);
    const list=orders.map(o=>({symbol:o.symbol,side:o.side,qty:o.qty,filled:o.filled_qty,type:o.type,price:o.filled_avg_price||o.limit_price||o.stop_price,status:o.status,at:Date.parse(o.created_at),id:o.id,client_order_id:o.client_order_id}));
    if(s.pending&&list.some(o=>o.client_order_id===s.pending)){s.pending=null;meta.pending=null;await save()}
-   return {...meta,riskUsed:daily(s,a).attempted,lossUsed:Number.isFinite(+a.equity)&&Number.isFinite(+a.last_equity)?Math.max(0,+a.last_equity-+a.equity):null,equity:a.equity,cash:a.cash,power:a.buying_power,day:a.equity-a.last_equity,positions:positions.map(p=>({symbol:p.symbol,side:p.side,qty:p.qty,entry:p.avg_entry_price,last:p.current_price,pnl:p.unrealized_pl})),orders:list};
+   let journalRealized=null;
+   try{const rows=[...storage.sql.exec("SELECT count(pnl) n, sum(pnl) net FROM decisions WHERE account=? AND fillday=?",a.id,today())];if(rows.length)journalRealized={count:Number(rows[0].n),pnl:Number(rows[0].net??0)};}catch{}
+   return {...meta,accountAsOf:Date.now(),journalRealized,riskUsed:daily(s,a).attempted,lossUsed:Number.isFinite(+a.equity)&&Number.isFinite(+a.last_equity)?Math.max(0,+a.last_equity-+a.equity):null,equity:a.equity,cash:a.cash,power:a.buying_power,day:a.equity-a.last_equity,positions:positions.map(p=>({symbol:p.symbol,side:p.side,qty:p.qty,entry:p.avg_entry_price,last:p.current_price,pnl:p.unrealized_pl})),orders:list};
   }catch(e){return {...meta,warning:safe(e)}}
  }
  if(action==='cancel'){
@@ -365,6 +374,13 @@ export async function handle(obj,req,tick=false){
   obj.ctx.waitUntil(obj.syncing);
  }
  const emergency=body.action==='stop';
+ if(tick)obj.lastEngineTick=Date.now();
+ // Read-only heartbeat path: never wait for the trade mutex or mutate persisted trade state.
+ if(body.action==='status'&&obj.deskBusy){
+  const state=obj.deskReady?await obj.deskReady:null;
+  const safeState=state?.auto?.account===obj.env.ALPACA_PAPER_ACCOUNT_ID?state:null;
+  return response({deskVersion:70,monitorVersion:1,partial:true,monitor:monitoring(obj,safeState),warning:'Trading engine busy; account figures are from the last full refresh.'});
+ }
  if(tick&&obj.deskBusy){
   if((await obj.deskReady)?.auto?.guard)await obj.ctx.storage.setAlarm(Date.now()+1500);
   return response({});
