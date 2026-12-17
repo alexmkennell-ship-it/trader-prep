@@ -1,6 +1,8 @@
 import {protect,stream,disconnect} from './guard.mjs';
 import {init,saveDip,usage,record,attempt,reconcile,sync,report} from './decisions.mjs';
 import {lab} from './lab.mjs';
+import {futuresLab} from './futures.mjs';
+const futuresActions=new Set(['futuresStatus','futuresQuote','futuresReplay']);
 import {strategy,entryEligible,spreadBps,features} from './strategy.mjs';
 // Only this module handles the stock paper desk. Broker credentials stay here.
 const origin='https://trader-prep.alexmkennell.workers.dev';
@@ -26,7 +28,7 @@ export async function route(req,env){
  if(body.length>1024)return response({error:'Request too large'},400);
  let action;
  try{action=JSON.parse(body)?.action}catch{return response({error:'Invalid request'},400)}
- const dest=action==='labReplay'||action==='labForward'?'strategy-lab-v1':'singleton';
+ const dest=futuresActions.has(action)?'futures-lab-v1':action==='labReplay'||action==='labForward'?'strategy-lab-v1':'singleton';
  return env.AUTOPILOT.getByName(dest).fetch('https://internal/desk',{method:'POST',body});
 }
 async function api(env,path,body,method=body?'POST':'GET'){
@@ -533,6 +535,9 @@ async function run(obj,body,tick){
 export async function handle(obj,req,tick=false){
  let body={};
  if(!tick)try{body=await req.json();if(!body?.action)throw Error()}catch{return response({error:'Invalid request.'},400)}
+ if(futuresActions.has(body.action)){
+  const result=await futuresLab(obj,body);return response(result,result.error?400:200);
+ }
  if(body.action==='labReplay'||body.action==='labForward'){
   const result=await lab(obj,body.action);
   return response(result,result.error?503:200);
