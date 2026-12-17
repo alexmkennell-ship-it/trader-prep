@@ -123,3 +123,18 @@ test('ambiguous exit reply reconciles existing ID without issuing a duplicate af
  state.timeout=true;await assert.rejects(tick());const restored=JSON.parse(JSON.stringify(g));
  await protect(restored,io);assert.equal(state.orders.length,3);assert.equal(restored.exitRef,state.orders[2].client_order_id);
 });
+
+test('late V71 fill receives its own 30-minute review window; protective trail still triggers',async()=>{
+ const {g,tick,state}=setup();g.strategyVersion=1;g.placed=Date.now()-28*60000;g.until=Date.now()+120000;
+ state.orders[0].filled_at=new Date().toISOString();await tick();
+ assert.ok(g.holdUntil>Date.now()+29*60000);
+ const t=g.until+1000;
+ assert.ok(observe(g,{bp:99.99,ap:100,t:new Date(t).toISOString()},t));assert.ok(!g.exit);
+ const end=g.holdUntil+1;
+ assert.ok(observe(g,{bp:99.99,ap:100,t:new Date(end).toISOString()},end));assert.match(g.exit,/post-fill/);
+});
+test('V71 still requests close-out before hold review deadline',async()=>{
+ const {g,tick,state}=setup();g.strategyVersion=1;g.close=Date.now()+240000;
+ state.orders[0].filled_at=new Date().toISOString();await tick();
+ assert.equal(state.orders[1].type,'market');assert.match(g.exit,/before close/);
+});

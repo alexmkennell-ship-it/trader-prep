@@ -46,3 +46,11 @@ test('older records remain available beyond 100 decisions',()=>{
  for(let i=0;i<110;i++)record(db,snap,'XYZ',{side:'hold'},'AI Autopilot',25);
  const page=report(db,'a',{kind:'month',page:3});assert.equal(page.summary.n,111);assert.equal(page.rows.length,21);
 });
+
+test('stop fill difference is distinct from quoted spread and realized pnl',()=>{
+ const {db,snap,order}=fixture(),id=order.client_order_id.slice(4);
+ attempt(db,{id,account:'a',orderType:'stop',stopPrice:49.5,qty:1},snap.p);
+ reconcile(db,'a',{...order,status:'filled',filled_qty:1,filled_avg_price:49.25});
+ const d=report(db,'a',{}).rows[0];
+ assert.equal(d.stopFillDifference,.25);assert.equal(d.pnl,.25);assert.equal(d.executionCosts,undefined);
+});
