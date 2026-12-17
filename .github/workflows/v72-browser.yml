@@ -2,6 +2,8 @@ name: V72 browser smoke
 on:
   push:
     branches: [paper-v72-unified-ui]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
