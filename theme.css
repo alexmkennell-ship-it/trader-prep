@@ -1,0 +1,10 @@
+/* TraderPrep V72 shared visual tokens. Imported by Markets and inlined in the desk. */
+:root {
+ color-scheme:dark;
+ --tp-bg:#101219; --tp-surface:#191d27; --tp-raised:#222734; --tp-input:#141822;
+ --tp-line:#343b4b; --tp-text:#f0f2f7; --tp-muted:#aab3c6;
+ --tp-accent:#bdadfa; --tp-accent-ink:#201b38; --tp-green:#82ddbc;
+ --tp-red:#ff9fa7; --tp-amber:#f1c886;
+ --tp-radius:14px; --tp-space:16px; --tp-font:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+ --tp-nav-height:64px; --tp-rail-width:188px; --tp-header-height:58px;
+}
