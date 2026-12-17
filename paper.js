@@ -760,7 +760,7 @@ async function runBatch(){
  let message='Batch paused. Request a new estimate for remaining sessions.';
  try{
   for(let index=0;index<q.items.length;index++){
-   if(batchStop||seq!==futuresSeq||!connected||!ready||!token||document.hidden||currentPage!=='lab'||labKind!=='futures'||!campaignMode||campaignRun?.id!==r.id||Date.now()>=q.expires)break;
+   if(batchStop||seq!==futuresSeq||!connected||!ready||!token||document.hidden||window.frameElement?.hidden||currentPage!=='lab'||labKind!=='futures'||!campaignMode||campaignRun?.id!==r.id||Date.now()>=q.expires)break;
    $('campaignMessage').textContent='Downloading approved session '+(index+1)+' of '+q.items.length+' · '+q.items[index].campaign.date;
    const d=await api('futuresBatchStep',{strategyRevision:3,runId:r.id,id:q.id,index,confirm:true});
    if(seq!==futuresSeq)return;
