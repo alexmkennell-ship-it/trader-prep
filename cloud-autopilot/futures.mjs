@@ -16,7 +16,8 @@ function params(s){return {dataset:'GLBX.MDP3',schema:'ohlcv-1m',symbols:s.produ
 async function provider(env,method,s,extra={},post=false){
  const key=env.DATABENTO_API_KEY;
  need(typeof key==='string'&&key.length>=20,'Databento key is not configured on the Worker.');
- const form=new URLSearchParams({...params(s),...extra});
+ const p=params(s);if(method==='metadata.get_cost')delete p.stype_out;
+ const form=new URLSearchParams({...p,...extra});
  const url='https://hist.databento.com/v0/'+method+(post?'':'?'+form);
  let r;
  try{r=await fetch(url,{method:post?'POST':'GET',redirect:'error',cache:'no-store',headers:{Authorization:'Basic '+btoa(key+':'),...(post?{'Content-Type':'application/x-www-form-urlencoded'}:{})},body:post?form:undefined,signal:AbortSignal.timeout(18000)})}catch{throw new LabError('Databento connection unavailable. Check the provider before retrying.')}
@@ -28,7 +29,7 @@ async function provider(env,method,s,extra={},post=false){
  return out;
 }
 async function estimate(env,s){
- const text=await provider(env,'metadata.get_cost',s,{mode:'historical'});
+ const text=await provider(env,'metadata.get_cost',s,{limit:String(limits.maxMinutes+1)});
  let value;try{value=JSON.parse(text)}catch{}
  need(typeof value==='number'&&Number.isFinite(value)&&value>=0,'Databento cost estimate unavailable.');
  return value;
