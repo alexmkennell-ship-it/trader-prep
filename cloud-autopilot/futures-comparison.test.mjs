@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import {compareFutures,futuresReplay,syntheticFutures} from './futures-replay.mjs';
 import {ruleFor,strategies} from './futures-rules.mjs';
 import {requestSpec} from './futures.mjs';
-test('six independent portfolios reconcile, respect the common assumptions and keep the original SMA result',()=>{
+test('eight independent portfolios reconcile, respect the common assumptions and keep the original SMA result',()=>{
  for(const product of ['MES','MNQ','MYM','M2K']){
   const x=syntheticFutures(product),copy=structuredClone(x),c=compareFutures(x);
-  assert.deepEqual(x,copy);assert.equal(c.portfolios.length,6);
+  assert.deepEqual(x,copy);assert.equal(c.portfolios.length,8);
   const baseline=futuresReplay(x);
   assert.equal(c.portfolios[0].netPnl,baseline.netPnl);
   for(const r of c.portfolios){
@@ -24,7 +24,7 @@ test('every alternative signal is causal and adaptive risk is bounded',()=>{
   const rule=ruleFor(id,bars);
   for(let i=0;i<bars.length;i++){
    const s=rule(i);assert.deepEqual(s,ruleFor(id,bars.slice(0,i+1))(i));
-   if(s){assert.ok([1,-1].includes(s.side));assert.ok(s.stopTicks>=8&&s.stopTicks<=24);assert.equal(s.targetTicks,2*s.stopTicks)}
+   if(s){assert.ok([1,-1].includes(s.side));assert.ok(s.stopTicks>=(id==='crt'?1:8)&&s.stopTicks<=24);if(id==='crt')assert.ok(s.targetTicks>=s.stopTicks);else assert.equal(s.targetTicks,2*s.stopTicks)}
   }
  }
 });
@@ -49,4 +49,26 @@ test('VWAP bounce retests the prior known level, rejects crossover-only candles,
  assert.throws(()=>ruleFor('breakout',bars),/Unsupported/);
  assert.ok(compareFutures(syntheticFutures()).portfolios.some(p=>p.id==='vwapBounce'));
  assert.ok(!compareFutures(syntheticFutures()).portfolios.some(p=>p.id==='breakout'));
+});
+
+test('relaxed bounce widens only the retest; strict baseline remains unchanged',()=>{
+ const bars=Array.from({length:20},(_,i)=>({open:100+i,high:101+i,low:99+i,close:100+i,volume:100}));
+ bars.push({open:112,high:117,low:113,close:116,volume:100});bars[20].open=114;
+ const d={};assert.equal(ruleFor('vwapBounce',bars,d)(20),null);assert.equal(d.retestRejected,1);
+ assert.deepEqual(ruleFor('vwapBounceRelaxed',bars)(20),{side:1,stopTicks:12,targetTicks:24});
+});
+test('CRT uses completed 15 minute reference and rejects double sweeps',()=>{
+ const bars=Array.from({length:16},()=>({open:110,high:120,low:100,close:110,volume:100}));
+ bars.push({open:100,high:105,low:98,close:104,volume:100});
+ assert.deepEqual(ruleFor('crt',bars)(16),{side:1,stopTicks:7,targetTicks:16,stopLevel:97,targetLevel:120});
+ assert.equal(ruleFor('crt',bars.map((b,i)=>i===16?{...b,high:121}:b))(16),null);
+ const mirror=bars.map(b=>({...b,open:300-b.open,close:300-b.close,high:300-b.low,low:300-b.high}));
+ assert.deepEqual(ruleFor('crt',mirror)(16),{side:-1,stopTicks:7,targetTicks:16,stopLevel:203,targetLevel:180});
+});
+test('configurable capital is independent and margin blocking is explicit',()=>{
+ const blocked=compareFutures(syntheticFutures(),250);
+ assert.equal(blocked.portfolios.length,8);
+ for(const p of blocked.portfolios){assert.equal(p.capital,250);assert.equal(p.trades.length,0);assert.equal(p.capitalBlockedAtStart,true)}
+ const funded=compareFutures(syntheticFutures(),1000);
+ for(const p of funded.portfolios)assert.equal(p.capital,1000);
 });
