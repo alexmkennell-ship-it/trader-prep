@@ -1361,3 +1361,8 @@ body[data-workspace=market-settings] .market-page-heading{display:none}
   line-height: 1;
   text-align: center;
 }
+
+/* V73 release indicator travels with the workspace header. */
+.topbar .brand h1{display:flex;align-items:baseline;gap:6px;flex-wrap:nowrap}
+.topbar .app-version{font-size:10px;font-weight:650;color:var(--tp-accent);letter-spacing:0;white-space:nowrap}
+@media(max-width:380px){.topbar .brand h1{font-size:15px;gap:4px}.topbar .app-version{font-size:9px}.topbar .navicons{gap:2px}}

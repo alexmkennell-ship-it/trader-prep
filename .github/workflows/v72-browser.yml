@@ -1,7 +1,7 @@
 name: V72 browser smoke
 on:
   push:
-    branches: [paper-v72-unified-ui, paper-v72-cache-hotfix, paper-v72-center-timeframe]
+    branches: [paper-v72-unified-ui, paper-v72-cache-hotfix, paper-v72-center-timeframe, paper-v73-futures-ui]
   pull_request:
     branches: [main]
   workflow_dispatch:

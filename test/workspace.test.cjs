@@ -50,7 +50,7 @@ test('desk page switching validates destination, discards review ticket and neve
  const source=js.slice(js.indexOf('function showPage(page)'),js.indexOf('function connectionUI()'));
  const nodes=Object.fromEntries(['autopilotPage','historyModal','lab','settingsPage','pageTitle','refresh','recoveryPanel'].map(id=>[id,{}]));
  let clears=0,loads=0,reports=0;
- const get=Function('$','clearTicket','loadLab','openJournal','document','window',`let currentPage='autopilot',ready=true,labSeq=0,jSeq=0,selection=null,returnToLab=false,returnToJournal=false;const pages={autopilot:['autopilotPage','Autopilot'],journal:['historyModal','Journal'],lab:['lab','Strategy Lab'],settings:['settingsPage','Settings']};${source};return showPage`)(id=>nodes[id],()=>clears++,()=>loads++,()=>reports++,{}, {scrollTo(){}});
+ const get=Function('$','clearTicket','loadSelectedLab','openJournal','document','window',`let currentPage='autopilot',ready=true,labSeq=0,jSeq=0,selection=null,returnToLab=false,returnToJournal=false;const pages={autopilot:['autopilotPage','Autopilot'],journal:['historyModal','Journal'],lab:['lab','Strategy Lab'],settings:['settingsPage','Settings']};${source};return showPage`)(id=>nodes[id],()=>clears++,()=>loads++,()=>reports++,{}, {scrollTo(){}});
  get('journal');assert.equal(nodes.autopilotPage.hidden,true);assert.equal(nodes.historyModal.hidden,false);assert.equal(clears,1);assert.equal(reports,1);
  get('lab');assert.equal(loads,1);assert.equal(nodes.lab.hidden,false);
  get('settings');assert.equal(nodes.settingsPage.hidden,false);assert.equal(nodes.refresh.hidden,true);assert.equal(nodes.recoveryPanel.open,false);
@@ -71,4 +71,14 @@ test('workspace CSS ships with HTML and cannot be mixed with an older service wo
  const head=html.slice(0,html.indexOf('</head>'));
  assert.doesNotMatch(head,/href="(?:theme|style)\.css"/);
  assert.match(css,/#workspaceNav a svg\{width:20px;height:20px/);
+});
+
+test('V73 version and futures lab controls exist; futures download is explicitly authorized',()=>{
+ assert.match(html,/id="appVersion">v73\.0/);
+ assert.match(paper,/id="futuresLabPage" hidden/);
+ assert.match(paper,/id="futuresDownload" class="primary" disabled/);
+ const run=js.slice(js.indexOf('async function runFuturesReplay'),js.indexOf("$('stockLabTab').onclick"));
+ assert.ok(run.indexOf('if(!confirm(')<run.indexOf("api('futuresReplay'"));
+ assert.match(run,/confirm:true/);
+ assert.doesNotMatch(run,/perform\(|api\('start'|api\('confirm'/);
 });

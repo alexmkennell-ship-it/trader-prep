@@ -162,3 +162,18 @@ a,summary{color:var(--tp-accent)}
 #monitorPanel .monitor-grid{margin:12px 0}
 #globalSafety .bar{position:relative}
 @media(min-width:760px){#priorityCards.has-exposure{grid-template-columns:1fr 1fr}}
+
+.app-version{display:inline;color:var(--tp-accent);font-size:11px;font-weight:650}
+.lab-kind{background:var(--tp-input);border-radius:12px;padding:4px;margin-bottom:14px}
+.lab-kind button{flex:1}
+.lab-tag{color:var(--tp-green);font-size:10px;letter-spacing:.7px;white-space:nowrap}
+.futures-fields{display:grid;grid-template-columns:1fr;gap:10px;margin-top:12px}
+.futures-fields input,.futures-fields select{display:block;width:100%;min-width:0;font:inherit;font-size:16px;color:var(--tp-text);background:var(--tp-input);padding:10px;border:1px solid var(--tp-line);border-radius:11px;min-height:44px;margin:5px 0 0;text-transform:none}
+.futures-fields label{min-width:0}
+.futures-note,#futuresBudget,#futuresCosts,#futuresGaps,#futuresBaseline{font-size:12px}
+#futuresApproval{border:1px solid var(--tp-line);background:var(--tp-input);border-radius:12px;padding:12px;margin-top:10px}
+.futures-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.futures-metrics>div{background:var(--tp-input);border:1px solid var(--tp-line);border-radius:11px;padding:10px}
+.futures-metrics strong{font-size:21px;letter-spacing:-.03em}
+#futuresCurve{width:100%;max-height:220px;color:var(--tp-accent);margin:12px 0}
+@media(min-width:760px){.futures-fields{grid-template-columns:1fr 1fr 1fr}.futures-metrics{grid-template-columns:repeat(4,minmax(0,1fr))}}
