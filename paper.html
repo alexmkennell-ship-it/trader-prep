@@ -14,7 +14,7 @@
 <main>
 <div class="row"><h1>Paper Trading</h1><div class="row"><button id="historyOpen">Journal</button><button id="refresh">↻ Refresh</button></div></div>
 <div class="row" id="source"><button aria-pressed="true" id="practice">Practice</button><button id="connect" aria-pressed="false">Alpaca Paper</button><button id="labOpen">Strategy Lab</button></div>
-<div class="row" id="paperClock"><div role="status"><strong id="stockState">Practice</strong><div id="stockNext"></div></div><small id="deskBuild">Paper v69</small></div>
+<div class="row" id="paperClock"><div role="status"><strong id="stockState">Practice</strong><div id="stockNext"></div></div><small id="deskBuild">Paper v70</small></div>
 <dialog id="lab" aria-labelledby="labTitle">
 <div class="row"><h1 id="labTitle">Strategy Lab</h1><button id="labClose">Back to desk</button></div>
 <div class="row" id="labTabs"><button id="replay">Replay</button><button id="forward">Forward test</button><button id="labReload">↻ Refresh</button></div>
@@ -75,6 +75,7 @@
 <div class="row"><strong id="equity"></strong><span id="day"></span></div>
 <div class="row"><span id="cash"></span><span id="power"></span></div>
 </section>
+<section id="monitorPanel" hidden><h2>Engine monitor</h2><p id="engineHeartbeat"></p><p id="engineTick"></p><p id="guardCheck"></p><p id="quoteAge"></p><p id="accountAge"></p><p id="guardMonitor"></p><p id="openPnl"></p><p id="realizedPnl"></p><small>Heartbeat is a Worker response, not proof of execution. Protection checks and quotes are independently timestamped. Gross realized P&amp;L covers journal-tracked fills only; fees and outside trades may be missing.</small></section>
 <section id="paperAccountInfo" hidden><h2>Alpaca paper account UUID</h2><p id="accountMatch"></p><label for="paperAccountId">Account identifier</label><div class="row account-id-row"><input id="paperAccountId" type="text" readonly autocomplete="off" spellcheck="false"><button id="copyAccountId" type="button">Copy UUID</button></div><p>Paste this into Cloudflare → trader-prep-autopilot → Settings → Variables and Secrets → ALPACA_PAPER_ACCOUNT_ID, then deploy and refresh.</p><p id="copyAccountStatus" role="status"></p></section>
 <div class="row bar"><span id="state">Autopilot off</span><button id="stop">■ Stop Autopilot</button></div>
 <p id="notice"></p>
