@@ -99,3 +99,27 @@ test('dollar dip, recovery and partial exits use original lot and cumulative fil
  markSale(g,{...sale,filled_qty:.25,filled_avg_price:97});
  assert.equal(g.dip.worst,.75);assert.equal(g.dip.drawdown,1.75);
 });
+
+test('terminal partial exit is archived and only remainder is submitted after restart',async()=>{
+ const {g,io,state,tick}=setup();await tick();
+ g.exit='close';await tick();state.orders[1].status='canceled';await tick();
+ Object.assign(state.orders[2],{status:'canceled',filled_qty:'.1',filled_avg_price:'101'});
+ state.position.qty='.15';
+ const restored=JSON.parse(JSON.stringify(g));
+ await protect(restored,io);
+ assert.equal(state.orders[3].qty,'0.15');assert.equal(state.orders[3].type,'market');
+ Object.assign(state.orders[3],{status:'filled',filled_qty:'.15',filled_avg_price:'101'});state.position=null;
+ await protect(restored,io);assert.ok(restored.finished);assert.equal(state.orders.length,4);
+});
+test('bounded failed exits fall back to a stop, then retain it',async()=>{
+ const {g,state,tick}=setup();await tick();g.exit='close';await tick();
+ state.orders[1].status='canceled';await tick();
+ for(let i=2;i<=4;i++){assert.equal(state.orders[i].type,'market');state.orders[i].status='rejected';await tick()}
+ assert.equal(state.orders[5].type,'stop');assert.equal(state.orders[5].qty,'0.25');
+ await tick();assert.equal(state.orders.length,6);assert.equal(g.exitAttempts,3);assert.equal(g.fallbackAttempts,1);
+});
+test('ambiguous exit reply reconciles existing ID without issuing a duplicate after restart',async()=>{
+ const {g,state,tick,io}=setup();await tick();g.exit='close';await tick();state.orders[1].status='canceled';
+ state.timeout=true;await assert.rejects(tick());const restored=JSON.parse(JSON.stringify(g));
+ await protect(restored,io);assert.equal(state.orders.length,3);assert.equal(restored.exitRef,state.orders[2].client_order_id);
+});
