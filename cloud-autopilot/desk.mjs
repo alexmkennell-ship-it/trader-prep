@@ -281,6 +281,16 @@ async function run(obj,body,tick){
   disconnect(obj);s.auto=null;s.notice='New entries stopped. Manual and legacy orders require review.';await save();
   return {message:s.notice};
  }
+ if(action==='retryExit'){
+  requireThat(body.confirm===true&&body.account===env.ALPACA_PAPER_ACCOUNT_ID&&enabled(env),'Confirm the dedicated enabled paper account.');
+  const g=s.auto,a=await account(env);
+  requireThat(g?.guard&&g.account===a.id&&g.symbol===body.symbol&&g.entry>0&&g.exit&&(g.exitAttempts||0)>=3&&!s.pending&&!g.awaitingBroker&&!g.stopRef&&!g.exitRef,'No eligible resolved exit to retry.');
+  const [positions,open,clock]=await Promise.all([api(env,'/v2/positions'),api(env,'/v2/orders?status=open&limit=500'),api(env,'/v2/clock')]);
+  const remaining=+(g.qty-(g.closedSells||[]).reduce((n,o)=>n+o.filled,0)).toFixed(9);
+  requireThat(remaining>0&&Array.isArray(open)&&!open.length&&positions.length===1&&positions[0].symbol===g.symbol&&positions[0].side==='long'&&Math.abs(+positions[0].qty-remaining)<1e-9&&Number(positions[0].qty_available??positions[0].qty)>=remaining&&clock.is_open&&Date.parse(clock.next_close)>Date.now(),'Verify remaining shares and open market before retrying.');
+  // Exactly one additional market attempt; never reset an unresolved identity.
+  g.exitAttempts=2;g.entryClosed=true;await save();await guardTick(obj,s);return {message:s.notice};
+ }
  if(action==='releaseFlat'){
   requireThat(body.confirm===true&&body.account===env.ALPACA_PAPER_ACCOUNT_ID,'Confirm the dedicated account and flat-session release.');
   const a=await account(env),g=s.auto;
@@ -317,7 +327,7 @@ async function run(obj,body,tick){
  if(tick&&s.auto?.budget===undefined){s.auto=null;s.notice='Previous session stopped by fractional upgrade. Review positions and start a new session.';await save();return {}}
  if(tick&&(!enabled(env)||s.pending)){s.auto=null;s.notice='Stopped. Check configuration and pending orders.';await save();return {}}
  if(action==='status'){
-  const meta={deskVersion:70,recoveryVersion:1,monitorVersion:1,monitor:monitoring(obj,s),guardVersion:1,fractionalVersion:1,risk,enabled:enabled(env),auto:active(s)?s.auto:null,notes:s.notes,pending:s.pending,notice:s.notice,recovery:s.auto?.awaitingBroker||s.pending?{ref:s.auto?.awaitingBroker?.ref||s.pending,checks:s.auto?.awaitingBroker?.missingCount||s.pendingOrder?.missingCount||0}:null};
+  const meta={deskVersion:70,recoveryVersion:1,monitorVersion:1,monitor:monitoring(obj,s),guardVersion:1,fractionalVersion:1,risk,enabled:enabled(env),auto:active(s)?s.auto:null,notes:s.notes,pending:s.pending,notice:s.notice,retryExitEligible:!!(s.auto?.guard&&s.auto.entry>0&&s.auto.exit&&(s.auto.exitAttempts||0)>=3&&!s.pending&&!s.auto.awaitingBroker&&!s.auto.stopRef&&!s.auto.exitRef),recovery:s.auto?.awaitingBroker||s.pending?{ref:s.auto?.awaitingBroker?.ref||s.pending,checks:s.auto?.awaitingBroker?.missingCount||s.pendingOrder?.missingCount||0}:null};
   if(meta.auto?.guard){
    const g=s.auto;
    meta.protection={dip:g.dip,existing:!!g.existing,bought:g.bought,entry:g.entry,floor:g.floor,stop:g.unverified?'unverified':g.stopState,high:g.high,trail:g.trail,
