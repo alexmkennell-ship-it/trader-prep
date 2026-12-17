@@ -70,3 +70,16 @@ test('failed reserved session requires explicit retry and skip never downloads',
  const skipped=await futuresLab(obj,{action:'futuresRunSkip',runId:run.id,date,confirm:true});assert.equal(skipped.run.next,1);
  const st=await futuresLab(obj,{action:'futuresStatus'});assert.equal(st.downloads,1);assert.equal(st.estimatedReserved,.001);
 });
+
+test('legacy saved study preserves breakout and cannot mix new revision',async()=>{
+ const {storage}=fixture();
+ const r={...campaignPlan(plan,now),modelRevision:'v75-model1-r1',id:'12345678-1234-1234-1234-123456789abc'};
+ r.sessions[0].state='done';
+ r.sessions[0].results=['sma','ema','vwap','breakout','momentum','adaptive'].map(id=>({id,start:500,end:510,pnl:10,min:490,max:510,drawdown:10,fees:2,pnls:[10]}));
+ await storage.put('futuresRun:'+r.id,r);
+ const out=await campaignManage(storage,{action:'futuresRunGet',runId:r.id});
+ assert.equal(out.run.editable,false);
+ assert.equal(out.run.portfolios.find(p=>p.id==='breakout').overall.netPnl,10);
+ assert.ok(!out.run.portfolios.some(p=>p.id==='vwapBounce'));
+ await assert.rejects(campaignManage(storage,{action:'futuresRunSkip',runId:r.id,date:r.sessions[1].date,confirm:true}),/read-only/);
+});
