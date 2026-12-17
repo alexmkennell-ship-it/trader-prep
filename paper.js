@@ -150,7 +150,7 @@ function showStockClock(){
  label.dataset.state=state;
  const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
  if(next.textContent!==detail)next.textContent=detail;
- $('deskBuild').textContent='UI v75.1 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+ $('deskBuild').textContent='UI v75.2 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
 }
 let monitorServerAt=0,monitorReceivedAt=0;
 const monitorNow=()=>monitorServerAt?monitorServerAt+Math.max(0,Date.now()-monitorReceivedAt):Date.now();
@@ -487,7 +487,7 @@ async function futuresStatus(){
  const seq=++futuresSeq;futuresBusy=true;futuresConfigured=false;clearFuturesQuote();
  $('futuresStatusText').textContent='Checking historical lab…';
  try{const d=await api('futuresStatus');if(seq!==futuresSeq)return;
-  if(d.futuresVersion!==1||d.comparisonVersion!==1)throw Error('V74 futures backend update required.');
+  if(d.futuresVersion!==1||d.comparisonVersion!==1||d.strategyRevision!==2)throw Error('V75.2 futures backend update required.');
   futuresConfigured=d.configured===true;campaignAvailable=d.campaignVersion===1;futuresBudgetText(d);
   $('futuresStatusText').textContent=futuresConfigured?'Historical lab available · Worker key configured (provider access not yet tested).':'Databento key missing in Cloudflare.';
  }catch(e){if(seq===futuresSeq)$('futuresStatusText').textContent=e.message}
@@ -510,7 +510,7 @@ async function getFuturesEstimate(){
  let spec;try{spec=futuresSpec()}catch(e){$('futuresMessage').textContent=e.message;return}
  clearCampaignQuote();clearFuturesQuote();hide('futuresResults');const seq=++futuresSeq;futuresBusy=true;futuresControls();
  $('futuresMessage').textContent='Requesting cost estimate only…';
- try{const d=await api('futuresQuote',spec);if(seq!==futuresSeq)return;
+ try{const d=await api('futuresQuote',{...spec,strategyRevision:2});if(seq!==futuresSeq)return;
   const q=d.quote;
   if(d.futuresVersion!==1||d.comparisonVersion!==1||!q||typeof q.id!=='string'||!Number.isFinite(q.cost)||q.cost<0||q.cost>.10||!Number.isFinite(q.expires)||q.expires<=Date.now()||!['product','start','end'].every(k=>q.spec?.[k]===spec[k]))throw Error('Unexpected estimate. Request a fresh quote.');
   futuresQuote=q;futuresBudgetText(d);
@@ -521,10 +521,10 @@ async function getFuturesEstimate(){
 }
 function renderFutures(d){
  const list=d.comparison?.portfolios;
- const ids=['sma','ema','vwap','breakout','momentum','adaptive'];
+ const ids=['sma','ema','vwap','vwapBounce','momentum','adaptive'];
  if(d.futuresVersion!==1||d.comparisonVersion!==1||d.comparison?.comparisonVersion!==1||!Array.isArray(list)||list.length!==6||!ids.every(id=>list.filter(r=>r.id===id).length===1)||list.some(r=>r.source!=='databento'||r.product!==d.spec.product||!Array.isArray(r.trades)||!Array.isArray(r.equity)||![r.netPnl,r.endingEquity,r.maxDrawdown,r.fees,r.capital].every(Number.isFinite)))throw Error('Invalid strategy comparison.');
  futuresResult=d;
- $('futuresComparisonNote').textContent='Six portfolios · one data download · each starts at $500. Ranked by net P&L for this window only. AI Autopilot not simulated.';
+ $('futuresComparisonNote').textContent='Six portfolios including VWAP bounce · one data download · each starts at $500. Ranked by net P&L for this window only. AI Autopilot not simulated.';
  const rank=$('futuresRanking');rank.replaceChildren();
  const sorted=[...list].sort((a,b)=>b.netPnl-a.netPnl||a.maxDrawdown-b.maxDrawdown||a.id.localeCompare(b.id));
  for(const r of sorted){
@@ -581,10 +581,11 @@ const summerOffset=Number(new Intl.DateTimeFormat('en-US',{timeZone:'America/Chi
 $('futuresStart').value=defaultDay+'T'+summerOffset+':30';$('futuresEnd').value=defaultDay+'T'+(summerOffset+2)+':30';updateFuturesTimes();
 // Multi-session research uses the same single-use paid approval path.
 let campaignMode=false,campaignAvailable=false,campaignRun=null,campaignQuote=null,campaignPhase='overall',campaignSelected='sma',campaignList=[];
-const campaignIds=['sma','ema','vwap','breakout','momentum','adaptive'];
+const campaignIds=['sma','ema','vwap','vwapBounce','momentum','adaptive'];
+const legacyCampaignIds=campaignIds.map(id=>id==='vwapBounce'?'breakout':id);
 function campaignControls(){
  const auth=connected&&ready&&!!token,available=auth&&campaignAvailable&&!futuresBusy;
- const next=campaignRun?.sessions?.[campaignRun.next],writable=campaignRun?.modelRevision==='v75-model1-r1';
+ const next=campaignRun?.sessions?.[campaignRun.next],writable=campaignRun?.editable===true;
  $('campaignSignIn').hidden=auth;
  $('campaignStatus').textContent=!auth?'Connect the paper desk to open private studies.':!campaignAvailable?'Multi-day backend not verified. Refresh list to check.':futuresConfigured?'Saved studies available · historical data only.':'Saved studies available · Databento key not configured.';
  $('campaignCreate').disabled=!available;
@@ -628,7 +629,7 @@ async function campaignRequest(action,params,apply,messageId='campaignMessage'){
  if(futuresBusy||!campaignAvailable||!connected||!ready||!token)return false;
  const seq=++futuresSeq;futuresBusy=true;campaignControls();
  $(messageId).textContent='Working…';
- try{const d=await api(action,params);if(seq!==futuresSeq)return false;
+ try{const d=await api(action,{...params,strategyRevision:2});if(seq!==futuresSeq)return false;
   if(d.campaignVersion!==1)throw Error('V75 backend update required.');
   apply(d);$(messageId).textContent='';return true;
  }catch(e){if(seq===futuresSeq)$(messageId).textContent=e.message;return false}
@@ -640,7 +641,7 @@ async function listCampaigns(){
  if(connected&&ready&&campaignAvailable&&!futuresBusy)$('campaignListNote').textContent=campaignList.length+' / 12 saved studies · no raw market data retained.';
 }
 function validCampaign(r){
- return r&&typeof r.id==='string'&&Array.isArray(r.sessions)&&[5,10,20,30].includes(r.count)&&r.sessions.length===r.count&&Array.isArray(r.portfolios)&&r.portfolios.length===6&&campaignIds.every(id=>r.portfolios.filter(p=>p.id===id).length===1)&&r.portfolios.every(p=>['overall','research','validation'].every(k=>p[k]&&Array.isArray(p[k].daily)&&[p[k].netPnl,p[k].end,p[k].start,p[k].maxDrawdown].every(Number.isFinite)));
+ return r&&typeof r.id==='string'&&Array.isArray(r.sessions)&&[5,10,20,30].includes(r.count)&&r.sessions.length===r.count&&Array.isArray(r.portfolios)&&r.portfolios.length===6&&(r.modelRevision==='v75-model1-r1'?legacyCampaignIds:campaignIds).every(id=>r.portfolios.filter(p=>p.id===id).length===1)&&r.portfolios.every(p=>['overall','research','validation'].every(k=>p[k]&&Array.isArray(p[k].daily)&&[p[k].netPnl,p[k].end,p[k].start,p[k].maxDrawdown].every(Number.isFinite)));
 }
 function renderCampaign(r){
  if(!validCampaign(r))throw Error('Invalid saved study.');
@@ -650,6 +651,7 @@ function renderCampaign(r){
  $('campaignProgress').textContent=done+' completed · '+excluded+' excluded · '+(r.count-done-excluded)+' remaining';
  $('campaignProgressBar').style.width=((done+excluded)/r.count*100)+'%';
  $('campaignNext').textContent=next?'Next: '+next.date+' · '+next.phase+' · '+next.state+(next.reason?' · '+next.reason:''):'Study complete. No further downloads.';
+ if(r.editable!==true)$('campaignNext').textContent+=' · Earlier strategy revision: read-only. Create a new study to test VWAP bounce.';
  $('campaignEstimate').textContent=next&&next.state!=='pending'?'Estimate retry (may cost again)':'Estimate next session';
  $('campaignCalendar').replaceChildren();
  for(const d of r.sessions)item('campaignCalendar',d.date+' · '+d.phase,d.state,d.reason||'8:30–10:30 AM Central');
@@ -731,7 +733,7 @@ async function compareCampaign(){
   $('campaignComparison').replaceChildren();
   const same=a.product===b.product&&a.count===b.count&&a.sessions.every((s,i)=>s.date===b.sessions[i].date&&s.start===b.sessions[i].start&&s.end===b.sessions[i].end&&s.state===b.sessions[i].state&&['done','excluded'].includes(s.state));
   $('campaignCompareNote').textContent=a.modelRevision+' vs '+b.modelRevision+' · '+(same?'Matching completed plans.':'Different dates, exclusions or unfinished plan: not like-for-like.')+' '+(a.modelRevision===b.modelRevision?'Same model revision.':'Different model revisions.');
-  for(const p of a.portfolios){const prior=b.portfolios.find(x=>x.id===p.id);item('campaignComparison',p.name,money(p.overall.netPnl), 'Reference '+money(prior.overall.netPnl)+(same?' · difference '+money(p.overall.netPnl-prior.overall.netPnl):''))}
+  for(const p of a.portfolios){const prior=b.portfolios.find(x=>x.id===p.id);item('campaignComparison',p.name,money(p.overall.netPnl),prior?'Reference '+money(prior.overall.netPnl)+(same?' · difference '+money(p.overall.netPnl-prior.overall.netPnl):''):'Not present in reference revision')} for(const p of b.portfolios.filter(x=>!a.portfolios.some(y=>y.id===x.id)))item('campaignComparison',p.name,'Reference '+money(p.overall.netPnl),'Not present in current revision');
  },'campaignMessage');
 }
 $('futuresSingleTab').onclick=()=>setCampaignMode(false);$('futuresCampaignTab').onclick=()=>setCampaignMode(true);
