@@ -1,16 +1,20 @@
 // Deterministic experimental futures strategies. All signals use only closed bars.
-export const strategyRevision=2;
+export const strategyRevision=3;
 export const strategies=Object.freeze([
  {id:'sma',name:'SMA crossover',description:'5/15 minute simple moving-average crossover (V73 baseline).'},
  {id:'ema',name:'EMA trend',description:'9/21 minute exponential moving-average crossover.'},
  {id:'vwap',name:'Window VWAP',description:'Cross the volume-weighted typical-price proxy anchored to the selected replay window, with 15-minute trend confirmation.'},
  {id:'vwapBounce',name:'VWAP bounce',description:'Three prior closes on the trend side of window VWAP, five-minute VWAP slope, retest of prior closed-bar VWAP within a one-tick touch / four-tick penetration, directional rejection and 15 SMA confirmation.'},
+ {id:'vwapBounceRelaxed',name:'VWAP bounce relaxed',description:'Same trend and rejection rules as strict bounce, with a four-tick touch tolerance and twelve-tick maximum penetration.'},
+ {id:'crt',name:'CRT range sweep',description:'Experimental 15-minute reference candle: sweep one boundary and close back inside; target the opposite boundary, stop one tick beyond the sweep, minimum 1:1 planned reward/risk; next eligible open.'},
  {id:'momentum',name:'RSI momentum',description:'14-minute simple RSI crosses 55/45 with 15-minute SMA trend confirmation.'},
  {id:'adaptive',name:'ATR adaptive',description:'5/15 SMA crossover with 14-minute ATR-based stop (8–24 ticks) and a 2:1 target.'}
 ].map(Object.freeze));
 // Keep metadata only for previously saved studies; no new breakout simulations.
-export const legacyStrategies=Object.freeze(strategies.map(x=>x.id==='vwapBounce'?Object.freeze({id:'breakout',name:'Opening-range breakout',description:'Historical revision 1 breakout.'}):x));
-export function ruleFor(id,bars){
+export const revision2Strategies=Object.freeze(strategies.filter(x=>!['vwapBounceRelaxed','crt'].includes(x.id)));
+export const legacyStrategies=Object.freeze(revision2Strategies.map(x=>x.id==='vwapBounce'?Object.freeze({id:'breakout',name:'Opening-range breakout',description:'Historical revision 1 breakout.'}):x));
+export function ruleFor(id,bars,diagnostics=null){
+ const count=k=>{if(diagnostics)diagnostics[k]=(diagnostics[k]||0)+1};
  if(!strategies.some(x=>x.id===id))throw Error('Unsupported strategy');
  const sma=(i,n)=>bars.slice(i-n+1,i+1).reduce((s,b)=>s+b.close,0)/n;
  const contiguous=(i,n)=>i>=n-1&&!bars.slice(i-n+1,i+1).some(b=>b.synthetic);
@@ -37,12 +41,31 @@ export function ruleFor(id,bars){
   }else if(id==='vwap'){
    side=cross(bars[i-1].close-vwap(i-1),bars[i].close-vwap(i));
    if(side*(bars[i].close-sma(i,15))<=0)side=0;
-  }else if(id==='vwapBounce'){
+  }else if(id==='vwapBounce'||id==='vwapBounceRelaxed'){
    // Prices are in integer ticks. Retest a level known before this candle opens.
    const level=vwap(i-1),current=vwap(i),slope=level-vwap(i-6),b=bars[i],trend=sma(i,15);
    const recent=bars.slice(i-3,i).map((p,j)=>p.close-vwap(i-3+j));
-   if(slope>0&&recent.every(d=>d>0)&&b.low<=level+1&&b.low>=level-4&&b.close>Math.max(level,current,trend)&&b.close>b.open)side=1;
-   else if(slope<0&&recent.every(d=>d<0)&&b.high>=level-1&&b.high<=level+4&&b.close<Math.min(level,current,trend)&&b.close<b.open)side=-1;
+   const touch=id==='vwapBounce'?1:4,penetration=id==='vwapBounce'?4:12;
+   count('evaluated');
+   const direction=slope>0&&recent.every(d=>d>0)?1:slope<0&&recent.every(d=>d<0)?-1:0;
+   if(!direction)count('trendRejected');
+   else if(direction===1?b.low>level+touch||b.low<level-penetration:b.high<level-touch||b.high>level+penetration)count('retestRejected');
+   else if(direction===1?b.close<=Math.max(level,current,trend)||b.close<=b.open:b.close>=Math.min(level,current,trend)||b.close>=b.open)count('rejectionRejected');
+   else {side=direction;count('signals')}
+  }else if(id==='crt'){
+   // Use a fully closed aligned 15-minute reference block, fixed for the next block.
+   const at=Math.floor(i/15)*15,ref=bars.slice(at-15,at),b=bars[i];
+   count('evaluated');
+   if(ref.length!==15||ref.some(x=>x.synthetic)){count('referenceRejected');return null}
+   const hi=Math.max(...ref.map(x=>x.high)),lo=Math.min(...ref.map(x=>x.low));
+   if(b.low<lo&&b.high<=hi&&b.close>lo&&b.close<hi)side=1;
+   else if(b.high>hi&&b.low>=lo&&b.close<hi&&b.close>lo)side=-1;
+   if(!side){count('sweepRejected');return null}
+   const stopLevel=side===1?b.low-1:b.high+1,targetLevel=side===1?hi:lo;
+   // Final distances are resolved from the actual modeled entry next minute.
+   const risk=side*(b.close-stopLevel),reward=side*(targetLevel-b.close);
+   if(risk<1||risk>24||reward<risk){count('riskRejected');return null}
+   count('signals');return {side,stopTicks:risk,targetTicks:reward,stopLevel,targetLevel};
   }else if(id==='momentum'){
    const prev=rsi(i-1),next=rsi(i);
    side=prev<=55&&next>55&&bars[i].close>sma(i,15)?1:prev>=45&&next<45&&bars[i].close<sma(i,15)?-1:0;
