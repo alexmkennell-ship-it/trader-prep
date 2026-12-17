@@ -38,14 +38,15 @@ function setup(){
    '/v2/account':{status:'ACTIVE',id:'12345678-1234-1234-1234-123456789abc',cash:2000,buying_power:2000,equity:data.equity,last_equity:data.lastEquity},
    '/v2/clock':data.clock??{timestamp:new Date(),is_open:true,next_close:new Date(Date.now()+3600000)},
    '/v2/assets/ABC':{symbol:'ABC',class:'us_equity',status:'active',tradable:true,fractionable:data.fractionable},
-   '/v2/stocks/ABC/quotes/latest':{quote:{ap:data.price,bp:data.price-.01,t:now}},
+   '/v2/stocks/ABC/quotes/latest':{quote:{ap:data.price,bp:data.price-(data.spread??.01),t:now}},
    '/v2/orders':data.orders,'/v2/positions':data.positions,
-   '/v2/stocks/ABC/bars':{bars:Array(5).fill({t:now,c:42,v:22})},
+   '/v2/stocks/ABC/bars':{bars:Array.from({length:30},(_,i)=>({t:new Date(Math.floor(Date.now()/60000)*60000-(i+1)*60000).toISOString(),o:42,h:42.1,l:41.9,c:42,v:22,vw:42}))},
+   '/v2/stocks/SPY/bars':{bars:Array.from({length:30},(_,i)=>({t:new Date(Math.floor(Date.now()/60000)*60000-(i+1)*60000).toISOString(),o:400,h:401,l:399,c:400,v:100,vw:400}))},
    '/v1/responses':{status:'completed',usage:{input_tokens:200,output_tokens:20},output:[{content:[{type:'output_text',text:JSON.stringify({side:data.side||'buy',reason:'test'})}]}]}
   };
   assert.ok(path in results,path);return Response.json(results[path]);
  };
- const send=async(action,options={})=>(await handle(obj,{json:async()=>({action,guardVersion:1,manageExit:true,symbol:'ABC',qty:1,side:'buy',...options})},action==='tick')).json();
+ const send=async(action,options={})=>(await handle(obj,{json:async()=>({action,guardVersion:1,strategyVersion:1,manageExit:true,symbol:'ABC',qty:1,side:'buy',...options})},action==='tick')).json();
  return {env,send,calls,data,obj};
 }
 test('unconfigured or wrong origin cannot use desk',async()=>{
@@ -239,7 +240,7 @@ test('existing position is detected read-only until confirmed and never generate
 });
 test('paper status uses Alpaca clock and discards stale readings without hiding positions',async()=>{
  const {send,data}=setup();
- const r=await send('status');assert.equal(r.market.open,true);assert.equal(r.deskVersion,70);
+ const r=await send('status');assert.equal(r.market.open,true);assert.equal(r.deskVersion,71);
  const next=Date.now()+900000;
  data.clock={timestamp:new Date(),is_open:false,next_open:new Date(next)};
  const closed=await send('status');assert.equal(closed.market.open,false);assert.equal(closed.market.next,next);
@@ -489,4 +490,27 @@ test('unflat managed session backs off after close',async()=>{
  data.clock={is_open:false,next_close:new Date(Date.now()+86400000)};
  data.positions.push({symbol:'XYZ',side:'long',qty:'1',avg_entry_price:'1'});
  await send('tick');assert.ok(data.alarm-Date.now()>=59000);assert.equal(calls.length,2);
+});
+
+test('V71 spread and quote freshness gates apply to automated entries, not manual tickets',async()=>{
+ const {send,data,calls}=setup();
+ data.spread=.12;
+ assert.match((await send('start',{confirm:true})).error,/20 bps/);
+ assert.ok((await send('review')).ticket);
+ data.spread=.01;data.age=16000;
+ assert.match((await send('start',{confirm:true})).error,/20 bps/);
+ data.age=0;await send('start',{confirm:true});data.spread=.12;await send('tick');
+ assert.equal(calls.length,0);
+ assert.match((await send('status')).notice,/Entry filter/);
+});
+test('V71 records AI inputs and rechecks spread before automated submission',async()=>{
+ const {send,data,calls}=setup();const original=global.fetch;
+ let received;
+ global.fetch=async(url,opt)=>{if(url.includes('/v1/responses')){received=JSON.parse(JSON.parse(opt.body).input[1].content);data.spread=.12}return original(url,opt)};
+ await send('start',{confirm:true});await send('tick');assert.equal(calls.length,0);
+ assert.equal(received.strategyVersion,1);assert.equal(received.barsAvailable,30);assert.equal(received.vwap,42);assert.equal(received.spyBarsAvailable,30);
+ const d=await send('decisions');assert.deepEqual(d.rows.find(x=>x.source==='AI Autopilot').strategyInput,received);
+});
+test('V71 older client cannot start new strategy',async()=>{
+ const {send,calls}=setup();assert.match((await send('start',{confirm:true,strategyVersion:0})).error,/V71/);assert.equal(calls.length,0);
 });
