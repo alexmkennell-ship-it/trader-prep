@@ -150,7 +150,7 @@ function showStockClock(){
  label.dataset.state=state;
  const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
  if(next.textContent!==detail)next.textContent=detail;
- $('deskBuild').textContent='UI v75.0 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+ $('deskBuild').textContent='UI v75.1 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
 }
 let monitorServerAt=0,monitorReceivedAt=0;
 const monitorNow=()=>monitorServerAt?monitorServerAt+Math.max(0,Date.now()-monitorReceivedAt):Date.now();
@@ -460,7 +460,7 @@ $('forward').onclick=()=>{selection=null;labMode='labForward';loadLab()};
 $('labReload').onclick=loadLab;
 setInterval(()=>{if(currentPage==='lab'&&labKind==='stocks'&&connected&&ready&&labMode==='labForward'&&!document.hidden)loadLab()},300000);
 // Futures requests have their own state and never invoke paper-order actions.
-let labKind='stocks',futuresSeq=0,futuresBusy=false,futuresConfigured=false,futuresQuote=null,futuresResult=null;
+let labKind='stocks',futuresSeq=0,futuresBusy=false,futuresConfigured=false,futuresQuote=null,futuresResult=null,futuresDailyLimit=null;
 const futuresFields=['futuresProduct','futuresStart','futuresEnd'];
 function futuresControls(){
  const auth=connected&&ready&&!!token;
@@ -472,12 +472,13 @@ function futuresControls(){
 }
 function clearFuturesQuote(){futuresQuote=null;hide('futuresApproval');$('futuresQuoteText').textContent='';futuresControls()}
 function resetFutures(){
- futuresSeq++;futuresBusy=false;futuresConfigured=false;resetCampaign();clearFuturesQuote();
+ futuresSeq++;futuresBusy=false;futuresConfigured=false;futuresDailyLimit=null;resetCampaign();clearFuturesQuote();
  hide('futuresResults');futuresResult=null;$('futuresRanking').replaceChildren();$('futuresLedger').replaceChildren();$('futuresCurve').replaceChildren();
  for(const id of ['futuresMessage','futuresStatusText','futuresBudget','futuresWindow','futuresNet','futuresDip','futuresEquity','futuresTrades','futuresCosts','futuresGaps','futuresBaseline','futuresResultSymbol'])$(id).textContent='';
 }
 function futuresBudgetText(d){
- const text='UTC daily reserved estimates: '+Number(d.estimatedReserved||0).toFixed(4)+' USD · '+(d.downloads||0)+' / 5 downloads. Not actual charges.';
+ if(Number.isInteger(d.limits?.maxDownloadsPerDay)&&d.limits.maxDownloadsPerDay>0)futuresDailyLimit=d.limits.maxDownloadsPerDay;
+ const text='UTC daily reserved estimates: '+Number(d.estimatedReserved||0).toFixed(4)+' USD · '+(d.downloads||0)+' / '+(futuresDailyLimit??'—')+' downloads. Not actual charges.';
  $('futuresBudget').textContent=text;$('campaignBudget').textContent=text;
 }
 async function futuresStatus(){
