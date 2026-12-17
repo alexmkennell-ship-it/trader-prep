@@ -538,3 +538,15 @@ test('very wide or old quotes skip rather than terminate an active entry window'
  data.spread=.01;data.age=65000;(await obj.deskReady).auto.next=0;
  await send('tick');assert.ok((await send('status')).auto);assert.equal(calls.length,0);
 });
+
+test('opening bell with fewer than five regular-session bars waits without calling AI',async()=>{
+ const {send,calls}=setup();
+ mock.timers.setTime(Date.parse('2026-12-17T14:32:00Z'));
+ const original=global.fetch;let ai=0;
+ global.fetch=async(url,opt)=>{if(url.includes('/v1/responses'))ai++;return original(url,opt)};
+ try{
+  await send('start',{confirm:true});await send('tick');
+  const status=await send('status');assert.ok(status.auto);assert.match(status.notice,/regular-session/);
+  assert.equal(ai,0);assert.equal(calls.length,0);
+ }finally{mock.timers.setTime(Date.parse('2026-12-17T17:30:00Z'))}
+});
