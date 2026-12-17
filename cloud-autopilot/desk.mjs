@@ -175,7 +175,7 @@ async function missingEvidence(read,expected){
  if(found)return {order:found};
  const p=positions.find(p=>p.symbol===expected.symbol);
  const qty=p?Number(p.qty):0;
- return {absent:!open.length&&Number.isFinite(expected.beforeQty)&&Math.abs(qty-expected.beforeQty)<1e-9&&(!p||p.side==='long'),flat:!open.length&&!positions.length};
+ return {absent:!open.length&&Number.isFinite(expected.beforeQty)&&Math.abs(qty-expected.beforeQty)<1e-9&&(!p||p.side==='long'),flat:!open.length&&!positions.length,blocked:open.length?'An open broker order blocks recovery; resolve it in Alpaca.':'Broker position differs from the expected quantity.'};
 }
 async function resolveMissing(read,expected,{operator=false}={}){
  let order;
@@ -184,7 +184,8 @@ async function resolveMissing(read,expected,{operator=false}={}){
  if(order)return {order};
  const result=await missingEvidence(read,expected);
  if(result.order)return result;
- if(!result.absent&&!result.flat){expected.missingCount=0;expected.lastMissingAt=0;return {waiting:true}}
+ if(!result.absent&&!result.flat){expected.missingCount=0;expected.lastMissingAt=0;expected.blocked=result.blocked;return {waiting:true}}
+ expected.blocked=null;
  const now=Date.now();
  if(result.absent&&(expected.phase==='prepared'||expected.phase==='rejected'))return {absent:true};
  // True timeouts cannot be safely declared absent solely from API snapshots.
@@ -357,7 +358,7 @@ async function run(obj,body,tick){
  if(tick&&s.auto?.budget===undefined){s.auto=null;s.notice='Previous session stopped by fractional upgrade. Review positions and start a new session.';await save();return {}}
  if(tick&&(!enabled(env)||s.pending)){s.auto=null;s.notice='Stopped. Check configuration and pending orders.';await save();return {}}
  if(action==='status'){
-  const meta={deskVersion:70,recoveryVersion:1,monitorVersion:1,monitor:monitoring(obj,s),guardVersion:1,fractionalVersion:1,risk,enabled:enabled(env),auto:active(s)?s.auto:null,notes:s.notes,pending:s.pending,notice:s.notice,lateAlert:s.lateAlert||[],lateWatchCount:s.lateWatch?.length||0,lateWatchError:!!s.lateWatchError,retryExitEligible:!!(s.auto?.guard&&s.auto.entry>0&&s.auto.exit&&(s.auto.exitAttempts||0)>=3&&!s.pending&&!s.auto.awaitingBroker&&!s.auto.stopRef&&!s.auto.exitRef),recovery:s.auto?.awaitingBroker||s.pending?{ref:s.auto?.awaitingBroker?.ref||s.pending,checks:s.auto?.awaitingBroker?.missingCount||s.pendingOrder?.missingCount||0}:null};
+  const meta={deskVersion:70,recoveryVersion:1,monitorVersion:1,monitor:monitoring(obj,s),guardVersion:1,fractionalVersion:1,risk,enabled:enabled(env),auto:active(s)?s.auto:null,notes:s.notes,pending:s.pending,notice:s.notice,lateAlert:s.lateAlert||[],lateWatchCount:s.lateWatch?.length||0,lateWatchError:!!s.lateWatchError,retryExitEligible:!!(s.auto?.guard&&s.auto.entry>0&&s.auto.exit&&(s.auto.exitAttempts||0)>=3&&!s.pending&&!s.auto.awaitingBroker&&!s.auto.stopRef&&!s.auto.exitRef),recovery:s.auto?.awaitingBroker||s.pending?{ref:s.auto?.awaitingBroker?.ref||s.pending,checks:s.auto?.awaitingBroker?.missingCount||s.pendingOrder?.missingCount||0,blocked:s.auto?.awaitingBroker?.blocked||s.pendingOrder?.blocked||null}:null};
   if(meta.auto?.guard){
    const g=s.auto;
    meta.protection={dip:g.dip,existing:!!g.existing,bought:g.bought,entry:g.entry,floor:g.floor,stop:g.unverified?'unverified':g.stopState,high:g.high,trail:g.trail,
@@ -546,5 +547,5 @@ export async function handle(obj,req,tick=false){
  if(!emergency)obj.deskBusy=true;
  try{return response(await run(obj,body,tick))}
  catch(e){return response({error:safe(e)},400)}
- finally{obj.tradeGeneration=(obj.tradeGeneration||0)+1;if(!emergency)obj.deskBusy=false}
+ finally{obj.tradeGeneration=(obj.tradeGeneration||0)+1;if(!emergency)obj.deskBusy=false;const state=await obj.deskReady;if(state?.lateWatch?.length&&!state.auto){try{await obj.ctx.storage.setAlarm(Date.now()+60000)}catch{console.warn('Late-order alarm unavailable')}}}
 }
