@@ -1,0 +1,22 @@
+name: TraderPrep regression tests
+on:
+  pull_request:
+    branches: [main, autopilot-paper-lab]
+  push:
+    branches: [main, autopilot-paper-lab, paper-v70-monitor-backend, paper-v70-monitor-ui]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Backend and frontend tests
+        run: |
+          set -e
+          files=$(find . -not -path './node_modules/*' -not -path './.git/*' \( -name '*.test.js' -o -name '*.test.mjs' -o -name '*.test.cjs' \) -print)
+          test -n "$files"
+          node --test $files
