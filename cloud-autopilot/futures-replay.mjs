@@ -1,8 +1,10 @@
 "use strict";
+import {ruleFor,strategies,strategyRevision} from "./futures-rules.mjs";
 export function futuresReplay(input,settings={}) {
  const specs={MES:{tick:.25,multiplier:5},MNQ:{tick:.25,multiplier:2},MYM:{tick:1,multiplier:.5},M2K:{tick:.1,multiplier:5}};
- const {capital=500,margin=250,commission=1,slipTicks=1,stopTicks=12,targetTicks=24,maxDailyLoss=50,maxTrades=3,fast=5,slow=15}=settings;
+ const {capital=500,margin=250,commission=1,slipTicks=1,stopTicks=12,targetTicks=24,maxDailyLoss=50,maxTrades=3,fast=5,slow=15,strategyId="sma"}=settings;
  const spec=specs[input?.product];
+ if(!strategies.some(x=>x.id===strategyId))throw Error("Unknown strategy");
  if(!spec||!["databento","synthetic"].includes(input?.source))throw Error("Select a supported product and source");
  if(![capital,margin,commission,slipTicks,stopTicks,targetTicks,maxDailyLoss,maxTrades,fast,slow].every(Number.isFinite)||capital<=0||margin<=0||commission<0||!Number.isInteger(slipTicks)||slipTicks<0||!Number.isInteger(stopTicks)||stopTicks<1||!Number.isInteger(targetTicks)||targetTicks<1||maxDailyLoss<=0||!Number.isInteger(maxTrades)||maxTrades<1||!Number.isInteger(fast)||!Number.isInteger(slow)||fast<1||slow<=fast||slow>100)throw Error("Invalid replay settings");
  const {tick,multiplier}=spec;
@@ -20,29 +22,30 @@ export function futuresReplay(input,settings={}) {
   for(const p of [b.open,b.high,b.low,b.close])if(Math.abs(p/tick-Math.round(p/tick))>1e-5)throw Error("Price off tick grid at row "+(i+1));
   return {...b,open:Math.round(b.open/tick),high:Math.round(b.high/tick),low:Math.round(b.low/tick),close:Math.round(b.close/tick)};
  });
- let cash=capital,peak=capital,drawdown=0,pos=null,pending=0,entryDisabled=false;
+ let cash=capital,peak=capital,drawdown=0,pos=null,pending=null,entryDisabled=false;
  const trades=[],equity=[],decisions=[];
- const tickValue=tick*multiplier;
+ const tickValue=tick*multiplier,rule=ruleFor(strategyId,bars);
  const mark=ticks=>cash+(pos?(ticks-pos.entry)*pos.side*tickValue-commission:0);
  const observe=value=>{peak=Math.max(peak,value);drawdown=Math.max(drawdown,peak-value);if(capital-value>=maxDailyLoss||value<0)entryDisabled=true;};
  function close(b,ticks,reason){
   const p=pos,fill=ticks-p.side*slipTicks,pnl=(fill-p.entry)*p.side*tickValue-commission*2;
   cash+=(fill-p.entry)*p.side*tickValue-commission;
-  trades.push({side:p.side===1?"long":"short",entryTime:p.time,exitBar:b.time,entryPrice:p.entry*tick,exitPrice:fill*tick,pnl,fees:commission*2,reason,maxAdverseDollars:p.adverse});
+  p.adverse=Math.max(p.adverse,Math.max(0,-pnl));
+  trades.push({stopTicks:p.stopTicks,targetTicks:p.targetTicks,side:p.side===1?"long":"short",entryTime:p.time,exitBar:b.time,entryPrice:p.entry*tick,exitPrice:fill*tick,pnl,fees:commission*2,reason,maxAdverseDollars:p.adverse});
   pos=null;observe(cash);
  }
  const mean=(i,n)=>bars.slice(i-n+1,i+1).reduce((s,b)=>s+b.close,0)/n;
  for(let i=0;i<bars.length;i++){
   const b=bars[i],last=i===bars.length-1;
-  if(b.synthetic){pending=0;equity.push({time:b.time,value:mark(b.close),synthetic:true});continue;}
+  if(b.synthetic){pending=null;equity.push({time:b.time,value:mark(b.close),synthetic:true});continue;}
   observe(mark(b.open));
   if(pending&&!pos&&!entryDisabled&&!last&&trades.length<maxTrades&&cash>=margin+commission){
-   pos={side:pending,entry:b.open+pending*slipTicks,time:b.time,adverse:0};cash-=commission;
-   decisions.push({time:b.time,action:"entry",side:pending===1?"long":"short"});
+   pos={side:pending.side,entry:b.open+pending.side*slipTicks,time:b.time,adverse:0,stopTicks:pending.stopTicks,targetTicks:pending.targetTicks};cash-=commission;
+   decisions.push({time:b.time,action:"entry",side:pending.side===1?"long":"short"});
   }
-  pending=0;
+  pending=null;
   if(pos){
-   const p=pos,stop=p.entry-p.side*stopTicks,target=p.entry+p.side*targetTicks;
+   const p=pos,stop=p.entry-p.side*p.stopTicks,target=p.entry+p.side*p.targetTicks;
    // Loss threshold is evaluated at the adverse end of the minute; the stop and target are
    // evaluated with stop-first ambiguity. The adverse mark is clipped to the chosen stop fill
    // except when an opening gap passes the stop. No claim of true intrabar path.
@@ -61,12 +64,15 @@ export function futuresReplay(input,settings={}) {
   }
   const value=mark(b.close);observe(value);equity.push({time:b.time,value});
   if(!pos&&!last&&!entryDisabled&&i>=slow&&trades.length<maxTrades&&!bars.slice(i-slow,i+1).some(b=>b.synthetic)){
-   const a=mean(i,fast)-mean(i,slow),p=mean(i-1,fast)-mean(i-1,slow);
-   if(p<=0&&a>0)pending=1;else if(p>=0&&a<0)pending=-1;
-   if(pending)decisions.push({time:b.time,action:"signal after close",side:pending===1?"long":"short"});
+   if(strategyId==='sma'){
+    const a=mean(i,fast)-mean(i,slow),p=mean(i-1,fast)-mean(i-1,slow);
+    const side=p<=0&&a>0?1:p>=0&&a<0?-1:0;
+    if(side)pending={side,stopTicks,targetTicks};
+   }else pending=rule(i);
+   if(pending)decisions.push({time:b.time,action:"signal after close",side:pending.side===1?"long":"short"});
   }
  }
- return {source:input.source,syntheticMinutes:bars.filter(b=>b.synthetic).length,product:input.product,instrumentId:id,capital,assumedMargin:margin,endingEquity:cash,netPnl:cash-capital,fees:trades.reduce((s,t)=>s+t.fees,0),maxDrawdown:drawdown,winRate:trades.length?trades.filter(t=>t.pnl>0).length/trades.length:null,entryDisabled,trades,equity,decisions,baselinePnl:0,settings:{capital,margin,commission,slipTicks,stopTicks,targetTicks,maxDailyLoss,maxTrades,fast,slow}};
+ return {strategyId,strategyRevision,source:input.source,syntheticMinutes:bars.filter(b=>b.synthetic).length,product:input.product,instrumentId:id,capital,assumedMargin:margin,endingEquity:cash,netPnl:cash-capital,fees:trades.reduce((s,t)=>s+t.fees,0),maxDrawdown:drawdown,winRate:trades.length?trades.filter(t=>t.pnl>0).length/trades.length:null,entryDisabled,trades,equity,decisions,baselinePnl:0,settings:{capital,margin,commission,slipTicks,stopTicks,targetTicks,maxDailyLoss,maxTrades,fast,slow}};
 }
 export function syntheticFutures(product="MES"){
  const ticks={MES:.25,MNQ:.25,MYM:1,M2K:.1};if(!ticks[product])throw Error("Unknown product");
@@ -80,3 +86,11 @@ export function syntheticFutures(product="MES"){
  return {source:"synthetic",product,bars};
 }
 
+
+export function compareFutures(input){
+ const portfolios=strategies.map(meta=>{
+  const {decisions,...result}=futuresReplay(input,{strategyId:meta.id});
+  return {...meta,...result};
+ });
+ return {comparisonVersion:1,strategyRevision,portfolios};
+}
