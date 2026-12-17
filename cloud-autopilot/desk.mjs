@@ -84,7 +84,8 @@ async function snapshot(env,symbol,filteredEntry=false){
  requireThat(!orders.length,'Wait for open orders or cancel them first.');
  const p=positions.find(x=>x.symbol===symbol);
  requireThat(!p||p.side==='long','Short positions are unsupported.');
- if(filteredEntry){entryCheck(tick.quote)}else price(tick.quote,'buy');
+ if(!filteredEntry)price(tick.quote,'buy');
+ else requireThat(tick.quote&&Number.isFinite(tick.quote.bp)&&Number.isFinite(tick.quote.ap)&&tick.quote.bp>=1&&tick.quote.ap>=tick.quote.bp,'Quote unavailable.');
  return {a,p,q:tick.quote,positions,asset,close:Date.parse(clock.next_close)};
 }
 async function propose(env,symbol,snap,budget=25){
@@ -136,8 +137,9 @@ async function submit(env,storage,s,ticket,auto=false){
  requireThat(enabled(env)&&ticket.until>Date.now(),'Ticket expired or trading disabled.');
  const {a,p,q,positions,asset,close:snapClose}=await snapshot(env,symbol,auto&&side==='buy'&&s.auto?.strategyVersion===1);
  requireThat(ticket.account===a.id,'Account changed.');
+ if(auto&&side==='buy'&&s.auto?.strategyVersion===1)entryCheck(q);
  const mark=price(q,side);
- if(auto&&side==='buy'&&s.auto?.strategyVersion===1){entryCheck(q);if(Math.abs(q.ap/limit-1)*10000>strategy.maxEntryDriftBps)throw new EntrySkipped('Entry filter · quote moved more than 20 bps');}
+ if(auto&&side==='buy'&&s.auto?.strategyVersion===1){if(Math.abs(q.ap/limit-1)*10000>strategy.maxEntryDriftBps)throw new EntrySkipped('Entry filter · quote moved more than 20 bps');}
  requireThat(['buy','sell'].includes(side)&&qtyValid(qty)&&(Number.isInteger(qty)||asset.fractionable===true)&&Number.isFinite(limit)&&limit>=1&&Math.abs(mark/limit-1)<=.02,'Quote changed. Review a new ticket.');
  if(auto&&side==='buy')requireThat(active(s)&&Date.now()<s.auto.until&&(!s.auto.manage||Date.now()<snapClose-300000),'Entry window has ended.');
  if(auto&&side==='sell'&&s.auto?.manage)requireThat(+p?.qty===qty&&qty<=s.auto.maxQty,'Position changed. Review account.');
@@ -159,7 +161,7 @@ async function submit(env,storage,s,ticket,auto=false){
  s.notes=[{symbol,side,qty,limit,reason,at:Date.now(),client_order_id},...s.notes].slice(0,100);
  await storage.put('desk',s);
  if(s.stopped||auto&&(!active(s)||side==='buy'&&Date.now()>=s.auto.until)){s.pending=null;s.pendingOrder=null;if(auto&&side==='buy'&&s.auto?.buyRef===client_order_id)s.auto=null;await storage.put('desk',s);throw new DeskError('Stopped. Before order submission.');}
- try{attempt(storage.sql,{...ticket,executionQuote:{bid:q.bp,ask:q.ap,at:q.t,spreadBps:spreadBps(q)}},p)}catch{console.error('Journal submission write failed')}
+ try{attempt(storage.sql,{...ticket,executionQuote:{bid:q.bp,ask:q.ap,at:q.t,spreadBps:spreadBps(q),indicative:true,feed:'IEX'}},p)}catch{console.error('Journal submission write failed')}
  s.pendingOrder.phase='dispatching';await storage.put('desk',s);
  if(s.stopped){s.pending=null;s.pendingOrder=null;if(auto&&side==='buy'&&s.auto?.buyRef===client_order_id)s.auto=null;await storage.put('desk',s);throw new DeskError('Stopped. Before order submission.')}
  const order=await api(env,'/v2/orders',{symbol,side,qty:qty.toFixed(9).replace(/0+$/,'').replace(/\.$/,''),limit_price:limit.toFixed(2),type:'limit',time_in_force:'day',client_order_id});
@@ -438,7 +440,7 @@ async function run(obj,body,tick){
     auto.filled=+order.filled_qty;
     if(!auto.filled){s.auto=null;s.notice='Buy ended without a fill.';await save();return {}}
    }
-   const snap=await snapshot(env,auto.symbol);entrySnap=snap;
+   const snap=await snapshot(env,auto.symbol,auto.strategyVersion===1&&!auto.bought);entrySnap=snap;
    if(auto.manage&&auto.bought)requireThat(+snap.p?.qty===auto.filled&&+snap.p.avg_entry_price>0,'Position changed. Review account.');
    requireThat(snap.positions.length===(auto.bought?1:0)&&(!auto.bought||Number(snap.p?.qty)>0),'Unexpected position. Review account.');
    const budget=auto.budget??25;
