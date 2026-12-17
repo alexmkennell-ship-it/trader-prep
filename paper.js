@@ -10,11 +10,18 @@ let connected=false,token='',mode=2,ticket,view,version=0,busy=false,ready=false
 let currentPage='autopilot';
 const pages={autopilot:['autopilotPage','Autopilot'],journal:['historyModal','Journal'],lab:['lab','Strategy Lab'],settings:['settingsPage','Settings']};
 const embedded=window.parent!==window;
+// about:srcdoc has an inherited base URL, not a usable location.origin.
+const hostOrigin=embedded?new URL(document.baseURI).origin:location.origin;
+let lastSupervision=null;
+function publishSupervision(){
+ const risk=!!(connected&&token&&(busy||!ready||view?.partial||view?.warning||view?.auto||view?.pending||view?.positions?.length||view?.orders?.some(o=>!['filled','canceled','expired','rejected'].includes(o.status))));
+ if(embedded&&risk!==lastSupervision){lastSupervision=risk;parent.postMessage({type:'traderprep:supervision',required:risk},hostOrigin)}
+}
 if(embedded)document.body.classList.add('embedded');
-function navigate(page){if(!Object.hasOwn(pages,page))return;if(embedded)parent.postMessage({type:'traderprep:navigate',page},location.origin);else showPage(page)}
+function navigate(page){if(!Object.hasOwn(pages,page))return;if(embedded)parent.postMessage({type:'traderprep:navigate',page},hostOrigin);else showPage(page)}
 function showPage(page){
  if(!Object.hasOwn(pages,page))return;
- if(page!==currentPage){clearTicket();labSeq++;jSeq++;selection=null;}
+ if(page!==currentPage){clearTicket();labSeq++;jSeq++;selection=null;if(page!=='autopilot'){returnToJournal=false;returnToLab=false}}
  currentPage=page;for(const [key,[id]] of Object.entries(pages))$(id).hidden=key!==page;
  $('pageTitle').textContent=pages[page][1];document.title=pages[page][1]+' · TraderPrep';
  $('refresh').hidden=page!=='autopilot';
@@ -30,6 +37,7 @@ function connectionUI(){
  $('practice').disabled=busy||!!view?.auto||!!view?.pending;
  $('connect').disabled=busy||!!view?.auto||!!view?.pending;
  $('accountShortcut').hidden=!connected||!ready||view?.accountIdStatus==='matched';
+ publishSupervision();
 }
 const local={cash:10000,qty:0,entry:0,orders:[],price:50,step:0,auto:null};
 function demo(){
@@ -192,7 +200,7 @@ function draw(data){
  $('asof').textContent=connected?(data.accountAsOf?stamp(data.accountAsOf):'Snapshot time unavailable'):'Session only';
  $('equity').textContent=money(data.equity);fmt($('day'),data.day);$('day').append(connected?' today':' session');
  $('cash').textContent='Cash '+money(data.cash);$('power').textContent='Buying power '+money(data.power);
- $('state').textContent=data.auto?'Active · '+data.auto.symbol+(data.auto.budget?' · '+money(data.auto.budget):'')+(data.protection?.bought?' · Exit only':data.auto.managing?' · Exit only · 0.5% trail':' · Entries until '+new Date(data.auto.until).toLocaleTimeString()):'Autopilot off';
+ $('state').textContent=data.auto?'Active · '+data.auto.symbol+(data.auto.budget?' · '+money(data.auto.budget):'')+(data.protection?.bought?' · Exit only':data.auto.managing?' · Exit only · 0.5% trail':' · Entries until '+new Date(data.auto.until).toLocaleTimeString()):data.warning&&!data.accountAsOf?'Session state unverified':'Autopilot off';
  $('notice').textContent=[data.warning,!data.enabled&&data.accountIdStatus!=='mismatch'?'Locked. The Worker needs STOCKS mode and PAPER_EXECUTE set to YES.':'',data.pending?'Order unconfirmed. Check Alpaca before submitting again.':'',data.notice].filter(Boolean).join(' ');
  $('foot').textContent=connected?'Stop entries prevents new automated buys. With engine V71, managed positions and outstanding entries remain under exit supervision. Manual or legacy positions require separate review. Closing this page clears your passcode.':'Practice uses an invented price path. Reloading resets this account. No orders reach Alpaca.';
  $('positions').textContent=data.positions?.length?'':data.warning?'Unavailable':'No open positions';
@@ -540,6 +548,6 @@ $('jPrev').onclick=()=>{loadReport(jPage-1);window.scrollTo(0,0)};
 $('jNext').onclick=()=>{loadReport(jPage+1);window.scrollTo(0,0)};
 change(true);
 for(const [i,b] of Array.from($('modes').children).entries())b.setAttribute('aria-pressed',i===mode);
-window.addEventListener('message',e=>{if(embedded&&e.source===parent&&e.origin===location.origin&&e.data?.type==='traderprep:page'&&Object.hasOwn(pages,e.data.page))showPage(e.data.page)});
-if(embedded)parent.postMessage({type:'traderprep:ready'},location.origin);
+window.addEventListener('message',e=>{if(embedded&&e.source===parent&&e.origin===hostOrigin&&e.data?.type==='traderprep:page'&&Object.hasOwn(pages,e.data.page))showPage(e.data.page)});
+if(embedded)parent.postMessage({type:'traderprep:ready'},hostOrigin);
 else showPage('autopilot');
