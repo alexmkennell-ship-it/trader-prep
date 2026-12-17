@@ -86,3 +86,5 @@ body:has(#historyModal[open]){overflow:hidden}
 #deskBuild,#stockNext{color:var(--soft);font-size:12px}
 #stockState[data-state=open]{color:var(--mint)}
 #stockState[data-state=closed]{color:#ffce83}
+
+#monitorPanel p{margin:6px 0;font-variant-numeric:tabular-nums}#engineHeartbeat{font-weight:700;color:var(--mint)}

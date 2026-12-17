@@ -14,7 +14,7 @@
 <main>
 <div class="row"><h1>Paper Trading</h1><div class="row"><button id="historyOpen">Journal</button><button id="refresh">↻ Refresh</button></div></div>
 <div class="row" id="source"><button aria-pressed="true" id="practice">Practice</button><button id="connect" aria-pressed="false">Alpaca Paper</button><button id="labOpen">Strategy Lab</button></div>
-<div class="row" id="paperClock"><div role="status"><strong id="stockState">Practice</strong><div id="stockNext"></div></div><small id="deskBuild">Paper v69</small></div>
+<div class="row" id="paperClock"><div role="status"><strong id="stockState">Practice</strong><div id="stockNext"></div></div><small id="deskBuild">Paper v70</small></div>
 <dialog id="lab" aria-labelledby="labTitle">
 <div class="row"><h1 id="labTitle">Strategy Lab</h1><button id="labClose">Back to desk</button></div>
 <div class="row" id="labTabs"><button id="replay">Replay</button><button id="forward">Forward test</button><button id="labReload">↻ Refresh</button></div>
@@ -75,14 +75,15 @@
 <div class="row"><strong id="equity"></strong><span id="day"></span></div>
 <div class="row"><span id="cash"></span><span id="power"></span></div>
 </section>
+<section id="monitorPanel" hidden><h2>Engine monitor</h2><p id="engineHeartbeat"></p><p id="engineTick"></p><p id="guardCheck"></p><p id="quoteAge"></p><p id="accountAge"></p><p id="guardMonitor"></p><p id="openPnl"></p><p id="realizedPnl"></p><small>Heartbeat is a Worker response, not proof of execution. Protection checks and quotes are independently timestamped. Gross realized P&amp;L covers journal-tracked fills only; fees and outside trades may be missing.</small></section>
 <section id="paperAccountInfo" hidden><h2>Alpaca paper account UUID</h2><p id="accountMatch"></p><label for="paperAccountId">Account identifier</label><div class="row account-id-row"><input id="paperAccountId" type="text" readonly autocomplete="off" spellcheck="false"><button id="copyAccountId" type="button">Copy UUID</button></div><p>Paste this into Cloudflare → trader-prep-autopilot → Settings → Variables and Secrets → ALPACA_PAPER_ACCOUNT_ID, then deploy and refresh.</p><p id="copyAccountStatus" role="status"></p></section>
-<div class="row bar"><span id="state">Autopilot off</span><button id="stop">■ Stop Autopilot</button></div>
-<p id="notice"></p>
+<div class="row bar"><span id="state">Autopilot off</span><button id="stop">■ Stop entries</button></div>
+<p id="notice"></p><button id="reconcilePending" hidden>Reconcile pending order</button><p id="recoveryInfo" hidden></p><p id="lateOrderInfo" hidden role="alert"></p><button id="confirmAbsent" hidden>Confirm broker-verified absence</button><button id="releaseFlat" hidden>Release verified flat session</button><button id="retryExit" hidden>Authorize one exit retry</button>
 <section id="protection" hidden>
 <h2 id="guardTitle"></h2><p id="guardText"></p>
 <button id="adopt" hidden>Protect existing position</button>
 <details><summary>How exits work</summary>
-<p>After a confirmed entry fill, TraderPrep requests a DAY sell stop 1% below the average fill, rounded down to cents. A fill can occur before the stop is accepted. If the stop is rejected, the app attempts a market exit. Unknown order states require review.</p>
+<p>After a confirmed entry fill, TraderPrep requests a DAY sell stop 1% below the average fill, rounded down to cents. A fill can occur before the stop is accepted. If the stop is rejected, the app attempts a market exit. Unknown order states lock new entries until positively reconciled. Stop entries preserves active V70 management. Incomplete exits may be retried only after terminal-order and remaining-position verification; after three attempts, a fallback DAY stop is attempted when eligible. If protection cannot be verified, review Alpaca immediately.</p>
 <p>At a 1% gain, a 0.5% pullback from the highest observed bid triggers an exit. No fixed profit ceiling. After the 30-minute window, a bid at or below entry also triggers an exit. A $25 account loss from the prior close or the final five minutes of the session triggers an exit attempt.</p>
 <p>For a managed market exit the app first cancels its own stop and verifies the remaining shares. There can be a gap in protection. IEX quotes can miss moves, and polling takes over if the stream fails. Check fills in Alpaca. DAY stops expire at the close.</p></details>
 </section>

@@ -56,3 +56,31 @@ test('Alpaca session label expires at the boundary or after a missed refresh',()
  assert.equal(state({...m,next:90000},50000),'unknown');
  assert.equal(state(null,2000),'unknown');
 });
+
+test('monitor displays distinct snapshot and price timestamps',()=>{const html=fs.readFileSync('paper.html','utf8'),js=fs.readFileSync('paper.js','utf8');for(const id of ['engineHeartbeat','engineTick','guardCheck','quoteAge','accountAge','openPnl','realizedPnl'])assert.ok(html.includes('id="'+id+'"'));assert.match(js,/if\(result.partial\)/);assert.match(js,/journal-tracked realized gross/);});
+
+test('monitor clock skew and stale/partial snapshots are represented honestly',()=>{
+ const js=fs.readFileSync('paper.js','utf8');
+ const source=js.slice(js.indexOf('let monitorServerAt='),js.indexOf('function showGuard'));
+ const nodes=new Map();const $=id=>{if(!nodes.has(id))nodes.set(id,{textContent:'',hidden:false});return nodes.get(id)};
+ let now=1000000;
+ const get=Function('$','show','hide','money','Date',source+';let connected=true,view=null;return {updateMonitor,setClock(a,b){monitorServerAt=a;monitorReceivedAt=b},disconnect(){connected=false}}')($,id=>$(id).hidden=false,id=>$(id).hidden=true,n=>'$'+Number(n).toFixed(2),{now:()=>now});
+ const server=500000;
+ get.setClock(server,now);get.updateMonitor({monitor:{at:server,lastQuote:server-5000,lastEngineTick:server-10000},partial:true,accountAsOf:server-20000,positions:[{pnl:.25}],journalRealized:{pnl:.44,count:2}});
+ assert.match($('engineHeartbeat').textContent,/0s ago/);assert.match($('quoteAge').textContent,/5s ago/);assert.match($('accountAge').textContent,/20s ago.*Cached/);
+ assert.match($('openPnl').textContent,/0.25/);assert.match($('realizedPnl').textContent,/0.44/);
+ now+=31000;get.updateMonitor({monitor:{at:server}});assert.match($('engineHeartbeat').textContent,/stale/);assert.match($('accountAge').textContent,/Unavailable/);
+ get.disconnect();get.updateMonitor();assert.equal($('monitorPanel').hidden,true);
+});
+
+test('existing-position protection stays available for a fresh late-alert snapshot but not stale or unmatched snapshots',()=>{
+ const js=fs.readFileSync('paper.js','utf8'),source=js.slice(js.indexOf('function showGuard'),js.indexOf('function draw(data)'));
+ const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,{hidden:false,textContent:'',onclick:null});return nodes.get(id)};
+ const showGuard=Function('$','show','hide','money','connected',source+';return showGuard')($,id=>$(id).hidden=false,id=>$(id).hidden=true,n=>'$'+Number(n).toFixed(2),true);
+ const data={deskVersion:70,recoveryVersion:1,guardVersion:1,enabled:true,accountAsOf:Date.now(),accountIdStatus:'matched',positions:[{symbol:'ABC',qty:.5,entry:42,side:'long'}],warning:'Late order found',lateAlert:['tpd-1']};
+ showGuard(data);assert.equal($('adopt').hidden,false);
+ showGuard({...data,accountAsOf:null});assert.equal($('adopt').hidden,true);
+ showGuard({...data,partial:true});assert.equal($('adopt').hidden,true);
+ showGuard({...data,accountIdStatus:'mismatch'});assert.equal($('adopt').hidden,true);
+ showGuard({...data,pending:'unknown'});assert.equal($('adopt').hidden,true);
+});
