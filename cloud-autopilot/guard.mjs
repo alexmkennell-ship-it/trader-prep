@@ -1,3 +1,4 @@
+import {fillHoldDeadline} from './strategy.mjs';
 // The stream can request a reconciliation. It never sends an order itself.
 const done=o=>['filled','canceled','expired','rejected'].includes(o.status);
 const matching=(o,g,ref,side)=>o?.client_order_id===ref&&o.side===side&&o.symbol===g.symbol&&typeof o.id==='string'&&/^[a-f0-9-]{36}$/.test(o.id);
@@ -32,7 +33,8 @@ export function observe(g,q,now=Date.now()){
  markDip(g,b);g.stamp=t;g.bid=b;g.ask=q.ap;g.high=Math.max(g.high||g.entry,b);
  if(g.high>=g.entry*1.01)g.trail=g.high*.995;
  if(g.trail&&b<=g.trail)g.exit||='0.5% pullback after +1%';
- if(now>=g.until&&b<=g.entry)g.exit||='Entry window ended without a gain';
+ const holdDeadline=g.strategyVersion===1?g.holdUntil:g.until;
+ if(Number.isFinite(holdDeadline)&&now>=holdDeadline&&b<=g.entry)g.exit||=g.strategyVersion===1?'30-minute post-fill review · no executable gain':'Entry window ended without a gain';
  return true;
 }
 export function disconnect(obj){
@@ -98,6 +100,7 @@ export async function protect(g,io){
   if(buy.waiting)return 'URGENT · Entry order unverified. Contact Alpaca; no new entries.';
   if(buy.absent)return finish('Entry confirmed not submitted. No automatic retry.');
   verify(!g.buyId||g.buyId===buy.id);
+  if(g.strategyVersion===1&&+buy.filled_qty>0&&!g.firstFillObservedAt){g.firstFillObservedAt=Date.now();await save()}
   if(!done(buy)){
    if(g.entryClosed||+buy.filled_qty>0||Date.now()>=g.until||Date.now()-g.placed>30000){
     check();if(buy.status!=='pending_cancel')await io.cancel(buy.id);
@@ -108,6 +111,7 @@ export async function protect(g,io){
   if(+buy.filled_qty===0)return finish('Entry ended without a fill.');
   verify(+buy.filled_qty>0&&+buy.filled_qty<=g.maxQty&&Number.isFinite(+buy.filled_avg_price)&&+buy.filled_avg_price>=1);
   g.qty=+buy.filled_qty;g.entry=+buy.filled_avg_price;
+  if(g.strategyVersion===1)Object.assign(g,fillHoldDeadline(g,buy));
   g.floor=Math.floor(g.entry*99+1e-8)/100;
   await save();
  }
@@ -208,7 +212,7 @@ export async function protect(g,io){
   if(g.exit&&(g.exitAttempts||0)>=3)return 'URGENT · Market exit retry limit reached. Fallback stop '+stop.status+'; verify in Alpaca.';
   if(!g.exit){
    io.watch();
-   if(!g.stamp||Date.now()-g.stamp>10000||Date.now()>=g.until&&g.stamp<g.until){
+   if(!g.stamp||Date.now()-g.stamp>10000||Date.now()>=(g.strategyVersion===1?g.holdUntil:g.until)&&g.stamp<(g.strategyVersion===1?g.holdUntil:g.until)){
     try{observe(g,(await read('/v2/stocks/'+g.symbol+'/quotes/latest?feed=iex')).quote)}catch{}
    }
    if(!g.exit)return 'Stop '+stop.status+(g.trail?' · trailing from $'+g.high.toFixed(2):' · trail arms at +1%');
