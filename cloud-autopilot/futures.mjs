@@ -80,7 +80,7 @@ export async function futuresLab(obj,body){
   const env=obj.env;
   const state=await storage.get('futuresBudget')||{};
   if(state.day!==day()){state.day=day();state.estimated=0;state.downloads=0;state.ticket=null}
-  if(body.action==='futuresStatus')return {futuresVersion:1,comparisonVersion:1,campaignVersion,configured:!!env.DATABENTO_API_KEY,limits,estimatedReserved:state.estimated,downloads:state.downloads,limits};
+  if(body.action==='futuresStatus')return {futuresVersion:1,comparisonVersion:1,campaignVersion,configured:!!env.DATABENTO_API_KEY,limits,estimatedReserved:state.estimated,downloads:state.downloads};
   if(campaignActions.includes(body.action)&&body.action!=='futuresRunQuote'){
    try{return await campaignManage(storage,body)}catch(e){throw new LabError(e.message)}
   }
