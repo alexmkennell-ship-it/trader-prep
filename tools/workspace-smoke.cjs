@@ -73,6 +73,16 @@ const server=http.createServer((req,res)=>{
    assert.equal(await nav.evaluate(el=>getComputedStyle(el).position),'fixed');
    const box=await icon.boundingBox();assert.ok(box.width<=24&&box.height<=24,'Workspace icons must stay small without external CSS');
    assert.equal(await page.locator('#nav-settings').isVisible(),false);
+   for(const pill of await page.locator('.seg > button.segbtn[data-tf]').all()){
+    const centered=await pill.evaluate(el=>{
+     const range=document.createRange();range.selectNodeContents(el);
+     const text=range.getBoundingClientRect(),box=el.getBoundingClientRect(),style=getComputedStyle(el);
+     return {dx:Math.abs((text.left+text.right-box.left-box.right)/2),dy:Math.abs((text.top+text.bottom-box.top-box.bottom)/2),align:style.alignItems,justify:style.justifyContent};
+    });
+    assert.equal(centered.align,'center');assert.equal(centered.justify,'center');
+    assert.ok(centered.dx<=2&&centered.dy<=3,'Timeframe label not centered: '+JSON.stringify(centered));
+   }
+
 
    await page.screenshot({path:'test-screenshots/markets-'+viewport.width+'.png'});
    await page.locator('[data-page="autopilot"]').click();await desk.locator('#balance').waitFor({state:'visible'});
