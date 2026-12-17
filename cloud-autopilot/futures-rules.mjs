@@ -1,19 +1,31 @@
 // Deterministic experimental futures strategies. All signals use only closed bars.
-export const strategyRevision=3;
+export const strategyRevision=4;
+export const defaultTickSettings=Object.freeze({fixedStop:12,fixedTarget:24,atrMin:8,atrMax:24,atrMultiplier:1.5,atrRewardRatio:2,crtMaxStop:24,crtMaxTarget:0});
+export function normalizeTickSettings(value=defaultTickSettings){
+ if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!Object.hasOwn(defaultTickSettings,k)))throw Error('Invalid tick settings.');
+ const v={...defaultTickSettings,...value};
+ for(const [key,min,max] of [['fixedStop',1,200],['fixedTarget',1,400],['atrMin',1,200],['atrMax',1,200],['crtMaxStop',1,200],['crtMaxTarget',0,400]]){
+  if(!Number.isInteger(v[key])||v[key]<min||v[key]>max)throw Error('Invalid '+key+' tick limit.');
+ }
+ if(v.atrMin>v.atrMax||!Number.isFinite(v.atrMultiplier)||v.atrMultiplier<.25||v.atrMultiplier>4||!Number.isFinite(v.atrRewardRatio)||v.atrRewardRatio<.5||v.atrRewardRatio>4||v.atrMax*v.atrRewardRatio>400)throw Error('Invalid ATR settings (min <= max, multiplier 0.25–4, reward ratio 0.5–4, target at most 400 ticks).');
+ if(v.crtMaxTarget&&v.crtMaxTarget<1)throw Error('Invalid CRT target cap.');
+ return v;
+}
 export const strategies=Object.freeze([
  {id:'sma',name:'SMA crossover',description:'5/15 minute simple moving-average crossover (V73 baseline).'},
  {id:'ema',name:'EMA trend',description:'9/21 minute exponential moving-average crossover.'},
  {id:'vwap',name:'Window VWAP',description:'Cross the volume-weighted typical-price proxy anchored to the selected replay window, with 15-minute trend confirmation.'},
  {id:'vwapBounce',name:'VWAP bounce',description:'Three prior closes on the trend side of window VWAP, five-minute VWAP slope, retest of prior closed-bar VWAP within a one-tick touch / four-tick penetration, directional rejection and 15 SMA confirmation.'},
  {id:'vwapBounceRelaxed',name:'VWAP bounce relaxed',description:'Same trend and rejection rules as strict bounce, with a four-tick touch tolerance and twelve-tick maximum penetration.'},
- {id:'crt',name:'CRT range sweep',description:'Experimental 15-minute reference candle: sweep one boundary and close back inside; target the opposite boundary, stop one tick beyond the sweep, minimum 1:1 planned reward/risk; next eligible open.'},
+ {id:'crt',name:'CRT range sweep',description:'Experimental 15-minute reference candle: sweep one boundary and close back inside; target the opposite boundary, stop one tick beyond the sweep, minimum 1:1 planned reward/risk, configurable risk/target eligibility caps; next eligible open.'},
  {id:'momentum',name:'RSI momentum',description:'14-minute simple RSI crosses 55/45 with 15-minute SMA trend confirmation.'},
- {id:'adaptive',name:'ATR adaptive',description:'5/15 SMA crossover with 14-minute ATR-based stop (8–24 ticks) and a 2:1 target.'}
+ {id:'adaptive',name:'ATR adaptive',description:'5/15 SMA crossover with 14-minute ATR-based stop and configurable min/max, multiplier and target ratio.'}
 ].map(Object.freeze));
 // Keep metadata only for previously saved studies; no new breakout simulations.
 export const revision2Strategies=Object.freeze(strategies.filter(x=>!['vwapBounceRelaxed','crt'].includes(x.id)));
 export const legacyStrategies=Object.freeze(revision2Strategies.map(x=>x.id==='vwapBounce'?Object.freeze({id:'breakout',name:'Opening-range breakout',description:'Historical revision 1 breakout.'}):x));
-export function ruleFor(id,bars,diagnostics=null){
+export function ruleFor(id,bars,diagnostics=null,tickSettings=defaultTickSettings){
+ const cfg=normalizeTickSettings(tickSettings);
  const count=k=>{if(diagnostics)diagnostics[k]=(diagnostics[k]||0)+1};
  if(!strategies.some(x=>x.id===id))throw Error('Unsupported strategy');
  const sma=(i,n)=>bars.slice(i-n+1,i+1).reduce((s,b)=>s+b.close,0)/n;
@@ -28,12 +40,12 @@ export function ruleFor(id,bars,diagnostics=null){
  const cross=(p,a)=>p<=0&&a>0?1:p>=0&&a<0?-1:0;
  return i=>{
   if(!contiguous(i,16))return null;
-  let side=0,stopTicks=12,targetTicks=24;
+  let side=0,stopTicks=cfg.fixedStop,targetTicks=cfg.fixedTarget;
   if(id==='sma'||id==='adaptive'){
    side=cross(sma(i-1,5)-sma(i-1,15),sma(i,5)-sma(i,15));
    if(id==='adaptive'){
     const atr=bars.slice(i-13,i+1).reduce((s,b,k)=>{const prev=bars[i-14+k].close;return s+Math.max(b.high-b.low,Math.abs(b.high-prev),Math.abs(b.low-prev))},0)/14;
-    stopTicks=Math.min(24,Math.max(8,Math.ceil(atr*1.5)));targetTicks=stopTicks*2;
+    stopTicks=Math.min(cfg.atrMax,Math.max(cfg.atrMin,Math.ceil(atr*cfg.atrMultiplier)));targetTicks=Math.max(1,Math.round(stopTicks*cfg.atrRewardRatio));
    }
   }else if(id==='ema'){
    if(!contiguous(i,22))return null;
@@ -64,7 +76,7 @@ export function ruleFor(id,bars,diagnostics=null){
    const stopLevel=side===1?b.low-1:b.high+1,targetLevel=side===1?hi:lo;
    // Final distances are resolved from the actual modeled entry next minute.
    const risk=side*(b.close-stopLevel),reward=side*(targetLevel-b.close);
-   if(risk<1||risk>24||reward<risk){count('riskRejected');return null}
+   if(risk<1||risk>cfg.crtMaxStop||reward<risk||(cfg.crtMaxTarget>0&&reward>cfg.crtMaxTarget)){count('riskRejected');return null}
    count('signals');return {side,stopTicks:risk,targetTicks:reward,stopLevel,targetLevel};
   }else if(id==='momentum'){
    const prev=rsi(i-1),next=rsi(i);
