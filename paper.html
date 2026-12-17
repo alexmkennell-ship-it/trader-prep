@@ -13,7 +13,29 @@
 <header><a href="./index.html">‹ Markets</a><strong>Trader Prep</strong><span>SIM ONLY</span></header>
 <main>
 <div class="row"><h1>Paper Trading</h1><button id="refresh">↻ Refresh</button></div>
-<div class="row" id="source"><button aria-pressed="true" id="practice">Practice</button><button id="connect" aria-pressed="false">Alpaca Paper</button></div>
+<div class="row" id="source"><button aria-pressed="true" id="practice">Practice</button><button id="connect" aria-pressed="false">Alpaca Paper</button><button id="labOpen">Strategy Lab</button></div>
+<dialog id="lab" aria-labelledby="labTitle">
+<div class="row"><h1 id="labTitle">Strategy Lab</h1><button id="labClose">Back to desk</button></div>
+<div class="row" id="labTabs"><button id="replay">Replay</button><button id="forward">Forward test</button><button id="labReload">↻ Refresh</button></div>
+<p id="labStatus" role="status"></p>
+<button id="labConnect" class="primary">Connect for GLD results</button>
+<div id="labBody" hidden>
+<section id="labChart">
+<div class="row"><strong id="labInstrument"></strong><small>$25 each · 5 min</small></div>
+<p id="labDates"></p>
+<svg id="curves" viewBox="0 0 340 138" role="img" aria-label="Cumulative returns for five independent portfolios"></svg>
+<div class="row"><small>Start</small><small id="through"></small></div>
+</section>
+<div class="rank"><span>Portfolio</span><span>Return</span><span>Max dip</span><span>Closed</span></div>
+<div id="labList"></div>
+<section id="labDetails"><h2 id="portfolio"></h2><p id="rule"></p><p id="stats"></p><details><summary id="ledgerTitle">Trade history</summary><div id="ledger"></div></details></section>
+</div>
+<details><summary>How the comparison works</summary>
+<p>Replay covers the five completed sessions chosen at launch. Forward follows the next five full trading sessions. Both use the same GLD bars from Alpaca IEX across all portfolios. Times are Eastern.</p>
+<p>Each strategy invests its own cash in fractional shares. Signals fill at the next available five-minute open with a 0.05% cost per side. A missing bar can delay a fill. Max dip measures the largest decline from a portfolio peak at bar closes.</p>
+<p>For 30 minutes after entry, the strategy can exit on its own rule, a 1% loss or a 2% gain. Then a profitable trade trails its best closing price since the cutoff by 0.5%. It also exits if the estimated gain disappears. Strategies exit at the final five-minute bar’s open. Buy &amp; hold stays invested overnight as a benchmark.</p>
+<p>Simulations only. No broker orders or AI calls. Results can differ from actual fills.</p></details>
+</dialog>
 <section id="login" hidden>
 <h2>Connect paper account</h2>
 <p>Enter your private desk passcode. Keep Alpaca and OpenAI keys in Cloudflare.</p>

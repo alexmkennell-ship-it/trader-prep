@@ -17,3 +17,17 @@ test('stock picker includes stocks, index ETFs, custom ticker and practice-only 
 test('fractional desk exposes dollar sizing and full-position review',()=>{const html=fs.readFileSync('paper.html','utf8'),js=fs.readFileSync('paper.js','utf8');assert.match(html,/id="tradeAmount"[^>]*value="25"/);assert.match(html,/id="sellAll"/);assert.match(js,/fractionalVersion!==1/);assert.match(js,/amount:tradeAmount\(\)/);});
 
 test('account UUID display is read-only and authenticated-only',()=>{const html=fs.readFileSync('paper.html','utf8'),js=fs.readFileSync('paper.js','utf8');assert.match(html,/id="paperAccountInfo" hidden/);assert.match(html,/id="paperAccountId"[^>]*readonly/);assert.match(js,/connected&&typeof data\?\.paperAccountId/);assert.match(js,/navigator\.clipboard\.writeText\(id\)/);});
+
+test('Strategy Lab preview is separate from order controls and new sessions opt into exit management',()=>{
+ const js=fs.readFileSync('paper.js','utf8');
+ const sample=JSON.parse(js.match(/const labSample=(.*);/)[1]);
+ assert.equal(sample.sample,true);
+ assert.equal(sample.books.length,5);
+ for(const b of sample.books){
+  assert.equal(b.curve.length,sample.labels.length);
+  assert.equal(b.curve[0],25);
+ }
+ assert.match(js,/confirm:true,manageExit:true/);
+ assert.match(js,/api\(labMode\)/);
+ assert.doesNotMatch(js.slice(js.indexOf('async function loadLab')), /perform\('|api\('start'/);
+});

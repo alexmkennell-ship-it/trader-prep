@@ -59,7 +59,7 @@ function controls(){
  $('trade').hidden=mode!==0;$('units').hidden=!sim||mode!==0;$('dollars').hidden=sim;$('sellAll').hidden=sim||mode!==0;$('action').hidden=mode===0;
  $('tradeAmount').disabled=busy||!!view?.auto||!!view?.pending;
  $('riskInfo').hidden=sim;
- $('action').textContent=mode===1?(sim?'See sample idea':'Ask AI for an idea'):(sim?'Start demo · 20 sec':'Start Autopilot · 30 min');
+ $('action').textContent=mode===1?(sim?'See sample idea':'Ask AI for an idea'):(sim?'Start demo · 20 sec':'Start · 30 min entry window');
  for(const id of ['action','buy','sell','confirm','sellAll'])$(id).disabled=!!locked||(connected&&(!/^[A-Z]{1,5}$/.test(symbol())||(!validAmount()&&!['sellAll','confirm'].includes(id))));
  if(connected&&view?.fractionalVersion===1){const r=view.risk||{}; $('riskInfo').textContent='Desk buy attempts today: '+money(view.riskUsed)+' / '+money(r.dailyBuyMax)+' · Account loss from prior close: '+(view.lossUsed==null?'Unavailable':money(view.lossUsed))+' / '+money(r.dailyLossMax)+' entry threshold.';}else $('riskInfo').textContent='Fractional backend update required. Trading controls are locked until connected.';
  $('help').textContent=(sim?[
@@ -69,7 +69,7 @@ function controls(){
  ]:[
  'Set a dollar amount ($1–$250) for eligible fractional stocks or ETFs. Day-limit orders may fill partially or remain open. Sell all reviews your available long position.',
  'AI reviews recent IEX bars and the quote, using your dollar budget for buys. A sell idea closes the available long position. Your approval is required.',
- 'Requires an empty dedicated paper account. AI checks one eligible stock every 5 minutes for 30 minutes. Up to one buy within your dollar budget and one sell. API charges may apply.'
+ 'Requires an empty dedicated paper account. AI checks every 5 minutes for up to 30 minutes. Then profitable positions trail by 0.5% with minute checks. Exit at entry or below, or 5 minutes before close. Verify fills. Up to one buy within your dollar budget and one sell. API charges may apply.'
  ])[mode];
 }
 function showAccountInfo(data){
@@ -91,7 +91,7 @@ function draw(data){
  $('asof').textContent=connected?stamp(Date.now()):'Session only';
  $('equity').textContent=money(data.equity);fmt($('day'),data.day);$('day').append(connected?' today':' session');
  $('cash').textContent='Cash '+money(data.cash);$('power').textContent='Buying power '+money(data.power);
- $('state').textContent=data.auto?'Active · '+data.auto.symbol+(data.auto.budget?' · '+money(data.auto.budget):'')+' until '+new Date(data.auto.until).toLocaleTimeString():'Autopilot off';
+ $('state').textContent=data.auto?'Active · '+data.auto.symbol+(data.auto.budget?' · '+money(data.auto.budget):'')+(data.auto.managing?' · Exit only · 0.5% trail':' · Entries until '+new Date(data.auto.until).toLocaleTimeString()):'Autopilot off';
  $('notice').textContent=[data.warning,!data.enabled&&data.accountIdStatus!=='mismatch'?'Locked. The Worker needs STOCKS mode and PAPER_EXECUTE set to YES.':'',data.pending?'Order unconfirmed. Check Alpaca before submitting again.':'',data.notice].filter(Boolean).join(' ');
  $('foot').textContent=connected?'Stop prevents new automated orders. It leaves submitted orders and positions in place. Closing this page clears your passcode.':'Practice uses an invented price path. Reloading resets this account. No orders reach Alpaca.';
  $('positions').textContent=data.positions?.length?'':data.warning?'Unavailable':'No open positions';
@@ -109,7 +109,7 @@ function draw(data){
 async function refresh(v=version){
  const result=connected?await api('status'):demo();
  if(v!==version)return;
- ready=true;last=Date.now();hide('login');show('desk');draw(result);
+ ready=true;last=Date.now();hide('login');show('desk');draw(result);if(connected&&returnToLab){returnToLab=false;openLab()}
 }
 async function perform(action,params={}){
  if(busy&&action!=='stop')return;
@@ -142,7 +142,7 @@ async function perform(action,params={}){
 }
 function change(remote){
  if(busy||view?.auto){say('Stop Autopilot or wait for the current request first.');return}
- version++;ready=false;connected=remote;token='';view=null;showAccountInfo(null);clearTicket();say('');local.auto=null;
+ returnToLab=false;version++;ready=false;connected=remote;token='';view=null;showAccountInfo(null);clearTicket();say('');local.auto=null;
  $('practice').setAttribute('aria-pressed',!remote);$('connect').setAttribute('aria-pressed',remote);
  $('stockPicker').value=remote?'':'DEMO';$('symbol').value=remote?'':'DEMO';hide('customTicker');$('pass').value='';
  if(remote){hide('desk');show('login');$('pass').focus()}else refresh();
@@ -170,7 +170,7 @@ $('sellAll').onclick=()=>{clearTicket();perform('review',{symbol:symbol(),side:'
 $('action').onclick=()=>{
  clearTicket();
  if(mode===1)return perform('assist',connected?{symbol:symbol(),amount:tradeAmount()}:{symbol:symbol()});
- if(confirm(connected?'Allow automated Alpaca PAPER orders for '+symbol()+' for 30 minutes? Up to one '+money(tradeAmount())+' buy and one sell. Stops do not close positions.':'Start the fictional two-order demo?'))perform('start',connected?{symbol:symbol(),confirm:true,amount:tradeAmount()}:{symbol:symbol(),confirm:true});
+ if(confirm(connected?'Allow automated Alpaca PAPER orders for '+symbol()+' with a 30-minute entry window? Afterward a winner trails by 0.5%, with a sell attempt at breakeven or below or 5 minutes before close. Unfilled buys can be canceled. Verify fills. Up to one '+money(tradeAmount())+' buy and one sell. Stops do not close positions.':'Start the fictional two-order demo?'))perform('start',connected?{symbol:symbol(),confirm:true,manageExit:true,amount:tradeAmount()}:{symbol:symbol(),confirm:true});
 };
 $('confirm').onclick=()=>{
  if(!ticket||busy)return;const t=ticket;clearTicket();
@@ -198,4 +198,94 @@ setInterval(()=>{
  }
  draw(demo());
 },2500);
+
+// Fictional one-session preview generated with the server comparison engine.
+const labSample={"labels":["Start","Sample 09:30","Sample 09:35","Sample 09:40","Sample 09:45","Sample 09:50","Sample 09:55","Sample 10:00","Sample 10:05","Sample 10:10","Sample 10:15","Sample 10:20","Sample 10:25","Sample 10:30","Sample 10:35","Sample 10:40","Sample 10:45","Sample 10:50","Sample 10:55","Sample 11:00","Sample 11:05","Sample 11:10","Sample 11:15","Sample 11:20","Sample 11:25","Sample 11:30","Sample 11:35","Sample 11:40","Sample 11:45","Sample 11:50","Sample 11:55","Sample 12:00","Sample 12:05","Sample 12:10","Sample 12:15","Sample 12:20","Sample 12:25","Sample 12:30","Sample 12:35","Sample 12:40","Sample 12:45","Sample 12:50","Sample 12:55","Sample 13:00","Sample 13:05","Sample 13:10","Sample 13:15","Sample 13:20","Sample 13:25","Sample 13:30","Sample 13:35","Sample 13:40","Sample 13:45","Sample 13:50","Sample 13:55","Sample 14:00","Sample 14:05","Sample 14:10","Sample 14:15","Sample 14:20","Sample 14:25","Sample 14:30","Sample 14:35","Sample 14:40","Sample 14:45","Sample 14:50","Sample 14:55","Sample 15:00","Sample 15:05","Sample 15:10","Sample 15:15","Sample 15:20","Sample 15:25","Sample 15:30","Sample 15:35","Sample 15:40","Sample 15:45","Sample 15:50","Sample 15:55"],"gaps":0,"books":[{"id":0,"name":"Trend","rule":"Buy when the 5-bar EMA rises above the 13-bar EMA. Exit on a reversal.","cash":25.12524256253124,"shares":0,"basis":0,"entry":null,"equity":25.12524256253124,"peak":25.34083472552557,"drawdown":0.008507697766449884,"realized":0.12524256253124122,"wins":2,"closed":3,"curve":[25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25.04070805,25.02805519,25.05543185,25.16032538,25.25242223,25.24231793,25.17000421,25.14505443,25.18621193,25.19537767,25.10401552,25.09146351,25.09146351,25.09146351,25.09146351,25.09146351,25.09146351,25.09146351,25.09146351,25.09146351,25.09146351,25.09146351,25.09146351,25.09146351,25.09146351,25.07321141,25.09388094,25.19895628,25.31369671,25.33550815,25.2805108,25.25727368,25.30635958,25.34083473,25.27490063,25.15212302,25.13954696,25.13954696,25.13954696,25.13954696,25.13954696,25.13954696,25.13954696,25.13954696,25.13954696,25.13954696,25.13954696,25.13954696,25.13954696,25.12659901,25.13781147,25.12524256],"fills":[{"time":"Sample 11:40","side":"Buy","price":100.61306978,"qty":0.248476664,"reason":"Trend entry","pnl":null},{"time":"Sample 12:35","side":"Sell","price":100.98116677,"qty":0.248476664,"reason":"0.5% trailing exit","pnl":0.09146351},{"time":"Sample 13:45","side":"Buy","price":100.94083047,"qty":0.248575956,"reason":"Trend entry","pnl":null},{"time":"Sample 14:40","side":"Sell","price":101.1342661,"qty":0.248575956,"reason":"0.5% trailing exit","pnl":0.04808345},{"time":"Sample 15:45","side":"Buy","price":101.05005303,"qty":0.248783114,"reason":"Trend entry","pnl":null},{"time":"Sample 15:55","side":"Sell","price":100.99255557,"qty":0.248783114,"reason":"Scheduled session exit","pnl":-0.0143044}],"pending":null,"start":945,"high":0,"net":0.12524256,"open":0},{"id":1,"name":"RSI rebound","rule":"Buy when 7-bar RSI recovers above 30. Exit at 60 or higher.","cash":25.34537360765315,"shares":0,"basis":0,"entry":null,"equity":25.34537360765315,"peak":25.358052633939764,"drawdown":0.003096056368014688,"realized":0.3453736076531513,"wins":3,"closed":3,"curve":[25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25.02043962,24.99070949,25.00140989,25.11185317,25.09929724,25.09929724,25.09929724,25.09929724,25.09929724,25.09929724,25.09929724,25.09929724,25.09929724,25.09929724,25.09929724,25.09929724,25.09929724,25.09929724,25.09929724,25.09929724,25.09929724,25.09929724,25.09929724,25.09929724,25.09929724,25.04856358,25.03410546,25.12176613,25.2562815,25.24365336,25.24365336,25.24365336,25.24365336,25.24365336,25.24365336,25.24365336,25.24365336,25.24365336,25.24365336,25.24365336,25.24365336,25.24365336,25.24365336,25.24365336,25.24365336,25.24365336,25.24365336,25.24365336,25.24365336,25.24365336,25.24365336,25.24365336,25.35805263,25.34537361,25.34537361,25.34537361,25.34537361],"fills":[{"time":"Sample 11:15","side":"Buy","price":99.5814812,"qty":0.251050694,"reason":"RSI rebound entry","pnl":null},{"time":"Sample 11:35","side":"Sell","price":99.97700786,"qty":0.251050694,"reason":"RSI rebound exit","pnl":0.09929724},{"time":"Sample 13:20","side":"Buy","price":99.98927809,"qty":0.251019886,"reason":"RSI rebound entry","pnl":null},{"time":"Sample 13:40","side":"Sell","price":100.56435649,"qty":0.251019886,"reason":"RSI rebound exit","pnl":0.14435612},{"time":"Sample 15:35","side":"Buy","price":100.22824751,"qty":0.251861665,"reason":"RSI rebound entry","pnl":null},{"time":"Sample 15:40","side":"Sell","price":100.632121,"qty":0.251861665,"reason":"RSI rebound exit","pnl":0.10172025}],"pending":null,"start":935,"high":0,"net":0.34537361,"open":0},{"id":2,"name":"Breakout","rule":"Buy above the prior 10 highs on above-average volume. Exit below the prior five lows.","cash":24.945331579025503,"shares":0,"basis":0,"entry":null,"equity":24.945331579025503,"peak":25.19877061696019,"drawdown":0.01210763899908951,"realized":-0.05466842097449742,"wins":1,"closed":3,"curve":[25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,25,24.97488026,25.00219876,25.10686943,25.19877062,25.18868778,25.1165277,25.09163093,25.13270098,25.14184725,25.05067921,24.92425653,24.91179441,24.91179441,24.91179441,24.91179441,24.91179441,24.91179441,24.91179441,24.91179441,24.91179441,24.91179441,24.91179441,24.91179441,24.91179441,24.893673,24.91419452,25.01851746,25.13243629,25.15409154,25.09948801,25.07641728,25.1251517,25.15937998,25.09391801,24.97201956,24.95953355,24.95953355,24.95953355,24.95953355,24.95953355,24.95953355,24.95953355,24.95953355,24.95953355,24.95953355,24.95953355,24.95953355,24.95953355,24.94667831,24.95781048,24.94533158],"fills":[{"time":"Sample 11:45","side":"Buy","price":100.82728872,"qty":0.247948747,"reason":"Breakout entry","pnl":null},{"time":"Sample 12:40","side":"Sell","price":100.47154749,"qty":0.247948747,"reason":"30 min · no net gain","pnl":-0.08820559},{"time":"Sample 13:45","side":"Buy","price":100.94083047,"qty":0.246796011,"reason":"Breakout entry","pnl":null},{"time":"Sample 14:40","side":"Sell","price":101.1342661,"qty":0.246796011,"reason":"0.5% trailing exit","pnl":0.04773914},{"time":"Sample 15:45","side":"Buy","price":101.05005303,"qty":0.247001686,"reason":"Breakout entry","pnl":null},{"time":"Sample 15:55","side":"Sell","price":100.99255557,"qty":0.247001686,"reason":"Scheduled session exit","pnl":-0.01420197}],"pending":null,"start":945,"high":0,"net":-0.05466842,"open":0},{"id":3,"name":"VWAP reclaim","rule":"Buy a move back above session VWAP. Exit on a close below it.","cash":25.121642632090296,"shares":0,"basis":0,"entry":null,"equity":25.121642632090296,"peak":25.25765702020514,"drawdown":0.007943217677038428,"realized":0.12164263209029613,"wins":3,"closed":4,"curve":[25,25,25,25,25,25,25,25,25,25,25,25,24.972601,24.8622744,24.84984326,24.84984326,24.84984326,24.84984326,24.84984326,24.84984326,24.84984326,24.84984326,24.84984326,24.84984326,24.84984326,24.84984326,24.84984326,24.89030681,24.87772994,24.90494218,25.00920568,25.10074938,25.09070576,25.01882638,24.99402646,25.03493675,25.04404744,24.95323403,24.94075742,24.94075742,24.94075742,24.94075742,24.94075742,24.94075742,24.94075742,24.94075742,24.94075742,24.94075742,24.94075742,24.94075742,24.94075742,24.99660603,24.99091214,25.01151382,25.11624427,25.23060809,25.25234792,25.1975311,25.17437025,25.22329503,25.25765702,25.19193935,25.06956473,25.05702995,25.05702995,25.05702995,25.05702995,25.05702995,25.05702995,25.05702995,25.05702995,25.05702995,25.05702995,25.05702995,25.05702995,25.12338329,25.12299889,25.13420974,25.12164263],"fills":[{"time":"Sample 10:25","side":"Buy","price":100.90394066,"qty":0.247760393,"reason":"VWAP reclaim entry","pnl":null},{"time":"Sample 10:35","side":"Sell","price":100.29788439,"qty":0.247760393,"reason":"VWAP reclaim exit","pnl":-0.15015674},{"time":"Sample 11:40","side":"Buy","price":100.61306978,"qty":0.246984246,"reason":"VWAP reclaim entry","pnl":null},{"time":"Sample 12:35","side":"Sell","price":100.98116677,"qty":0.246984246,"reason":"0.5% trailing exit","pnl":0.09091416},{"time":"Sample 13:40","side":"Buy","price":100.66497116,"qty":0.247760041,"reason":"VWAP reclaim entry","pnl":null},{"time":"Sample 14:40","side":"Sell","price":101.1342661,"qty":0.247760041,"reason":"0.5% trailing exit","pnl":0.11627253},{"time":"Sample 15:40","side":"Buy","price":100.73280346,"qty":0.248747469,"reason":"VWAP reclaim entry","pnl":null},{"time":"Sample 15:55","side":"Sell","price":100.99255557,"qty":0.248747469,"reason":"Scheduled session exit","pnl":0.06461268}],"pending":null,"start":940,"high":0,"net":0.12164263,"open":0},{"id":4,"name":"Buy & hold","rule":"Benchmark. Buy at the first open and keep the shares through the comparison.","cash":8.871821322031792e-8,"shares":0.251139028,"basis":24.999999911281787,"entry":99.54645484763837,"equity":25.4756411353589,"peak":25.602124623046457,"drawdown":0.02261155218770272,"realized":0,"wins":0,"closed":0,"curve":[25,25.11390289,25.24029953,25.27420515,25.25320901,25.28482995,25.38457165,25.44970862,25.40742427,25.32042476,25.29537025,25.32825354,25.31314504,25.20131394,25.07736815,25.04057244,25.06488649,25.0424278,24.94635586,24.87425121,24.90818662,24.99629833,25.02924329,24.9995027,25.01020687,25.12068901,25.25524102,25.30901287,25.29622443,25.32389443,25.42991186,25.52299551,25.51278294,25.4396944,25.41447729,25.45607578,25.46533973,25.37299866,25.24494934,25.19037393,25.20700616,25.18990655,25.09055179,24.99283912,24.99435338,25.06658111,25.09866087,25.06045246,25.04598747,25.13368975,25.26826896,25.33751338,25.33174184,25.35262449,25.45878326,25.57470679,25.59674312,25.5411787,25.51770198,25.567294,25.60212462,25.53551068,25.41146711,25.34389908,25.35429046,25.34539182,25.24913416,25.13173608,25.10168711,25.15510151,25.18473267,25.1392355,25.09922364,25.15864542,25.28529579,25.36492972,25.36454162,25.37586026,25.47564114],"fills":[{"time":"Sample 09:30","side":"Buy","price":99.54645485,"qty":0.251139028,"reason":"First available open","pnl":null}],"pending":null,"start":570,"high":0,"net":0.47564114,"open":0.47564114}],"sample":true};
+let returnToLab=false,labMode='labReplay',labSeq=0,selection=null;
+const palette=['#8ceac7','#c3abff','#ffba76','#7fc6ff','#f59abb'];
+const pct=n=>(n>0?'+':'')+(n*100).toFixed(2)+'%';
+function plotLab(data){
+ const svg=$('curves');svg.replaceChildren();
+ const add=(type,attrs)=>{
+  const el=document.createElementNS(svg.namespaceURI,type);
+  for(const [key,value] of Object.entries(attrs))el.setAttribute(key,value);
+  svg.append(el);return el;
+ };
+ const values=data.books.flatMap(b=>b.curve);
+ const range=Math.max(.01,...values.map(x=>Math.abs(x-25)));
+ for(const k of [1,0,-1]){
+  const y=69-k*57;
+  add('line',{x1:49,x2:339,y1:y,y2:y,stroke:k?'#413c51':'#807491'});
+  add('text',{x:0,y:y+3,fill:'#d4cce5','font-size':10}).textContent=pct(k*range/25);
+ }
+ for(const b of data.books.slice().sort((a,b)=>(a.id===selection)-(b.id===selection))){
+  const points=b.curve.map((v,i)=>[49+i*290/Math.max(1,b.curve.length-1),69-(v-25)*57/range].join(',')).join(' ');
+  add('polyline',{points,fill:'none',stroke:palette[b.id],'stroke-width':b.id===selection?2.6:1.35,'stroke-dasharray':b.id===4?'5 3':'none'});
+ }
+}
+function drawLab(data){
+ show('labBody');
+ $('labInstrument').textContent=data.sample?'Fictional demo':'GLD · '+(labMode==='labReplay'?'Replay':'Forward');
+ $('labDates').textContent=data.sample?'One invented session':data.first+' → '+data.last+' · '+data.complete+'/5 sessions complete';
+ $('through').textContent=data.labels.length>1?'Last bar · '+data.labels.at(-1)+' ET':'Waiting for first completed bar';
+ const ranked=data.books.slice().sort((a,b)=>b.net-a.net);
+ selection??=ranked[0].id;
+ const buttons=[];
+ function select(b){
+  selection=b.id;plotLab(data);
+  buttons.forEach((button,i)=>button.setAttribute('aria-pressed',i===selection));
+  $('portfolio').textContent=b.name+' · '+money(b.equity);
+  $('rule').textContent=b.rule;
+  $('stats').textContent='Net '+money(b.net)+' · Realized '+money(b.realized)+' · Open '+money(b.open)+' · Cash '+money(b.cash)+' · '+(b.closed?Math.round(100*b.wins/b.closed)+'% wins':'No closed trades')+(b.id===4?'':' · '+money(b.net-data.books[4].net)+' vs hold')+(b.pending?' · Pending '+b.pending:'');
+  $('ledgerTitle').textContent='Trade history · '+b.fills.length+' fills';
+  $('ledger').replaceChildren();
+  for(const f of b.fills.slice().reverse()){
+   const row=document.createElement('p');
+   row.textContent=f.time+' ET · '+f.side+' '+f.qty+' @ '+money(f.price)+' · '+f.reason+(f.pnl==null?'':' · P&L '+money(f.pnl));
+   $('ledger').append(row);
+  }
+ }
+ $('labList').replaceChildren();
+ for(const b of ranked){
+  const btn=document.createElement('button');btn.className='rank';buttons[b.id]=btn;
+  for(const [i,label] of [b.name,pct(b.net/25),pct(b.drawdown).replace('+',''),b.closed].entries()){
+   const span=document.createElement('span');span.textContent=label;
+   if(!i)span.style.color=palette[b.id];
+   btn.append(span);
+  }
+  btn.onclick=()=>select(b);$('labList').append(btn);
+ }
+ select(data.books[selection]);
+}
+async function loadLab(){
+ const seq=++labSeq,auth=connected&&ready&&!!token;
+ const replay=labMode==='labReplay';
+ $('replay').setAttribute('aria-pressed',replay);$('forward').setAttribute('aria-pressed',!replay);
+ $('labConnect').hidden=auth;$('labReload').hidden=!auth;
+ hide('labBody');
+ if(!auth){
+  $('labStatus').textContent=replay?'Preview only · Invented prices. Sign in for market data.':'Sign in to see the five-session forward test.';
+  if(replay)drawLab(labSample);return;
+ }
+ $('labStatus').textContent='Checking completed bars…';
+ try{
+  const data=await api(labMode);
+  if(seq!==labSeq)return;
+  $('labStatus').textContent=[data.warning,data.empty?data.empty+' missing sessions':'',data.gaps?data.gaps+' data gaps':'',data.labels.length===1?'Waiting for the first session':'IEX · Simulated fills only','Synced '+stamp(data.updated)].filter(Boolean).join(' · ');
+  drawLab(data);
+ }catch(e){if(seq===labSeq)$('labStatus').textContent=e.message}
+}
+function openLab(){$('lab').showModal();$('lab').scrollTop=0;loadLab()}
+$('labOpen').onclick=openLab;
+$('labClose').onclick=()=>$('lab').close();
+$('lab').onclose=()=>{labSeq++;selection=null};
+$('labConnect').onclick=()=>{
+ $('lab').close();
+ if(!connected)change(true);
+ if(connected){returnToLab=true;$('pass').focus()}
+};
+$('replay').onclick=()=>{selection=null;labMode='labReplay';loadLab()};
+$('forward').onclick=()=>{selection=null;labMode='labForward';loadLab()};
+$('labReload').onclick=loadLab;
+setInterval(()=>{if($('lab').open&&connected&&ready&&labMode==='labForward'&&!document.hidden)loadLab()},300000);
 change(false);
