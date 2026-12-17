@@ -12,9 +12,11 @@ const pages={autopilot:['autopilotPage','Autopilot'],journal:['historyModal','Jo
 const embedded=window.parent!==window;
 // about:srcdoc has an inherited base URL, not a usable location.origin.
 const hostOrigin=embedded?new URL(document.baseURI).origin:location.origin;
-let lastSupervision=null;
+let lastSupervision=null,lastMode=null;
+function needsSupervision(){return !!(connected&&token&&(busy||!ready||view?.partial||view?.warning||view?.auto||view?.pending||view?.positions?.length||view?.orders?.some(o=>!['filled','canceled','expired','rejected'].includes(o.status))));}
 function publishSupervision(){
- const risk=!!(connected&&token&&(busy||!ready||view?.partial||view?.warning||view?.auto||view?.pending||view?.positions?.length||view?.orders?.some(o=>!['filled','canceled','expired','rejected'].includes(o.status))));
+ const risk=needsSupervision(),modeLabel=connected?'paper':'demo';
+ if(embedded&&lastMode!==modeLabel){lastMode=modeLabel;parent.postMessage({type:'traderprep:mode',mode:modeLabel},hostOrigin)}
  if(embedded&&risk!==lastSupervision){lastSupervision=risk;parent.postMessage({type:'traderprep:supervision',required:risk},hostOrigin)}
 }
 if(embedded)document.body.classList.add('embedded');
@@ -24,12 +26,15 @@ function showPage(page){
  if(page!==currentPage){clearTicket();labSeq++;jSeq++;selection=null;if(page!=='autopilot'){returnToJournal=false;returnToLab=false}}
  currentPage=page;for(const [key,[id]] of Object.entries(pages))$(id).hidden=key!==page;
  $('pageTitle').textContent=pages[page][1];document.title=pages[page][1]+' · TraderPrep';
- $('refresh').hidden=page!=='autopilot';
+ $('refresh').hidden=page!=='autopilot'||!ready;
+ $('recoveryPanel').open=page==='autopilot';
  if(page==='lab')loadLab();else if(page==='journal')openJournal();
  window.scrollTo(0,0);
 }
 function connectionUI(){
  $('demoBanner').hidden=connected;
+ $('standaloneMode').textContent=connected?'PAPER ONLY':'DEMO';
+ $('refresh').hidden=currentPage!=='autopilot'||!ready;
  $('globalSafety').hidden=!ready;
  $('connectionSummary').textContent=!connected?'Demo active · fictional funds':!ready?'Paper account · not connected':view?.accountIdStatus==='matched'?'Paper account connected · UUID verified':'Paper account · verification required';
  $('disconnectAccount').hidden=!connected||!token;
@@ -100,6 +105,7 @@ function controls(){
  $('lateOrderInfo').textContent=view?.lateAlert?.length?'URGENT: late broker order '+view.lateAlert.join(', ')+'. Check Alpaca directly; new trades are locked.':view?.lateWatchError?'Late-order surveillance unavailable. New trading locked. '+(view.lateWatchReason||''):'Watching '+(view?.lateWatchCount||0)+' previously absent order ID(s).';
  $('retryExit').hidden=sim||!view?.retryExitEligible;
  $('retryExit').disabled=!canRecover;
+ $('recoveryPanel').hidden=['reconcilePending','confirmAbsent','releaseFlat','retryExit'].every(id=>$(id).hidden);
  $('stockPicker').disabled=sim||busy||!!view?.auto||!!view?.pending;
  $('symbol').disabled=busy||!!view?.auto||!!view?.pending;
  $('trade').hidden=mode!==0;$('units').hidden=!sim||mode!==0;$('dollars').hidden=sim;$('sellAll').hidden=sim||mode!==0;$('action').hidden=mode===0;
@@ -196,12 +202,12 @@ function showGuard(data){
 }
 function draw(data){
  view=data;showStockClock();showAccountInfo(data);showGuard(data);updateMonitor(data);
- $('label').textContent=connected?'Alpaca • Paper equity':'Practice • Fictional equity';
+ $('label').textContent=connected?'Alpaca • Paper equity':'Demo • Fictional equity';
  $('asof').textContent=connected?(data.accountAsOf?stamp(data.accountAsOf):'Snapshot time unavailable'):'Session only';
  $('equity').textContent=money(data.equity);fmt($('day'),data.day);$('day').append(connected?' today':' session');
  $('cash').textContent='Cash '+money(data.cash);$('power').textContent='Buying power '+money(data.power);
  $('state').textContent=data.auto?'Active · '+data.auto.symbol+(data.auto.budget?' · '+money(data.auto.budget):'')+(data.protection?.bought?' · Exit only':data.auto.managing?' · Exit only · 0.5% trail':' · Entries until '+new Date(data.auto.until).toLocaleTimeString()):data.warning&&!data.accountAsOf?'Session state unverified':'Autopilot off';
- $('notice').textContent=[data.warning,!data.enabled&&data.accountIdStatus!=='mismatch'?'Locked. The Worker needs STOCKS mode and PAPER_EXECUTE set to YES.':'',data.pending?'Order unconfirmed. Check Alpaca before submitting again.':'',data.notice].filter(Boolean).join(' ');
+ $('notice').textContent=[data.warning&&!data.lateAlert?.length&&!data.lateWatchError?data.warning:'',!data.enabled&&data.accountIdStatus!=='mismatch'?'Locked. The Worker needs STOCKS mode and PAPER_EXECUTE set to YES.':'',data.pending?'Order unconfirmed. Check Alpaca before submitting again.':'',data.notice].filter(Boolean).join(' ');
  $('foot').textContent=connected?'Stop entries prevents new automated buys. With engine V71, managed positions and outstanding entries remain under exit supervision. Manual or legacy positions require separate review. Closing this page clears your passcode.':'Practice uses an invented price path. Reloading resets this account. No orders reach Alpaca.';
  $('positions').textContent=data.positions?.length?'':data.warning?'Unavailable':'No open positions';
  for(const p of data.positions||[])item('positions',p.qty+' × '+p.symbol,money(p.pnl)+' open','Entry '+money(p.entry)+' · Last '+money(p.last)+(+p.entry>0&&+p.qty>0&&Number.isFinite(+p.pnl)?' · '+(100*+p.pnl/(+p.entry*+p.qty)).toFixed(2)+'%':''));
@@ -457,7 +463,8 @@ const jClock=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:
 const jCost=n=>n==null?'Cost unavailable':'$'+n.toFixed(7);
 const jMoney=n=>Math.abs(n)>0&&Math.abs(n)<.01?n.toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:5}):money(n);
 function dipText(d){
- return 'Cost '+jMoney(d.basis)+' · Worst dip '+jMoney(d.worst)+' · Low value '+jMoney(d.basis-d.worst)+' · Peak drop '+jMoney(d.drawdown)+(d.existing?' · Since protection started':'');
+ const has=v=>typeof v==='number'&&Number.isFinite(v);
+ return [has(d.basis)?'Cost '+jMoney(d.basis):'',has(d.worst)?'Worst dip '+jMoney(d.worst):'',has(d.basis)&&has(d.worst)?'Low value '+jMoney(d.basis-d.worst):'',has(d.drawdown)?'Peak drop '+jMoney(d.drawdown):'',d.existing?'Since protection started':''].filter(Boolean).join(' · ')||'Awaiting dip data';
 }
 function jAdd(parent,tag,value,cls){
  const el=document.createElement(tag);el.textContent=value;if(cls)el.className=cls;parent.append(el);return el;
@@ -548,6 +555,6 @@ $('jPrev').onclick=()=>{loadReport(jPage-1);window.scrollTo(0,0)};
 $('jNext').onclick=()=>{loadReport(jPage+1);window.scrollTo(0,0)};
 change(true);
 for(const [i,b] of Array.from($('modes').children).entries())b.setAttribute('aria-pressed',i===mode);
-window.addEventListener('message',e=>{if(embedded&&e.source===parent&&e.origin===hostOrigin&&e.data?.type==='traderprep:page'&&Object.hasOwn(pages,e.data.page))showPage(e.data.page)});
+window.addEventListener('message',e=>{if(!embedded||e.source!==parent||e.origin!==hostOrigin)return;if(e.data?.type==='traderprep:page'&&Object.hasOwn(pages,e.data.page)){last=0;showPage(e.data.page)}else if(e.data?.type==='traderprep:market'){clearTicket();labSeq++;jSeq++;returnToLab=false;returnToJournal=false}});
 if(embedded)parent.postMessage({type:'traderprep:ready'},hostOrigin);
-else showPage('autopilot');
+else {showPage('autopilot');window.addEventListener('beforeunload',e=>{if(needsSupervision()){e.preventDefault();e.returnValue=''}})}
