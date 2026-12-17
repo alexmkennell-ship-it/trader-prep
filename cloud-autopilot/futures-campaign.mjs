@@ -1,0 +1,94 @@
+import {futuresReplay,compareFutures} from './futures-replay.mjs';
+import {strategies,strategyRevision} from './futures-rules.mjs';
+export const campaignVersion=1,modelRevision='v75-model1-r'+strategyRevision;
+export const campaignActions=['futuresRuns','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresRunSkip'];
+const DAY=86400000,MAX_RUNS=12;
+const check=(ok,msg)=>{if(!ok)throw Error(msg)};
+const dateFormat=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',hour:'2-digit',hourCycle:'h23'});
+const dayStamp=t=>new Date(t).toISOString().slice(0,10);
+export function campaignPlan(body,now=Date.now()){
+ const {product,endDate,count}=body;
+ check(['MES','MNQ','MYM','M2K'].includes(product),'Unsupported contract.');
+ check([5,10,20,30].includes(count),'Select 5, 10, 20 or 30 sessions.');
+ const last=typeof endDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(endDate)?Date.parse(endDate+'T00:00:00Z'):NaN;
+ check(Number.isFinite(last)&&dayStamp(last)===endDate&&last>=now-366*DAY&&last<now,'Choose an end date within the past year.');
+ let dates=[];for(let t=last;dates.length<count;t-=DAY){const d=new Date(t).getUTCDay();if(d!==0&&d!==6)dates.push(dayStamp(t))}
+ dates.reverse();
+ const split=Math.floor(count*.7);
+ const sessions=dates.map((date,i)=>{
+  const h=+dateFormat.format(new Date(date+'T12:00:00Z'))===7?13:14;
+  const start=date+'T'+h+':30:00.000Z',end=date+'T'+(h+2)+':30:00.000Z';
+  check(Date.parse(end)<=now-DAY,'All planned sessions must be at least 24 hours old.');
+  return {date,start,end,phase:i<split?'research':'validation',state:'pending'};
+ });
+ return {product,count,endDate,split,sessions};
+}
+const key=id=>'futuresRun:'+id;
+const indexKey='futuresRunIndex';
+export async function loadRun(storage,id){
+ check(typeof id==='string'&&/^[0-9a-f-]{36}$/.test(id),'Invalid saved run.');
+ const r=await storage.get(key(id));check(r,'Saved run not found.');return r;
+}
+export async function saveRun(storage,r){await storage.put(key(r.id),r)}
+export function nextSession(r){return r.sessions.findIndex(s=>!['done','excluded'].includes(s.state))}
+export function runLabel(r){return {id:r.id,product:r.product,count:r.count,endDate:r.endDate,modelRevision:r.modelRevision,created:r.created,completed:r.sessions.filter(s=>s.state==='done').length,excluded:r.sessions.filter(s=>s.state==='excluded').length}}
+export async function campaignManage(storage,body){
+ if(body.action==='futuresRuns'){
+  const ids=await storage.get(indexKey)||[],runs=[];
+  for(const id of ids){const r=await storage.get(key(id));if(r)runs.push(runLabel(r))}
+  return {campaignVersion,runs};
+ }
+ if(body.action==='futuresRunCreate'){
+  const ids=await storage.get(indexKey)||[];check(ids.length<MAX_RUNS,'Saved run limit reached (12). Existing runs are retained.');
+  const plan=campaignPlan(body),r={...plan,id:crypto.randomUUID(),modelRevision,created:Date.now()};
+  // Write index first so a storage failure never silently evicts prior results.
+  await storage.put(indexKey,[r.id,...ids]);await saveRun(storage,r);return {campaignVersion,run:reportRun(r)};
+ }
+ const r=await loadRun(storage,body.runId);
+ if(body.action==='futuresRunGet')return {campaignVersion,run:reportRun(r)};
+ check(r.modelRevision===modelRevision,'This run uses an earlier strategy revision and is read-only.');
+ const i=nextSession(r);check(i>=0,'This run is complete.');
+ const s=r.sessions[i];
+ if(body.action==='futuresRunSkip'){
+  check(body.confirm===true&&body.date===s.date&&['pending','failed','reserved'].includes(s.state),'Explicitly confirm exclusion of the next planned session.');
+  // Exclusions are visible; no replacement dates or post-result exclusions.
+  s.state='excluded';s.reason='Operator marked unavailable; may have incurred data cost.';await saveRun(storage,r);return {campaignVersion,run:reportRun(r)};
+ }
+ throw Error('Unknown campaign action.');
+}
+function metrics(days,id,start){
+ let equity=start,peak=start,dd=0,positive=0,negative=0,n=0,wins=0,streak=0,maxStreak=0,fees=0;
+ const daily=[];
+ for(const d of days){
+  if(d.state!=='done')continue;
+  const x=d.results.find(v=>v.id===id);if(!x)throw Error('Missing portfolio result.');
+  dd=Math.max(dd,x.drawdown,peak-x.min);peak=Math.max(peak,x.max);equity=x.end;
+  fees+=x.fees;
+  for(const pnl of x.pnls){n++;if(pnl>0){positive+=pnl;wins++;streak=0}else if(pnl<0){negative-=pnl;streak++;maxStreak=Math.max(maxStreak,streak)}else streak=0}
+  daily.push({date:d.date,phase:d.phase,pnl:x.pnl,end:equity,drawdown:x.drawdown,trades:x.pnls.length});
+ }
+ return {start,end:equity,netPnl:equity-start,returnPct:start>0?100*(equity-start)/start:null,maxDrawdown:dd,trades:n,winRate:n?wins/n:null,profitFactor:negative?positive/negative:null,noLosses:negative===0&&positive>0,expectancy:n?(positive-negative)/n:null,maxConsecutiveLosses:maxStreak,fees,daily};
+}
+export function reportRun(r){
+ const portfolios=strategies.map(meta=>{
+  const research=metrics(r.sessions.filter(s=>s.phase==='research'),meta.id,500);
+  const validation=metrics(r.sessions.filter(s=>s.phase==='validation'),meta.id,research.end);
+  return {id:meta.id,name:meta.id==='adaptive'?'SMA + ATR stops':meta.name,overall:metrics(r.sessions,meta.id,500),research,validation};
+ });
+ const {sessions,...rest}=r;
+ return {...rest,sessions:sessions.map(({results,...s})=>s),portfolios,next:nextSession(r)};
+}
+export function completeSession(r,i,input,estimate,missingEdges){
+ check(r.modelRevision===modelRevision&&i===nextSession(r)&&r.sessions[i].state==='reserved','Saved run/session changed.');
+ // Validate the same input even when all portfolios have exhausted their balances.
+ const baseline=compareFutures(input);
+ const prior=reportRun(r);
+ const results=strategies.map(meta=>{
+  const capital=prior.portfolios.find(x=>x.id===meta.id).overall.end;
+  const x=capital===500?baseline.portfolios.find(x=>x.id===meta.id):capital>0?futuresReplay(input,{strategyId:meta.id,capital}):null;
+  return {id:meta.id,start:capital,end:x?.endingEquity??capital,pnl:x?.netPnl??0,min:x?.minEquity??capital,max:x?.maxEquity??capital,drawdown:x?.maxDrawdown??0,fees:x?.fees??0,pnls:x?.trades.map(t=>t.pnl)??[]};
+ });
+ Object.assign(r.sessions[i],{state:'done',results,estimate,missingEdges,syntheticMinutes:baseline.portfolios[0].syntheticMinutes,instrumentId:baseline.portfolios[0].instrumentId});
+ delete r.sessions[i].reason;
+ return r;
+}

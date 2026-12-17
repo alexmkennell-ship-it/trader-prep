@@ -22,11 +22,11 @@ export function futuresReplay(input,settings={}) {
   for(const p of [b.open,b.high,b.low,b.close])if(Math.abs(p/tick-Math.round(p/tick))>1e-5)throw Error("Price off tick grid at row "+(i+1));
   return {...b,open:Math.round(b.open/tick),high:Math.round(b.high/tick),low:Math.round(b.low/tick),close:Math.round(b.close/tick)};
  });
- let cash=capital,peak=capital,drawdown=0,pos=null,pending=null,entryDisabled=false;
+ let cash=capital,peak=capital,trough=capital,drawdown=0,pos=null,pending=null,entryDisabled=false;
  const trades=[],equity=[],decisions=[];
  const tickValue=tick*multiplier,rule=ruleFor(strategyId,bars);
  const mark=ticks=>cash+(pos?(ticks-pos.entry)*pos.side*tickValue-commission:0);
- const observe=value=>{peak=Math.max(peak,value);drawdown=Math.max(drawdown,peak-value);if(capital-value>=maxDailyLoss||value<0)entryDisabled=true;};
+ const observe=value=>{trough=Math.min(trough,value);peak=Math.max(peak,value);drawdown=Math.max(drawdown,peak-value);if(capital-value>=maxDailyLoss||value<0)entryDisabled=true;};
  function close(b,ticks,reason){
   const p=pos,fill=ticks-p.side*slipTicks,pnl=(fill-p.entry)*p.side*tickValue-commission*2;
   cash+=(fill-p.entry)*p.side*tickValue-commission;
@@ -72,7 +72,7 @@ export function futuresReplay(input,settings={}) {
    if(pending)decisions.push({time:b.time,action:"signal after close",side:pending.side===1?"long":"short"});
   }
  }
- return {strategyId,strategyRevision,source:input.source,syntheticMinutes:bars.filter(b=>b.synthetic).length,product:input.product,instrumentId:id,capital,assumedMargin:margin,endingEquity:cash,netPnl:cash-capital,fees:trades.reduce((s,t)=>s+t.fees,0),maxDrawdown:drawdown,winRate:trades.length?trades.filter(t=>t.pnl>0).length/trades.length:null,entryDisabled,trades,equity,decisions,baselinePnl:0,settings:{capital,margin,commission,slipTicks,stopTicks,targetTicks,maxDailyLoss,maxTrades,fast,slow}};
+ return {strategyId,strategyRevision,source:input.source,syntheticMinutes:bars.filter(b=>b.synthetic).length,product:input.product,instrumentId:id,capital,assumedMargin:margin,endingEquity:cash,netPnl:cash-capital,fees:trades.reduce((s,t)=>s+t.fees,0),maxDrawdown:drawdown,minEquity:trough,maxEquity:peak,winRate:trades.length?trades.filter(t=>t.pnl>0).length/trades.length:null,entryDisabled,trades,equity,decisions,baselinePnl:0,settings:{capital,margin,commission,slipTicks,stopTicks,targetTicks,maxDailyLoss,maxTrades,fast,slow}};
 }
 export function syntheticFutures(product="MES"){
  const ticks={MES:.25,MNQ:.25,MYM:1,M2K:.1};if(!ticks[product])throw Error("Unknown product");
