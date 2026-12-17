@@ -77,3 +77,12 @@ test('daily dollar limit still applies with count capacity available',async t=>{
  assert.ok((await futuresLab(obj,{action:'futuresQuote',strategyRevision:2,...spec})).error);
  assert.equal(calls.length,1);assert.equal(calls[0].options.method,'GET');
 });
+
+test('outdated clients and pre-upgrade approvals cannot trigger paid data',async t=>{
+ const {obj,calls}=setup(t);
+ assert.match((await futuresLab(obj,{action:'futuresQuote',...spec})).error,/current strategy revision/);
+ assert.equal(calls.length,0);
+ await obj.ctx.storage.put('futuresBudget',{day:new Date().toISOString().slice(0,10),downloads:0,estimated:0,ticket:{id:'old-ticket',spec,cost:.02,expires:Date.now()+120000}});
+ assert.match((await futuresLab(obj,{action:'futuresReplay',id:'old-ticket',confirm:true})).error,/revision changed/);
+ assert.equal(calls.length,0);
+});
