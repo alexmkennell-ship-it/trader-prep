@@ -113,6 +113,7 @@ export async function protect(g,io){
  }
  const [positions,open,clock]=await Promise.all([read('/v2/positions'),read('/v2/orders?status=open&limit=500'),read('/v2/clock')]);
  check();
+ if(clock?.is_open===false)g.marketClosed=true;
  const p=positions.find(p=>p.symbol===g.symbol);
  // Previously confirmed terminal sell orders are never reused. Carry their
  // filled quantities into the remaining-lot calculation across restarts.
