@@ -11,9 +11,10 @@ function setup(){
   if(path==='/v2/orders'&&opt.method==='POST'){
    assert.equal(url,'https://paper-api.alpaca.markets/v2/orders');
    calls.push(JSON.parse(opt.body));if(data.fail)throw Error('timeout');
-   return Response.json({status:'new'});
+   return Response.json({status:'new',id:env.ALPACA_PAPER_ACCOUNT_ID});
   }
   if(path==='/v1/responses'&&data.block)await data.block;
+  if(path==='/v2/orders/'+env.ALPACA_PAPER_ACCOUNT_ID)return Response.json({...calls[0],id:env.ALPACA_PAPER_ACCOUNT_ID,status:'filled',filled_qty:calls[0].qty});
   const now=new Date(Date.now()-data.age).toISOString();
   const results={
    '/v2/account':{status:'ACTIVE',id:'12345678-1234-1234-1234-123456789abc',cash:2000,buying_power:2000,equity:data.equity,last_equity:data.lastEquity},
@@ -131,4 +132,34 @@ test('authenticated status shows provider UUID without unlocking a mismatch',asy
  env.ALPACA_PAPER_ACCOUNT_ID=expected;
  assert.equal((await send('status')).accountIdStatus,'matched');
  assert.equal((await send('status')).enabled,true);
+});
+async function runner(){
+ const x=setup(),{send,obj,calls,data}=x;
+ await send('start',{confirm:true,manageExit:true});await send('tick');
+ const s=await obj.deskReady;
+ s.auto.until=Date.now()-1;
+ data.positions=[{symbol:'ABC',qty:calls[0].qty,side:'long',avg_entry_price:'42'}];
+ data.price=43;return {...x,s};
+}
+test('entry window expires flat without new orders',async()=>{
+ const {send,obj,calls}=setup();await send('start',{confirm:true,manageExit:true});
+ (await obj.deskReady).auto.until=0;await send('tick');assert.equal(calls.length,0);
+});
+test('profitable runner trails, exits once and cannot reenter',async()=>{
+ const {send,calls,data}=await runner();
+ await send('tick');assert.ok((await send('status')).auto.managing);
+ data.price=44;await send('tick');assert.equal(calls.length,1);
+ data.price=43.75;await send('tick');await send('tick');
+ assert.deepEqual(calls.map(x=>x.side),['buy','sell']);
+});
+for(const reason of ['close','loss','stop','changed','stale'])test('runner handles '+reason,async()=>{
+ const {s,send,calls,data}=await runner();
+ if(reason==='close')s.auto.close=Date.now()+240000;
+ if(reason==='loss')data.price=41;
+ if(reason==='changed')data.positions[0].qty=1;
+ if(reason==='stop')await send('stop');
+ if(reason==='stale')data.age=62000;
+ await send('tick');
+ assert.equal(calls.length,['close','loss'].includes(reason)?2:1);
+ if(reason==='stale')assert.ok((await send('status')).auto);
 });

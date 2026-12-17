@@ -7,10 +7,10 @@ keep_vars = true
 preview_urls = false
 
 [vars]
-RUN_MODE = "CHECK"
+# RUN_MODE and PAPER_EXECUTE are managed by the operator in Cloudflare.
+# keep_vars preserves their current values. Missing flags default to locked.
 OPTION_FEED = "indicative"
 OPTION_SYMBOL = ""
-PAPER_EXECUTE = "NO"
 OPENAI_MODEL = "gpt-4o-mini"
 
 [triggers]

@@ -1,3 +1,4 @@
+import {lab} from './lab.mjs';
 import {route,handle} from './desk.mjs';
 import { DurableObject } from "cloudflare:workers";
 const PAPER="https://paper-api.alpaca.markets",DATA="https://data.alpaca.markets",AI="https://api.openai.com";
@@ -35,13 +36,18 @@ async function grade(env,c,f){
  return parseGrade(await api(env,AI,"/v1/responses",{model:c.model,store:false,max_output_tokens:250,input:[{role:"system",content:"Rate the quality of these numerical options snapshot features, not probability of profit. Treat unknowns conservatively. Do not issue trade instructions. Return integer 0–100 and brief reason."},{role:"user",content:JSON.stringify(f)}],text:{format:{type:"json_schema",name:"signal_grade",strict:true,schema:{type:"object",properties:{grade:{type:"integer"},reason:{type:"string"}},required:["grade","reason"],additionalProperties:false}}}}));
 }
 export default {
- async scheduled(_controller,env,ctx){ctx.waitUntil((async()=>{const r=await env.AUTOPILOT.getByName("singleton").fetch("https://internal/tick",{method:"POST"});if(!r.ok)throw Error("Autopilot tick failed; see private Worker logs")})())},
+ async scheduled(_controller,env,ctx){
+  if(new Date(_controller.scheduledTime??Date.now()).getUTCMinutes()%5===1){
+   ctx.waitUntil(env.AUTOPILOT.getByName('strategy-lab-v1').fetch('https://internal/lab-tick',{method:'POST'}).catch(()=>console.warn('Strategy Lab unavailable')));
+  }
+  ctx.waitUntil((async()=>{const r=await env.AUTOPILOT.getByName("singleton").fetch("https://internal/tick",{method:"POST"});if(!r.ok)throw Error("Autopilot tick failed; see private Worker logs")})())},
  async fetch(req,env){return route(req,env)}
 };
 export class Autopilot extends DurableObject {
  constructor(ctx,env){super(ctx,env);this.running=false;this.db=ctx.storage.sql;this.db.exec("CREATE TABLE IF NOT EXISTS journal (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, event TEXT NOT NULL, payload TEXT NOT NULL)");this.db.exec("CREATE INDEX IF NOT EXISTS journal_ts ON journal(ts)")}
  log(event,data={}){this.db.exec("INSERT INTO journal (ts,event,payload) VALUES (?,?,?)",Date.now(),event,JSON.stringify(data));console.log("Autopilot:",event,event==="error"?String(data.message).slice(0,180):"")}
  async fetch(req){
+  if(new URL(req.url).pathname==='/lab-tick')return json(await lab(this,'tick'));
   if(new URL(req.url).pathname==="/desk")return handle(this,req);
   if(req.method!=="POST"||new URL(req.url).pathname!=="/tick")return json({error:"not found"},404);
   if(this.env.RUN_MODE==="STOCKS")return handle(this,req,true);
