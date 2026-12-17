@@ -32,7 +32,7 @@ function get(db,id,account){
 }
 export function saveDip(db,g){
  if(!g?.dip)return;
- for(const ref of [g.buyRef,g.stopRef,g.exitRef]){
+ for(const ref of [g.buyRef,g.stopRef,g.exitRef,...(g.closedSells||[]).map(o=>o.ref)]){
   if(!ref?.startsWith('tpd-'))continue;
   const d=get(db,ref.slice(4),g.account);
   if(!d||d.symbol!==g.symbol||JSON.stringify(d.dip)===JSON.stringify(g.dip))continue;
