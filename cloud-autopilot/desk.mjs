@@ -6,6 +6,7 @@ const origin='https://trader-prep.alexmkennell.workers.dev';
 const paper='https://paper-api.alpaca.markets',data='https://data.alpaca.markets';
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 class DeskError extends Error {}
+class ProviderError extends DeskError {constructor(message,status){super(message);this.status=status}}
 function requireThat(ok,msg){if(!ok)throw new DeskError(msg)}
 function safe(e){return e instanceof DeskError?e.message:'Provider unavailable. Check recent orders and refresh.'}
 function response(payload,status=200){
@@ -15,7 +16,7 @@ export async function route(req,env){
  if(req.headers.get('Origin')!==origin||new URL(req.url).pathname!='/desk')return new Response(null,{status:404});
  if(req.method==='OPTIONS')return response({});
  const token=env.PAPER_DESK_TOKEN||'', auth=req.headers.get('Authorization')||'';
- if(req.method!=='POST'||token===env.OPENAI_API_KEY||token===env.ALPACA_PAPER_SECRET||token===env.ALPACA_PAPER_KEY||token.length<32||auth.length>300||auth.length<39)return response({error:'Check your desk passcode and Cloudflare setup.'},401);
+ if(req.method!=='POST'||token===env.OPENAI_API_KEY||token===env.ALPACA_PAPER_SECRET||token===env.ALPACA_PAPER_KEY||token===env.DATABENTO_API_KEY||token.length<32||auth.length>300||auth.length<39)return response({error:'Check your desk passcode and Cloudflare setup.'},401);
  const digest=s=>crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));
  const [a,b]=await Promise.all([digest(auth),digest('Bearer '+token)]);
  if(!crypto.subtle.timingSafeEqual(a,b))return response({error:'Invalid desk passcode.'},401);
@@ -31,11 +32,20 @@ async function api(env,path,body,method=body?'POST':'GET'){
  const base=ai?'https://api.openai.com':path.startsWith('/v2/stocks/')?data:paper;
  const headers=ai?{Authorization:'Bearer '+env.OPENAI_API_KEY}:{'APCA-API-KEY-ID':env.ALPACA_PAPER_KEY,'APCA-API-SECRET-KEY':env.ALPACA_PAPER_SECRET};
  const r=await fetch(base+path,{headers:{...headers,'Content-Type':'application/json'},redirect:'manual',method,body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(10000)});
- if(!r.ok&&body?.type==='stop'&&path==='/v2/orders'&&[400,422].includes(r.status))return {stopDeclined:true};
- requireThat(r.ok,(ai?'OpenAI':base===paper?'Alpaca paper':'Alpaca data')+' returned '+r.status+'. Check credentials, permissions and orders.');
+ if(!r.ok){
+  // Only explicit validation/permission failures are candidates for definite rejection.
+  // A duplicate client ID or unreadable/unknown response remains ambiguous.
+  if(base===paper&&method==='POST'&&path==='/v2/orders'&&[400,403,422].includes(r.status)){
+   const detail=await r.json().catch(()=>null);
+   const message=typeof detail?.message==='string'?detail.message:'';
+   if(/insufficient|not enough|invalid|must be|not (?:allowed|permitted|tradable|fractionable|supported)|cannot (?:buy|sell)|exceeds|qty|quantity|stop price/i.test(message)&&!/duplicate|unique|client.order.id|already exists/i.test(message))
+    return {orderDeclined:true,stopDeclined:body?.type==='stop',status:'rejected'};
+  }
+  throw new ProviderError((ai?'OpenAI':base===paper?'Alpaca paper':'Alpaca data')+' returned '+r.status+'. Check credentials, permissions and orders.',r.status);
+ }
  return r.status===204?null:r.json();
 }
-const active=s=>s.auto&&(s.auto.manage&&s.auto.bought?s.auto.close:s.auto.until)>Date.now();
+const active=s=>!!s.auto&&(s.auto.guard&&s.auto.bought|| (s.auto.manage&&s.auto.bought?s.auto.close:s.auto.until)>Date.now());
 const enabled=e=>e.RUN_MODE==='STOCKS'&&e.PAPER_EXECUTE==='YES';
 const risk={tradeMax:250,dailyBuyMax:250,dailyLossMax:25,defaultAmount:25};
 const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
@@ -62,7 +72,8 @@ async function readPaperAccount(env){
 async function account(env){
  const a=await readPaperAccount(env);
  requireThat(a.status==='ACTIVE'&&!a.trading_blocked&&!a.account_blocked,'Paper account unavailable.');
- if(env.ALPACA_PAPER_ACCOUNT_ID)requireThat(a.id===env.ALPACA_PAPER_ACCOUNT_ID,'Paper account mismatch.');
+ requireThat(env.ALPACA_PAPER_ACCOUNT_ID,'Configure the dedicated paper account UUID.');
+ requireThat(a.id===env.ALPACA_PAPER_ACCOUNT_ID,'Paper account mismatch.');
  return a;
 }
 async function snapshot(env,symbol){
@@ -127,6 +138,7 @@ async function submit(env,storage,s,ticket,auto=false){
  requireThat(!s.pending&&ticket.until>Date.now()&&!s.stopped,'Stopped or order pending.');
  const client_order_id='tpd-'+id;
  s.pending=client_order_id;
+ s.pendingOrder={ref:client_order_id,account:a.id,symbol,side,qty,auto,at:Date.now()};
  if(side==='buy')daily(s,a).attempted+=qty*limit;
  if(auto){
   s.auto.count++;
@@ -137,13 +149,36 @@ async function submit(env,storage,s,ticket,auto=false){
  }
  s.notes=[{symbol,side,qty,limit,reason,at:Date.now(),client_order_id},...s.notes].slice(0,100);
  await storage.put('desk',s);
- if(s.stopped||auto&&(!active(s)||side==='buy'&&Date.now()>=s.auto.until)){s.pending=null;await storage.put('desk',s);throw new DeskError('Stopped.')}
+ if(s.stopped||auto&&(!active(s)||side==='buy'&&Date.now()>=s.auto.until)){s.pending=null;s.pendingOrder=null;if(auto&&side==='buy'&&s.auto?.buyRef===client_order_id)s.auto=null;await storage.put('desk',s);throw new DeskError('Stopped. Before order submission.');}
  try{attempt(storage.sql,ticket,p)}catch{console.error('Journal submission write failed')}
  const order=await api(env,'/v2/orders',{symbol,side,qty:qty.toFixed(9).replace(/0+$/,'').replace(/\.$/,''),limit_price:limit.toFixed(2),type:'limit',time_in_force:'day',client_order_id});
+ if(order?.orderDeclined){
+  // Explicit rejection is terminal. Keep the attempted-buy budget charged.
+  logFill(storage.sql,a.id,{client_order_id,symbol,side,status:'rejected',filled_qty:'0'});
+  s.pending=null;s.pendingOrder=null;
+  if(auto&&side==='buy'&&s.auto?.buyRef===client_order_id)s.auto=null;
+  s.notice='Broker rejected order. No automatic retry.';await storage.put('desk',s);throw new DeskError(s.notice);
+ }
+ // A successful HTTP response with missing identity is still ambiguous.
+ requireThat(uuid.test(order?.id),'Order response unverified. Reconcile before retrying.');
  logFill(storage.sql,a.id,order);
  if(auto&&side==='buy'&&s.auto?.manage)s.auto.buyId=order.id;
- s.pending=null;await storage.put('desk',s);
+ s.pending=null;s.pendingOrder=null;await storage.put('desk',s);
  return {message:order.status+' · '+symbol+' · Check order history for fills.'};
+}
+async function reconcilePending(env,storage,s){
+ if(!s.pending)return 'No unresolved submission.';
+ const a=await account(env),ref=s.pending;
+ const expected=s.pendingOrder||s.notes.find(n=>n.client_order_id===ref);
+ requireThat(expected&&(!expected.account||expected.account===a.id),'Pending order identity unverified. Check Alpaca.');
+ let order;
+ try{order=await api(env,'/v2/orders:by_client_order_id?client_order_id='+encodeURIComponent(ref))}
+ catch(e){if(e instanceof ProviderError&&e.status===404)return 'Order not found yet. Submission remains locked; verify with Alpaca. No retry.';throw e}
+ requireThat(order?.client_order_id===ref&&uuid.test(order.id)&&order.symbol===expected.symbol&&order.side===expected.side&&Math.abs(+order.qty-+expected.qty)<1e-9,'Pending order identity unverified. Check Alpaca.');
+ logFill(storage.sql,a.id,order);
+ if(s.auto?.buyRef===ref)s.auto.buyId=order.id;
+ s.pending=null;s.pendingOrder=null;await storage.put('desk',s);
+ return 'Order identity reconciled · '+order.status+'. Verify position and fills.';
 }
 function monitoring(obj,s){
  const g=s?.auto,now=Date.now();
@@ -153,7 +188,7 @@ function monitoring(obj,s){
 }
 async function guardTick(obj,s){
  const {env,ctx}=obj,storage=ctx.storage,g=s.auto;
- const current=()=>s.auto===g&&!s.stopped&&enabled(env)&&env.ALPACA_PAPER_ACCOUNT_ID===g.account&&Date.now()<g.close;
+ const current=()=>s.auto===g&&enabled(env)&&env.ALPACA_PAPER_ACCOUNT_ID===g.account;
  const save=()=>storage.put('desk',s);
  const schedule=ms=>storage.setAlarm(Date.now()+ms);
  if(!current()){g.unverified=true;disconnect(obj);s.notice='Protection paused · verify orders, position and account.';await save();return {}}
@@ -170,7 +205,7 @@ async function guardTick(obj,s){
    post:body=>api(env,'/v2/orders',body),cancel:id=>api(env,'/v2/orders/'+id,null,'DELETE'),
    loss:a=>dayLoss(a)>=risk.dailyLossMax,
    watch:()=>{if(ctx.waitUntil&&!g.exit)ctx.waitUntil(stream(obj,g,current,wake))},
-   log:o=>{logFill(storage.sql,g.account,o);if(o.client_order_id===s.pending)s.pending=null},
+   log:o=>{logFill(storage.sql,g.account,o);if(o.client_order_id===s.pending){s.pending=null;s.pendingOrder=null}},
    note:(a,p,reason,qty,type)=>{
     const id=logDecision(storage.sql,{a,p,q:{bp:g.bid||+p.current_price,ap:g.ask||+p.current_price},close:g.close},
       g.symbol,{side:'sell',reason},type==='stop'?'Broker stop':'Managed exit',g.budget);
@@ -190,7 +225,7 @@ async function guardTick(obj,s){
  try{saveDip(storage.sql,g)}catch{console.warn("Dip journal unavailable")}
  if(s.auto===g&&g.exit)disconnect(obj);
  await save();
- if(current())await schedule(g.unverified?5000:g.exit&&!g.exitRef?650:g.exitRef||!g.stopRef||g.stopState!=='new'?2000:12000);
+ if(current())await schedule(g.marketClosed?60000:g.unverified?5000:g.exit&&!g.exitRef?2000:g.exitRef||!g.stopRef||g.stopState!=='new'?2000:12000);
  return {};
 }
 async function run(obj,body,tick){
@@ -200,8 +235,22 @@ async function run(obj,body,tick){
  const {action,symbol}=body;
  if(action==='stop'){
   try{saveDip(storage.sql,s.auto)}catch{}
-  disconnect(obj);s.stopped=true;s.auto=null;s.ticket=null;s.notice='Automation stopped.';await save();
-  return {message:'Automation stopped. Review any open orders separately.'};
+  s.stopped=true;s.ticket=null;
+  if(s.auto?.guard&&s.auto.bought){
+   s.auto.entryClosed=true;s.notice='New entries stopped. Existing entry/order and exit protection remain managed.';
+   await save();await storage.setAlarm(Date.now()+1500);return {message:s.notice};
+  }
+  disconnect(obj);s.auto=null;s.notice='New entries stopped. Manual and legacy orders require review.';await save();
+  return {message:s.notice};
+ }
+ if(action==='reconcile'){
+  const message=await reconcilePending(env,storage,s);
+  if(s.auto?.guard&&s.auto.bought)await storage.setAlarm(Date.now()+1500);
+  return {message};
+ }
+ if(tick&&s.pending&&!(s.auto?.guard&&s.auto.bought)){
+  try{s.notice=await reconcilePending(env,storage,s)}catch{s.notice='Unresolved submission · verify in Alpaca.'}
+  await save();if(s.pending)return {};
  }
  if(tick&&!active(s)){
   if(s.auto){disconnect(obj);s.notice=s.auto.bought?'Market session ended. Check positions and fills.':'Entry window ended.';s.auto=null;await save()}
@@ -217,7 +266,7 @@ async function run(obj,body,tick){
    meta.protection={dip:g.dip,existing:!!g.existing,bought:g.bought,entry:g.entry,floor:g.floor,stop:g.unverified?'unverified':g.stopState,high:g.high,trail:g.trail,
     stream:!!obj.feed?.live&&Date.now()-obj.feed.last<15000,stamp:g.stamp,exit:g.exit};
   }
-  if(meta.auto)meta.auto={symbol:s.auto.symbol,until:s.auto.until,close:s.auto.close,managing:!!(s.auto.manage&&s.auto.bought&&Date.now()>=s.auto.until),count:s.auto.count,budget:s.auto.budget??25};
+  if(meta.auto)meta.auto={symbol:s.auto.symbol,until:s.auto.until,close:s.auto.close,managing:!!(s.auto.manage&&s.auto.bought&&(s.auto.entryClosed||Date.now()>=s.auto.until)),count:s.auto.count,budget:s.auto.budget??25};
   try{
    const a=await readPaperAccount(env);
    meta.paperAccountId=a.id;
@@ -229,12 +278,10 @@ async function run(obj,body,tick){
     const at=Date.parse(clock.timestamp),next=Date.parse(clock.is_open?clock.next_close:clock.next_open);
     if(Number.isFinite(at)&&Number.isFinite(next)&&next>at&&Math.abs(Date.now()-at)<45000)meta.market={open:clock.is_open,at,next};
    }
-   for(const o of orders)logFill(storage.sql,a.id,o);
    const list=orders.map(o=>({symbol:o.symbol,side:o.side,qty:o.qty,filled:o.filled_qty,type:o.type,price:o.filled_avg_price||o.limit_price||o.stop_price,status:o.status,at:Date.parse(o.created_at),id:o.id,client_order_id:o.client_order_id}));
-   if(s.pending&&list.some(o=>o.client_order_id===s.pending)){s.pending=null;meta.pending=null;await save()}
    let journalRealized=null;
    try{const rows=[...storage.sql.exec("SELECT count(pnl) n, sum(pnl) net FROM decisions WHERE account=? AND fillday=?",a.id,today())];if(rows.length)journalRealized={count:Number(rows[0].n),pnl:Number(rows[0].net??0)};}catch{}
-   return {...meta,accountAsOf:Date.now(),journalRealized,riskUsed:daily(s,a).attempted,lossUsed:Number.isFinite(+a.equity)&&Number.isFinite(+a.last_equity)?Math.max(0,+a.last_equity-+a.equity):null,equity:a.equity,cash:a.cash,power:a.buying_power,day:a.equity-a.last_equity,positions:positions.map(p=>({symbol:p.symbol,side:p.side,qty:p.qty,entry:p.avg_entry_price,last:p.current_price,pnl:p.unrealized_pl})),orders:list};
+   return {...meta,accountAsOf:Date.now(),journalRealized,riskUsed:s.riskDay?.day===today()&&s.riskDay?.account===a.id?s.riskDay.attempted:0,lossUsed:Number.isFinite(+a.equity)&&Number.isFinite(+a.last_equity)?Math.max(0,+a.last_equity-+a.equity):null,equity:a.equity,cash:a.cash,power:a.buying_power,day:a.equity-a.last_equity,positions:positions.map(p=>({symbol:p.symbol,side:p.side,qty:p.qty,entry:p.avg_entry_price,last:p.current_price,pnl:p.unrealized_pl})),orders:list};
   }catch(e){return {...meta,warning:safe(e)}}
  }
  if(action==='cancel'){
@@ -311,7 +358,7 @@ async function run(obj,body,tick){
   s.auto={guard:true,manage:true,bought:true,existing:true,symbol,qty,entry,account:snap.a.id,budget:qty*entry,
     floor:Math.floor(entry*99+1e-8)/100,count:1,until:Math.min(Date.now()+1800000,snap.close-300000),close:snap.close};
   s.notice='Verifying existing shares. No new buys.';await save();
-  if(!s.stopped&&s.auto)await guardTick(obj,s);
+  if(s.auto?.guard&&s.auto.bought)await guardTick(obj,s);
   return {message:s.notice};
  }
  if(action==='confirm'){
@@ -381,13 +428,25 @@ export async function handle(obj,req,tick=false){
   const safeState=state?.auto?.account===obj.env.ALPACA_PAPER_ACCOUNT_ID?state:null;
   return response({deskVersion:70,monitorVersion:1,partial:true,monitor:monitoring(obj,safeState),warning:'Trading engine busy; account figures are from the last full refresh.'});
  }
+ if(body.action==='status'){
+  // Status does not own the execution mutex. A concurrent mutation can make the
+  // snapshot stale; mark it partial rather than authorizing controls from it.
+  const generation=obj.tradeGeneration||0;
+  const result=await run(obj,body,false);
+  if(obj.deskBusy||(obj.tradeGeneration||0)!==generation){
+   const state=await obj.deskReady;
+   return response({deskVersion:70,monitorVersion:1,partial:true,monitor:monitoring(obj,state?.auto?.account===obj.env.ALPACA_PAPER_ACCOUNT_ID?state:null),warning:'Trade state changed during refresh. Account snapshot not updated.'});
+  }
+  return response(result);
+ }
  if(tick&&obj.deskBusy){
   if((await obj.deskReady)?.auto?.guard)await obj.ctx.storage.setAlarm(Date.now()+1500);
   return response({});
  }
  if(!emergency&&obj.deskBusy)return response({error:'Desk busy. Try again.'},409);
+ obj.tradeGeneration=(obj.tradeGeneration||0)+1;
  if(!emergency)obj.deskBusy=true;
  try{return response(await run(obj,body,tick))}
  catch(e){return response({error:safe(e)},400)}
- finally{if(!emergency)obj.deskBusy=false}
+ finally{obj.tradeGeneration=(obj.tradeGeneration||0)+1;if(!emergency)obj.deskBusy=false}
 }
