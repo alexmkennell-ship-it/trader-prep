@@ -34,7 +34,7 @@ test('estimate is free-only; explicit single-use approval reserves before downlo
  const q=await futuresLab(obj,{action:'futuresQuote',...spec});assert.equal(q.quote.cost,.02);
  assert.equal(calls.length,1);assert.match(calls[0].url,/metadata.get_cost/);
  assert.ok((await futuresLab(obj,{action:'futuresReplay',id:q.quote.id})).error);assert.equal(calls.length,1);
- const x=await futuresLab(obj,{action:'futuresReplay',id:q.quote.id,confirm:true});assert.equal(x.result.source,'databento');assert.equal(x.estimatedReserved,.02);assert.equal(calls.length,3);assert.equal(calls[2].options.method,'POST');
+ const x=await futuresLab(obj,{action:'futuresReplay',id:q.quote.id,confirm:true});assert.equal(x.result.source,'databento');assert.equal(x.comparison.portfolios.length,6);assert.deepEqual(x.result,x.comparison.portfolios[0]);assert.equal(x.estimatedReserved,.02);assert.equal(calls.length,3);assert.equal(calls[2].options.method,'POST');
  assert.ok((await futuresLab(obj,{action:'futuresReplay',id:q.quote.id,confirm:true})).error);assert.equal(calls.length,3);
  assert.equal(x.result.netPnl,x.result.trades.reduce((a,b)=>a+b.pnl,0));
 });
