@@ -377,3 +377,35 @@ test('missing market exit does not repeat until confirmed, then sends remaining 
  await send('reconcile',{brokerConfirmedAbsent:true,confirm:true,account:env.ALPACA_PAPER_ACCOUNT_ID,ref:status.recovery.ref});
  assert.equal(calls.length,4);assert.equal(calls[3].qty,calls[2].qty);assert.notEqual(calls[3].client_order_id,calls[2].client_order_id);
 });
+
+test('operator retry after exhausted exit attempts needs verified remaining position and confirmation',async()=>{
+ const {send,data,obj,calls,env}=setup();data.fill=true;
+ await send('start',{confirm:true});await send('tick');
+ const g=(await obj.deskReady).auto;g.exit='close';g.exitAttempts=3;g.fallbackAttempts=1;
+ data.orders[1].status='canceled';await send('tick');assert.equal(calls.length,2);
+ const opts={symbol:'ABC',account:env.ALPACA_PAPER_ACCOUNT_ID,confirm:true};
+ assert.equal((await send('status')).retryExitEligible,true);
+ assert.ok((await send('retryExit',{...opts,confirm:false})).error);assert.equal(calls.length,2);
+ await send('retryExit',opts);assert.equal(calls.length,3);assert.equal(calls[2].type,'market');assert.equal(g.exitAttempts,3);
+ assert.ok((await send('retryExit',opts)).error);assert.equal(calls.length,3);
+});
+test('flat release requires terminal broker orders and no unknown submission',async()=>{
+ const {send,data,obj,calls,env}=setup();data.fill=true;
+ await send('start',{confirm:true});await send('tick');
+ const opts={account:env.ALPACA_PAPER_ACCOUNT_ID,confirm:true};
+ assert.ok((await send('releaseFlat',opts)).error);
+ data.positions=[];assert.ok((await send('releaseFlat',opts)).error);
+ data.orders[1].status='canceled';assert.ok((await send('releaseFlat',opts)).message);
+ assert.equal((await send('status')).auto,null);assert.equal(calls.length,2);
+});
+test('uncertain stop that never reached broker needs confirmation before replacement exit',async()=>{
+ const {send,data,obj,calls,env}=setup();data.fill=true;
+ const original=global.fetch;let failStop=true;
+ global.fetch=async(url,opt)=>{if(opt.method==='POST'&&JSON.parse(opt.body).type==='stop'&&failStop){calls.push(JSON.parse(opt.body));throw Error('timeout')}return original(url,opt)};
+ await send('start',{confirm:true});await send('tick');failStop=false;
+ const g=(await obj.deskReady).auto;g.stopIntent.at=Date.now()-120000;
+ for(let i=0;i<3;i++){g.stopIntent.lastMissingAt=Date.now()-16000;await send('reconcile')}
+ const status=await send('status');assert.equal(status.recovery.checks,3);assert.equal(calls.length,2);
+ await send('reconcile',{brokerConfirmedAbsent:true,confirm:true,account:env.ALPACA_PAPER_ACCOUNT_ID,ref:status.recovery.ref});
+ assert.equal(calls.length,3);assert.equal(calls[2].type,'market');assert.notEqual(calls[2].client_order_id,calls[1].client_order_id);
+});
