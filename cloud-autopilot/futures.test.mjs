@@ -49,3 +49,11 @@ test('failure consumes approval and reservation; retry cannot duplicate charges'
  assert.equal((await futuresLab(obj,{action:'futuresStatus'})).estimatedReserved,.02);
  assert.ok((await futuresLab(obj,{action:'futuresReplay',id:q.quote.id,confirm:true})).error);assert.equal(calls.length,3);
 });
+
+test('Cloudflare-compatible redirect handling never follows a provider redirect',async t=>{
+ const {obj}=setup(t);let calls=0;
+ global.fetch=async(url,options)=>{calls++;assert.equal(options.redirect,'manual');return new Response(null,{status:307,headers:{Location:'https://untrusted.example/'}})};
+ const r=await futuresLab(obj,{action:'futuresQuote',...spec});
+ assert.match(r.error,/redirect/);assert.equal(calls,1);
+ assert.equal((await futuresLab(obj,{action:'futuresStatus'})).downloads,0);
+});

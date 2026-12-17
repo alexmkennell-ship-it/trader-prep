@@ -20,7 +20,11 @@ async function provider(env,method,s,extra={},post=false){
  const form=new URLSearchParams({...p,...extra});
  const url='https://hist.databento.com/v0/'+method+(post?'':'?'+form);
  let r;
- try{r=await fetch(url,{method:post?'POST':'GET',redirect:'error',cache:'no-store',headers:{Authorization:'Basic '+btoa(key+':'),...(post?{'Content-Type':'application/x-www-form-urlencoded'}:{})},body:post?form:undefined,signal:AbortSignal.timeout(18000)})}catch{throw new LabError('Databento connection unavailable. Check the provider before retrying.')}
+ try{r=await fetch(url,{method:post?'POST':'GET',redirect:'manual',cache:'no-store',headers:{Authorization:'Basic '+btoa(key+':'),...(post?{'Content-Type':'application/x-www-form-urlencoded'}:{})},body:post?form:undefined,signal:AbortSignal.timeout(18000)})}catch(e){
+  const kind=e?.name==='TimeoutError'||e?.name==='AbortError'?'timeout':e?.name==='TypeError'?'request rejected':'network error';
+  throw new LabError('Databento connection unavailable ('+kind+'). Check the provider before retrying.');
+ }
+ need(!(r.status>=300&&r.status<400),'Databento returned a redirect. Request blocked to protect credentials.');
  need(r.ok,'Databento returned HTTP '+r.status+'. Check data availability, entitlements and billing.');
  need(!r.headers.get('x-warning'),'Databento returned a data warning. Review the selected window.');
  const reader=r.body?.getReader();need(reader,'Empty provider response.');
