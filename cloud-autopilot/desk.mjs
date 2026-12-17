@@ -1,3 +1,4 @@
+import {init,usage,record,attempt,reconcile,sync,report} from './decisions.mjs';
 import {lab} from './lab.mjs';
 // Only this module handles the stock paper desk. Broker credentials stay here.
 const origin='https://trader-prep.alexmkennell.workers.dev';
@@ -85,10 +86,29 @@ async function propose(env,symbol,snap,budget=25){
  input:[{role:'system',content:'Stock simulation only. Compare recent prices, volume and spread. Choose buy within the supplied dollar budget if flat, sell the available long position if held, or hold. Prefer hold on weak or mixed evidence. Give a short factual reason, no forecasts.'},
  {role:'user',content:JSON.stringify({symbol,shares:p?.qty||0,budget,bid:q.bp,ask:q.ap,newestFirst:bars.bars.map(b=>[b.c,b.v])})}],
  text:{format:{type:'json_schema',name:'paper',strict:true,schema:{type:'object',additionalProperties:false,properties:{side:{type:'string',enum:['buy','sell','hold']},reason:{type:'string'}},required:['side','reason']}}}});
- const choice=JSON.parse(result.output?.flatMap(o=>o.content||[]).find(c=>c.type==='output_text')?.text||'{}');
- requireThat(result.status==='completed'&&['buy','sell','hold'].includes(choice.side)&&typeof choice.reason==='string','AI unavailable.');
- if(choice.side==='buy'&&p||choice.side==='sell'&&!(Number(p?.qty_available??p?.qty)>0))return {side:'hold',reason:'Position outside the long-only AI limits.'};
- return {side:choice.side,reason:choice.reason.slice(0,220)};
+ const tokens=usage(result,env.OPENAI_MODEL||'gpt-4o-mini');
+ let choice;
+ try{choice=JSON.parse(result.output?.flatMap(o=>o.content||[]).find(c=>c.type==='output_text')?.text||'{}')}catch{}
+ if(result.status!=='completed'||!['buy','sell','hold'].includes(choice?.side)||typeof choice.reason!=='string')
+  return {side:'error',reason:'AI response unavailable.',usage:tokens};
+ if(choice.side==='buy'&&p||choice.side==='sell'&&!(Number(p?.qty_available??p?.qty)>0))
+  return {side:'hold',reason:'Position outside the long-only AI limits.',proposed:choice.side,originalReason:choice.reason.slice(0,220),usage:tokens};
+ return {side:choice.side,reason:choice.reason.slice(0,220),usage:tokens};
+}
+function logDecision(db,snap,symbol,idea,source,budget){
+ try{return record(db,snap,symbol,idea,source,budget)}
+ catch{console.error('Decision journal write failed');return crypto.randomUUID()}
+}
+async function evaluate(obj,snap,symbol,budget,source){
+ let idea;
+ try{idea=await propose(obj.env,symbol,snap,budget)}
+ catch(e){logDecision(obj.ctx.storage.sql,snap,symbol,{side:'error',reason:safe(e)},source,budget);throw e}
+ const id=logDecision(obj.ctx.storage.sql,snap,symbol,idea,source,budget);
+ requireThat(idea.side!=='error','AI unavailable.');
+ return {...idea,id};
+}
+function logFill(db,accountId,order){
+ try{reconcile(db,accountId,order)}catch{console.error('Journal fill check failed')}
 }
 async function submit(env,storage,s,ticket,auto=false){
  const {symbol,side,qty,limit,id,reason}=ticket;
@@ -116,7 +136,9 @@ async function submit(env,storage,s,ticket,auto=false){
  s.notes=[{symbol,side,qty,limit,reason,at:Date.now(),client_order_id},...s.notes].slice(0,100);
  await storage.put('desk',s);
  if(s.stopped||auto&&(!active(s)||side==='buy'&&Date.now()>=s.auto.until)){s.pending=null;await storage.put('desk',s);throw new DeskError('Stopped.')}
+ try{attempt(storage.sql,ticket,p)}catch{console.error('Journal submission write failed')}
  const order=await api(env,'/v2/orders',{symbol,side,qty:qty.toFixed(9).replace(/0+$/,'').replace(/\.$/,''),limit_price:limit.toFixed(2),type:'limit',time_in_force:'day',client_order_id});
+ logFill(storage.sql,a.id,order);
  if(auto&&side==='buy'&&s.auto?.manage)s.auto.buyId=order.id;
  s.pending=null;await storage.put('desk',s);
  return {message:order.status+' · '+symbol+' · Check order history for fills.'};
@@ -146,6 +168,7 @@ async function run(obj,body,tick){
    if(meta.accountIdStatus==='mismatch')return {fractionalVersion:1,risk,enabled:false,paperAccountId:a.id,accountIdStatus:'mismatch',warning:'Paper account mismatch. Copy the authenticated UUID below into Cloudflare.'};
    requireThat(a.status==='ACTIVE'&&!a.trading_blocked&&!a.account_blocked,'Paper account unavailable.');
    const [positions,orders]=await Promise.all([api(env,'/v2/positions'),api(env,'/v2/orders?status=all&limit=50')]);
+   for(const o of orders)logFill(storage.sql,a.id,o);
    const list=orders.map(o=>({symbol:o.symbol,side:o.side,qty:o.qty,filled:o.filled_qty,price:o.filled_avg_price||o.limit_price,status:o.status,at:Date.parse(o.created_at),id:o.id,client_order_id:o.client_order_id}));
    if(s.pending&&list.some(o=>o.client_order_id===s.pending)){s.pending=null;meta.pending=null;await save()}
    return {...meta,riskUsed:daily(s,a).attempted,lossUsed:Number.isFinite(+a.equity)&&Number.isFinite(+a.last_equity)?Math.max(0,+a.last_equity-+a.equity):null,equity:a.equity,cash:a.cash,power:a.buying_power,day:a.equity-a.last_equity,positions:positions.map(p=>({symbol:p.symbol,qty:p.qty,entry:p.avg_entry_price,last:p.current_price,pnl:p.unrealized_pl})),orders:list};
@@ -194,10 +217,11 @@ async function run(obj,body,tick){
     auto.high=Math.max(auto.high||0,bid);
     const exit=closing?'Market close buffer':bid<=entry?'At or below entry':bid<=auto.high*.995?'0.5% trailing exit':'';
     idea=exit?{side:'sell',reason:exit}:{side:'hold',reason:'Exit only · trailing bid peak $'+auto.high.toFixed(2)};
-   }else idea=await propose(env,auto.symbol,snap,budget);
+    idea.id=logDecision(storage.sql,snap,auto.symbol,idea,'Trailing exit',budget);
+   }else idea=await evaluate(obj,snap,auto.symbol,budget,'AI Autopilot');
    if(!active(s)||auto!==s.auto)return {};
    s.notice=idea.side+' · '+idea.reason;
-   if(idea.side!=='hold'){const limit=price(snap.q,idea.side);const qty=idea.side==='buy'?dollarsToQty(budget,limit,snap.asset):sellQty(snap.p,null,limit);await submit(env,storage,s,{...idea,account:auto.account,symbol:auto.symbol,qty,limit,id:crypto.randomUUID(),until:Date.now()+20000},true);}
+   if(idea.side!=='hold'){const limit=price(snap.q,idea.side);const qty=idea.side==='buy'?dollarsToQty(budget,limit,snap.asset):sellQty(snap.p,null,limit);await submit(env,storage,s,{...idea,account:auto.account,symbol:auto.symbol,qty,limit,id:idea.id,until:Date.now()+20000},true);}
    if(auto.count>=2){s.auto=null;s.notice+=' · Sell submitted. Verify fill in Orders.'}
   }catch(e){
    if(auto!==s.auto)return {};
@@ -232,7 +256,7 @@ async function run(obj,body,tick){
   s.notice='Waiting for next scheduled check.';await save();return {message:'30-minute stock simulation started.'};
  }
  const budget=body.amount!==undefined||action==='assist'?amount(body.amount??risk.defaultAmount):null;
- const idea=action==='assist'?await propose(env,symbol,snap,budget):{side:body.side,reason:'Manual ticket'};
+ const idea=action==='assist'?await evaluate(obj,snap,symbol,budget,'AI Assist'):{side:body.side,reason:'Manual ticket'};
  requireThat(!s.stopped,'Stopped.');
  if(idea.side==='hold')return {message:'Hold · '+idea.reason};
  requireThat(['buy','sell'].includes(idea.side),'Choose buy or sell.');
@@ -241,7 +265,8 @@ async function run(obj,body,tick){
  requireThat(qtyValid(qty)&&(budget!==null||Number.isInteger(qty)&&qty<=10)&&(Number.isInteger(qty)||snap.asset.fractionable===true),'Invalid share quantity or asset not fractionable.');
  if(idea.side==='buy')checkBuy(s,snap.a,qty,limit);
  else requireThat(+(snap.p?.qty_available??snap.p?.qty)>=qty,'No available shares to sell.');
- const ticket={...idea,symbol,qty,limit,id:crypto.randomUUID(),until:Date.now()+30000,fractionalVersion:1};
+ const id=idea.id||logDecision(storage.sql,snap,symbol,idea,'Manual',budget);
+ const ticket={...idea,symbol,qty,limit,id,until:Date.now()+30000,fractionalVersion:1};
  s.ticket={...ticket,account:snap.a.id};await save();return {ticket};
 }
 export async function handle(obj,req,tick=false){
@@ -250,6 +275,21 @@ export async function handle(obj,req,tick=false){
  if(body.action==='labReplay'||body.action==='labForward'){
   const result=await lab(obj,body.action);
   return response(result,result.error?503:200);
+ }
+ const db=obj.ctx.storage.sql;
+ if(!obj.journalReady){
+  try{init(db);obj.journalReady=true}catch{console.error('Decision journal unavailable')}
+ }
+ if(body.action==='decisions'){
+  try{
+   const a=await account(obj.env);
+   return response(report(db,a.id,body));
+  }catch(e){return response({error:e instanceof DeskError?safe(e):'Journal unavailable. Check date or try again.'},400)}
+ }
+ if(tick&&obj.journalReady&&uuid.test(obj.env.ALPACA_PAPER_ACCOUNT_ID)&&!obj.syncing&&obj.ctx.waitUntil){
+  const id=obj.env.ALPACA_PAPER_ACCOUNT_ID;
+  obj.syncing=sync(db,id,path=>api(obj.env,path)).catch(()=>console.warn('Journal sync deferred')).finally(()=>{obj.syncing=null});
+  obj.ctx.waitUntil(obj.syncing);
  }
  const emergency=body.action==='stop';
  if(!emergency&&obj.deskBusy)return response({error:'Desk busy. Try again.'},409);

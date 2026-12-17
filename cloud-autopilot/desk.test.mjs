@@ -1,9 +1,10 @@
+import {database} from './test-db.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {handle,route} from './desk.mjs';
 function setup(){
  const env={RUN_MODE:'STOCKS',PAPER_EXECUTE:'YES',ALPACA_PAPER_KEY:'stub',ALPACA_PAPER_SECRET:'stub',OPENAI_API_KEY:'stub',ALPACA_PAPER_ACCOUNT_ID:'12345678-1234-1234-1234-123456789abc'};
- const obj={env,ctx:{storage:{async get(){},async put(){}}}};
+ const obj={env,ctx:{storage:{sql:database(),async get(){},async put(){}}}};
  const calls=[],data={orders:[],positions:[],age:0,price:42,fractionable:true,equity:2000,lastEquity:2000};
  global.fetch=async(url,opt)=>{
   const path=new URL(url).pathname;
@@ -23,7 +24,7 @@ function setup(){
    '/v2/stocks/ABC/quotes/latest':{quote:{ap:data.price,bp:data.price-.01,t:now}},
    '/v2/orders':data.orders,'/v2/positions':data.positions,
    '/v2/stocks/ABC/bars':{bars:Array(5).fill({t:now,c:42,v:22})},
-   '/v1/responses':{status:'completed',output:[{content:[{type:'output_text',text:JSON.stringify({side:'buy',reason:'test'})}]}]}
+   '/v1/responses':{status:'completed',usage:{input_tokens:200,output_tokens:20},output:[{content:[{type:'output_text',text:JSON.stringify({side:data.side||'buy',reason:'test'})}]}]}
   };
   assert.ok(path in results,path);return Response.json(results[path]);
  };
@@ -162,4 +163,27 @@ for(const reason of ['close','loss','stop','changed','stale'])test('runner handl
  await send('tick');
  assert.equal(calls.length,['close','loss'].includes(reason)?2:1);
  if(reason==='stale')assert.ok((await send('status')).auto);
+});
+test('holds, AI costs and ticket outcomes persist without triggering submission on reads',async()=>{
+ const {send,calls,data,env}=setup();
+ data.side='hold';await send('assist');
+ data.side='buy';const {ticket}=await send('assist');
+ const before=await send('decisions');
+ assert.equal(before.summary.holds,1);assert.equal(before.summary.inputs,400);
+ assert.equal(before.summary.outputs,40);assert.equal(before.groups.length,0);
+ assert.equal(calls.length,0);
+ await send('confirm',{id:ticket.id});
+ data.orders=[{...calls[0],status:'filled',filled_qty:calls[0].qty,filled_avg_price:'41.95',filled_at:new Date().toISOString()}];
+ await send('status');await send('status');
+ const report=await send('decisions');
+ assert.equal(report.groups[0].fills,1);assert.equal(report.groups[0].exits,0);
+ assert.equal(report.rows.find(d=>d.id===ticket.id).avg,41.95);
+ assert.equal(calls.length,1);
+ env.ALPACA_PAPER_ACCOUNT_ID='other';assert.ok((await send('decisions')).error);
+});
+test('post-window holds are separately identified and consume zero tokens',async()=>{
+ const {send}=await runner();await send('tick');
+ const r=await send('decisions');
+ assert.equal(r.summary.inputs,200);
+ assert.equal(r.rows.find(x=>x.source==='Trailing exit').usage,null);
 });
