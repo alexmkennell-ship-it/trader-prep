@@ -33,14 +33,9 @@ async function api(env,path,body,method=body?'POST':'GET'){
  const headers=ai?{Authorization:'Bearer '+env.OPENAI_API_KEY}:{'APCA-API-KEY-ID':env.ALPACA_PAPER_KEY,'APCA-API-SECRET-KEY':env.ALPACA_PAPER_SECRET};
  const r=await fetch(base+path,{headers:{...headers,'Content-Type':'application/json'},redirect:'manual',method,body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(10000)});
  if(!r.ok){
-  // Only explicit validation/permission failures are candidates for definite rejection.
-  // A duplicate client ID or unreadable/unknown response remains ambiguous.
-  if(base===paper&&method==='POST'&&path==='/v2/orders'&&[400,403,422].includes(r.status)){
-   const detail=await r.json().catch(()=>null);
-   const message=typeof detail?.message==='string'?detail.message:'';
-   if(/insufficient|not enough|invalid|must be|not (?:allowed|permitted|tradable|fractionable|supported)|cannot (?:buy|sell)|exceeds|qty|quantity|stop price/i.test(message)&&!/duplicate|unique|client.order.id|already exists/i.test(message))
-    return {orderDeclined:true,stopDeclined:body?.type==='stop',status:'rejected'};
-  }
+  // Treat these HTTP statuses as rejection evidence, not text-pattern matches.
+  if(base===paper&&method==='POST'&&path==='/v2/orders'&&[400,403,422].includes(r.status))
+   return {orderDeclined:true,stopDeclined:body?.type==='stop',status:'rejected',httpStatus:r.status};
   throw new ProviderError((ai?'OpenAI':base===paper?'Alpaca paper':'Alpaca data')+' returned '+r.status+'. Check credentials, permissions and orders.',r.status);
  }
  return r.status===204?null:r.json();
@@ -138,7 +133,7 @@ async function submit(env,storage,s,ticket,auto=false){
  requireThat(!s.pending&&ticket.until>Date.now()&&!s.stopped,'Stopped or order pending.');
  const client_order_id='tpd-'+id;
  s.pending=client_order_id;
- s.pendingOrder={ref:client_order_id,account:a.id,symbol,side,qty,auto,at:Date.now()};
+ s.pendingOrder={ref:client_order_id,account:a.id,symbol,side,qty,auto,at:Date.now(),phase:'prepared',beforeQty:Number(p?.qty||0)};
  if(side==='buy')daily(s,a).attempted+=qty*limit;
  if(auto){
   s.auto.count++;
@@ -151,13 +146,14 @@ async function submit(env,storage,s,ticket,auto=false){
  await storage.put('desk',s);
  if(s.stopped||auto&&(!active(s)||side==='buy'&&Date.now()>=s.auto.until)){s.pending=null;s.pendingOrder=null;if(auto&&side==='buy'&&s.auto?.buyRef===client_order_id)s.auto=null;await storage.put('desk',s);throw new DeskError('Stopped. Before order submission.');}
  try{attempt(storage.sql,ticket,p)}catch{console.error('Journal submission write failed')}
+ s.pendingOrder.phase='dispatching';await storage.put('desk',s);
+ if(s.stopped){s.pending=null;s.pendingOrder=null;if(auto&&side==='buy'&&s.auto?.buyRef===client_order_id)s.auto=null;await storage.put('desk',s);throw new DeskError('Stopped. Before order submission.')}
  const order=await api(env,'/v2/orders',{symbol,side,qty:qty.toFixed(9).replace(/0+$/,'').replace(/\.$/,''),limit_price:limit.toFixed(2),type:'limit',time_in_force:'day',client_order_id});
  if(order?.orderDeclined){
-  // Explicit rejection is terminal. Keep the attempted-buy budget charged.
-  logFill(storage.sql,a.id,{client_order_id,symbol,side,status:'rejected',filled_qty:'0'});
-  s.pending=null;s.pendingOrder=null;
-  if(auto&&side==='buy'&&s.auto?.buyRef===client_order_id)s.auto=null;
-  s.notice='Broker rejected order. No automatic retry.';await storage.put('desk',s);throw new DeskError(s.notice);
+  // A duplicate-ID rejection might still refer to an existing order.
+  s.pendingOrder.phase='rejected';await storage.put('desk',s);
+  s.notice=await reconcilePending(env,storage,s);
+  await storage.put('desk',s);throw new DeskError('Broker rejected order. '+s.notice);
  }
  // A successful HTTP response with missing identity is still ambiguous.
  requireThat(uuid.test(order?.id)&&order.client_order_id===client_order_id&&order.symbol===symbol&&order.side===side&&Math.abs(+order.qty-qty)<1e-9,'Order response unverified. Reconcile before retrying.');
@@ -166,14 +162,53 @@ async function submit(env,storage,s,ticket,auto=false){
  s.pending=null;s.pendingOrder=null;await storage.put('desk',s);
  return {message:order.status+' · '+symbol+' · Check order history for fills.'};
 }
-async function reconcilePending(env,storage,s){
+// A broker-confirmed absence is never recorded as a canceled or filled order.
+async function missingEvidence(read,expected){
+ const [open,history,positions]=await Promise.all([
+  read('/v2/orders?status=open&limit=500'),
+  read('/v2/orders?status=all&limit=500&after='+encodeURIComponent(new Date(expected.at-60000).toISOString())),
+  read('/v2/positions')]);
+ requireThat([open,history,positions].every(Array.isArray)&&open.length<500&&history.length<500,'Incomplete broker evidence.');
+ const found=[...open,...history].find(o=>o.client_order_id===expected.ref);
+ if(found)return {order:found};
+ const p=positions.find(p=>p.symbol===expected.symbol);
+ const qty=p?Number(p.qty):0;
+ return {absent:!open.length&&Number.isFinite(expected.beforeQty)&&Math.abs(qty-expected.beforeQty)<1e-9&&(!p||p.side==='long')};
+}
+async function resolveMissing(read,expected,{operator=false}={}){
+ let order;
+ try{order=await read('/v2/orders:by_client_order_id?client_order_id='+encodeURIComponent(expected.ref))}
+ catch(e){if(!(e instanceof ProviderError&&e.status===404))throw e}
+ if(order)return {order};
+ const result=await missingEvidence(read,expected);
+ if(result.order)return result;
+ if(!result.absent){expected.missingCount=0;expected.lastMissingAt=0;return {waiting:true}}
+ const now=Date.now();
+ if(expected.phase==='prepared'||expected.phase==='rejected')return {absent:true};
+ // True timeouts cannot be safely declared absent solely from API snapshots.
+ if(now-expected.at>=60000&&now-(expected.lastMissingAt||0)>=15000){
+  expected.missingCount=(expected.missingCount||0)+1;expected.lastMissingAt=now;
+ }
+ if(operator&&expected.missingCount>=3)return {absent:true};
+ return {waiting:true};
+}
+async function reconcilePending(env,storage,s,operator=false){
  if(!s.pending)return 'No unresolved submission.';
  const a=await account(env),ref=s.pending;
  const expected=s.pendingOrder||s.notes.find(n=>n.client_order_id===ref);
  requireThat(expected&&(!expected.account||expected.account===a.id),'Pending order identity unverified. Check Alpaca.');
- let order;
- try{order=await api(env,'/v2/orders:by_client_order_id?client_order_id='+encodeURIComponent(ref))}
- catch(e){if(e instanceof ProviderError&&e.status===404)return 'Order not found yet. Submission remains locked; verify with Alpaca. No retry.';throw e}
+ if(!expected.ref)expected.ref=ref;
+ if(!Number.isFinite(expected.at))expected.at=Date.now();
+ const result=await resolveMissing(path=>api(env,path),expected,{operator});
+ if(result.waiting){s.pendingOrder=expected;await storage.put('desk',s);return 'Order not found yet. Submission remains locked; verify with Alpaca. No retry.'}
+ if(result.absent){
+  s.pending=null;s.pendingOrder=null;
+  if(s.auto?.buyRef===ref&&!s.auto.entry)s.auto=null;
+  s.stopped=true;s.ticket=null;
+  await storage.put('desk',s);
+  return 'Unsubmitted or broker-confirmed absent order released. No automatic buy retry.';
+ }
+ const order=result.order;
  requireThat(order?.client_order_id===ref&&uuid.test(order.id)&&order.symbol===expected.symbol&&order.side===expected.side&&Math.abs(+order.qty-+expected.qty)<1e-9,'Pending order identity unverified. Check Alpaca.');
  logFill(storage.sql,a.id,order);
  if(s.auto?.buyRef===ref)s.auto.buyId=order.id;
@@ -186,8 +221,9 @@ function monitoring(obj,s){
  lastQuote:g?.guard&&Number.isFinite(g.stamp)?g.stamp:null,stream:!!obj.feed?.live&&now-obj.feed.last<15000,
  protection:g?.guard?{stop:g.unverified?'unverified':g.stopState||null,floor:g.floor??null,trail:g.trail??null,high:g.high??null,dip:g.dip??null,bid:g.bid??null,entry:g.entry??null,exit:g.exit??null}:null};
 }
-async function guardTick(obj,s){
+async function guardTick(obj,s,operator=false){
  const {env,ctx}=obj,storage=ctx.storage,g=s.auto;
+ if(!g.entry&&s.pendingOrder?.ref===g.buyRef)g.buyIntent=s.pendingOrder;
  const current=()=>s.auto===g&&enabled(env)&&env.ALPACA_PAPER_ACCOUNT_ID===g.account;
  const save=()=>storage.put('desk',s);
  const schedule=ms=>storage.setAlarm(Date.now()+ms);
@@ -202,6 +238,7 @@ async function guardTick(obj,s){
   g.unverified=false;
   const msg=await protect(g,{
    account:()=>account(env),read:path=>api(env,path),current,save,
+   resolve:async expected=>{const result=await resolveMissing(path=>api(env,path),expected,{operator});await save();return result},
    post:body=>api(env,'/v2/orders',body),cancel:id=>api(env,'/v2/orders/'+id,null,'DELETE'),
    loss:a=>dayLoss(a)>=risk.dailyLossMax,
    watch:()=>{if(ctx.waitUntil&&!g.exit)ctx.waitUntil(stream(obj,g,current,wake))},
@@ -217,7 +254,7 @@ async function guardTick(obj,s){
   obj.lastGuardCheck=Date.now();
   if(s.auto===g){
    s.notice=msg;
-   if(g.finished){s.auto=null;disconnect(obj)}
+   if(g.finished){if(s.pending===g.buyRef){s.pending=null;s.pendingOrder=null}s.auto=null;disconnect(obj)}
   }
  }catch{
   if(s.auto===g){s.notice='URGENT · Protection or order unverified. Check Alpaca now. Retrying checks.';g.unverified=true}
@@ -225,7 +262,7 @@ async function guardTick(obj,s){
  try{saveDip(storage.sql,g)}catch{console.warn("Dip journal unavailable")}
  if(s.auto===g&&g.exit)disconnect(obj);
  await save();
- if(current())await schedule(g.marketClosed?60000:g.unverified?5000:g.exit&&!g.exitRef?2000:g.exitRef||!g.stopRef||g.stopState!=='new'?2000:12000);
+ if(current())await schedule(g.marketClosed||g.awaitingBroker?60000:g.unverified?5000:g.exit&&!g.exitRef?2000:g.exitRef||!g.stopRef||g.stopState!=='new'?2000:12000);
  return {};
 }
 async function run(obj,body,tick){
@@ -244,9 +281,14 @@ async function run(obj,body,tick){
   return {message:s.notice};
  }
  if(action==='reconcile'){
-  const message=await reconcilePending(env,storage,s);
-  if(s.auto?.guard&&s.auto.bought)await storage.setAlarm(Date.now()+1500);
-  return {message};
+  const operator=body.brokerConfirmedAbsent===true;
+  if(operator)requireThat(body.confirm===true&&body.account===env.ALPACA_PAPER_ACCOUNT_ID,'Confirm the account and broker finding.');
+  if(s.auto?.guard&&s.auto.bought){
+   if(operator)requireThat(typeof body.ref==='string'&&body.ref===(s.auto.exitRef||s.auto.stopRef||s.auto.buyRef),'Order reference changed. Refresh and verify the exact order.');
+   await guardTick(obj,s,operator);return {message:s.notice};
+  }
+  if(operator)requireThat(typeof body.ref==='string'&&body.ref===s.pending,'Order reference changed. Refresh and verify the exact order.');
+  const message=await reconcilePending(env,storage,s,operator);return {message};
  }
  if(tick&&s.pending&&!(s.auto?.guard&&s.auto.bought)){
   try{s.notice=await reconcilePending(env,storage,s)}catch{s.notice='Unresolved submission · verify in Alpaca.'}
@@ -260,7 +302,7 @@ async function run(obj,body,tick){
  if(tick&&s.auto?.budget===undefined){s.auto=null;s.notice='Previous session stopped by fractional upgrade. Review positions and start a new session.';await save();return {}}
  if(tick&&(!enabled(env)||s.pending)){s.auto=null;s.notice='Stopped. Check configuration and pending orders.';await save();return {}}
  if(action==='status'){
-  const meta={deskVersion:70,monitorVersion:1,monitor:monitoring(obj,s),guardVersion:1,fractionalVersion:1,risk,enabled:enabled(env),auto:active(s)?s.auto:null,notes:s.notes,pending:s.pending,notice:s.notice};
+  const meta={deskVersion:70,recoveryVersion:1,monitorVersion:1,monitor:monitoring(obj,s),guardVersion:1,fractionalVersion:1,risk,enabled:enabled(env),auto:active(s)?s.auto:null,notes:s.notes,pending:s.pending,notice:s.notice,recovery:s.auto?.awaitingBroker||s.pending?{ref:s.auto?.awaitingBroker?.ref||s.pending,checks:s.auto?.awaitingBroker?.missingCount||s.pendingOrder?.missingCount||0}:null};
   if(meta.auto?.guard){
    const g=s.auto;
    meta.protection={dip:g.dip,existing:!!g.existing,bought:g.bought,entry:g.entry,floor:g.floor,stop:g.unverified?'unverified':g.stopState,high:g.high,trail:g.trail,
