@@ -95,7 +95,7 @@ async function propose(env,symbol,snap,budget=25){
  const [bars,benchmark]=await Promise.all([api(env,'/v2/stocks/'+symbol+'/bars'+query),symbol==='SPY'?Promise.resolve(null):api(env,'/v2/stocks/SPY/bars'+query).catch(()=>null)]);
  let input;
  try{input=features({symbol,q,bars:bars.bars,benchmark:symbol==='SPY'?bars.bars:benchmark?.bars,close:snap.close,budget,shares:Number(p?.qty||0),now})}
- catch{throw new DeskError('Need recent completed IEX minute bars.')}
+ catch{throw new EntrySkipped('Entry filter · need recent completed regular-session IEX minute bars.')}
  const system='Paper stock simulation only. Compare completed minute OHLCV bars, rolling 30-minute VWAP if available, price range, spread cost, minutes to close and SPY context if available. Missing features are unknown, never invent them. Prefer hold unless evidence supports an entry after estimated spread cost. Avoid chasing a move or assuming a rising price will continue. Choose buy when flat, sell only an existing long, or hold. Give a short factual reason, no forecasts.';
  const model=env.OPENAI_MODEL||'gpt-4o-mini';
  const sampling=/^gpt-4o-mini(?:-\d{4}-\d{2}-\d{2})?$/.test(model)?{temperature:0}:{};
@@ -122,7 +122,7 @@ function logDecision(db,snap,symbol,idea,source,budget){
 async function evaluate(obj,snap,symbol,budget,source){
  let idea;
  try{idea=await propose(obj.env,symbol,snap,budget)}
- catch(e){logDecision(obj.ctx.storage.sql,snap,symbol,{side:'error',reason:safe(e),strategyInput:e.strategyInput,promptVersion:2,promptMeta:e.promptMeta},source,budget);throw e}
+ catch(e){if(!(e instanceof EntrySkipped)||source!=='AI Autopilot')logDecision(obj.ctx.storage.sql,snap,symbol,{side:'error',reason:safe(e),strategyInput:e.strategyInput,promptVersion:2,promptMeta:e.promptMeta},source,budget);throw e}
  const id=logDecision(obj.ctx.storage.sql,snap,symbol,idea,source,budget);
  requireThat(idea.side!=='error','AI unavailable.');
  return {...idea,id};
