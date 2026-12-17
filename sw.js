@@ -1,5 +1,5 @@
 // Only cache the app shell. Market data and personal requests use the network.
-const CACHE = 'trader-prep-v79';
+const CACHE = 'trader-prep-v80';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest', './icon-192.png',
   './icon-512.png', './favicon-32.png', './theme.css', './style.css', './main.js', './market.js', './journal.js'
@@ -7,7 +7,7 @@ const ASSETS = [
 const shell = new Set(ASSETS.map(path => new URL(path, self.registration.scope).href));
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS.map(path => new Request(new URL(path, self.registration.scope), {cache: 'reload'})))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
