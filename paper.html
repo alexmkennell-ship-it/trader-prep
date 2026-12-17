@@ -14,7 +14,7 @@
 <main>
 <div class="row"><h1>Paper Trading</h1><div class="row"><button id="historyOpen">Journal</button><button id="refresh">↻ Refresh</button></div></div>
 <div class="row" id="source"><button aria-pressed="true" id="practice">Practice</button><button id="connect" aria-pressed="false">Alpaca Paper</button><button id="labOpen">Strategy Lab</button></div>
-<div class="row" id="paperClock"><div role="status"><strong id="stockState">Practice</strong><div id="stockNext"></div></div><small id="deskBuild">Paper v70</small></div>
+<div class="row" id="paperClock"><div role="status"><strong id="stockState">Practice</strong><div id="stockNext"></div></div><small id="deskBuild">Paper v71</small></div>
 <dialog id="lab" aria-labelledby="labTitle">
 <div class="row"><h1 id="labTitle">Strategy Lab</h1><button id="labClose">Back to desk</button></div>
 <div class="row" id="labTabs"><button id="replay">Replay</button><button id="forward">Forward test</button><button id="labReload">↻ Refresh</button></div>
@@ -83,8 +83,8 @@
 <h2 id="guardTitle"></h2><p id="guardText"></p>
 <button id="adopt" hidden>Protect existing position</button>
 <details><summary>How exits work</summary>
-<p>After a confirmed entry fill, TraderPrep requests a DAY sell stop 1% below the average fill, rounded down to cents. A fill can occur before the stop is accepted. If the stop is rejected, the app attempts a market exit. Unknown order states lock new entries until positively reconciled. Stop entries preserves active V70 management. Incomplete exits may be retried only after terminal-order and remaining-position verification; after three attempts, a fallback DAY stop is attempted when eligible. If protection cannot be verified, review Alpaca immediately.</p>
-<p>At a 1% gain, a 0.5% pullback from the highest observed bid triggers an exit. No fixed profit ceiling. After the 30-minute window, a bid at or below entry also triggers an exit. A $25 account loss from the prior close or the final five minutes of the session triggers an exit attempt.</p>
+<p>After a confirmed entry fill, TraderPrep requests a DAY sell stop 1% below the average fill, rounded down to cents. A fill can occur before the stop is accepted. If the stop is rejected, the app attempts a market exit. Unknown order states lock new entries until positively reconciled. Stop entries preserves active managed positions. Incomplete exits may be retried only after terminal-order and remaining-position verification; after three attempts, a fallback DAY stop is attempted when eligible. If protection cannot be verified, review Alpaca immediately.</p>
+<p>At a 1% gain, a 0.5% pullback from the highest observed bid triggers an exit. No fixed profit ceiling. For new V71 sessions, after a 30-minute post-fill window, a bid at or below entry also triggers an exit. New automated entries require IEX quotes no older than 15 seconds, with spread and quote drift limited to 20 bps. These filters do not tighten protective exits. A $25 account loss from the prior close or the final five minutes of the session triggers an exit attempt.</p>
 <p>For a managed market exit the app first cancels its own stop and verifies the remaining shares. There can be a gap in protection. IEX quotes can miss moves, and polling takes over if the stream fails. Check fills in Alpaca. DAY stops expire at the close.</p></details>
 </section>
 <div class="grid">
