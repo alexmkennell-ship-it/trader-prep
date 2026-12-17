@@ -32,7 +32,7 @@ function get(db,id,account){
 }
 export function attempt(db,t,p){
  const d=get(db,t.id,t.account);if(!d)return;
- d.qty=t.qty;d.limit=t.limit;d.status='Unconfirmed';d.basis=Number(p?.avg_entry_price)||d.basis;
+ d.orderType=t.orderType||'limit';d.stopPrice=t.stopPrice;d.qty=t.qty;d.limit=t.limit;d.status='Unconfirmed';d.basis=Number(p?.avg_entry_price)||d.basis;
  db.exec('UPDATE decisions SET data=?,pending=1 WHERE id=?',JSON.stringify(d),t.id);
 }
 export function reconcile(db,account,o){

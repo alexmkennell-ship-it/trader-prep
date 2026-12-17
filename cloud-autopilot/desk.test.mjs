@@ -4,14 +4,28 @@ import assert from 'node:assert/strict';
 import {handle,route} from './desk.mjs';
 function setup(){
  const env={RUN_MODE:'STOCKS',PAPER_EXECUTE:'YES',ALPACA_PAPER_KEY:'stub',ALPACA_PAPER_SECRET:'stub',OPENAI_API_KEY:'stub',ALPACA_PAPER_ACCOUNT_ID:'12345678-1234-1234-1234-123456789abc'};
- const obj={env,ctx:{storage:{sql:database(),async get(){},async put(){}}}};
+ const obj={env,ctx:{storage:{sql:database(),async setAlarm(t){data.alarm=t},async get(){},async put(){}}}};
  const calls=[],data={orders:[],positions:[],age:0,price:42,fractionable:true,equity:2000,lastEquity:2000};
  global.fetch=async(url,opt)=>{
   const path=new URL(url).pathname;
   assert.ok(['paper-api.alpaca.markets','data.alpaca.markets','api.openai.com'].includes(new URL(url).hostname));
+  if(path==='/v2/orders:by_client_order_id'){
+   const ref=new URL(url).searchParams.get('client_order_id');
+   const o=data.orders.find(x=>x.client_order_id===ref);
+   return o?Response.json(o):new Response(null,{status:404});
+  }
+  if(path==='/v2/orders'&&url.includes('status=open'))return Response.json(data.orders.filter(o=>!['filled','canceled','expired','rejected'].includes(o.status)));
   if(path==='/v2/orders'&&opt.method==='POST'){
    assert.equal(url,'https://paper-api.alpaca.markets/v2/orders');
    calls.push(JSON.parse(opt.body));if(data.fail)throw Error('timeout');
+   if(data.fill){
+    const o={...calls.at(-1),id:crypto.randomUUID(),status:'new',filled_qty:'0'};
+    if(o.side==='buy'){
+     Object.assign(o,{status:'filled',filled_avg_price:'42',filled_qty:o.qty});
+     data.positions=[{symbol:'ABC',side:'long',qty:o.qty,avg_entry_price:'42',current_price:'42'}];
+    }
+    data.orders.push(o);return Response.json(o);
+   }
    return Response.json({status:'new',id:env.ALPACA_PAPER_ACCOUNT_ID});
   }
   if(path==='/v1/responses'&&data.block)await data.block;
@@ -28,7 +42,7 @@ function setup(){
   };
   assert.ok(path in results,path);return Response.json(results[path]);
  };
- const send=async(action,options={})=>(await handle(obj,{json:async()=>({action,symbol:'ABC',qty:1,side:'buy',...options})},action==='tick')).json();
+ const send=async(action,options={})=>(await handle(obj,{json:async()=>({action,guardVersion:1,manageExit:true,symbol:'ABC',qty:1,side:'buy',...options})},action==='tick')).json();
  return {env,send,calls,data,obj};
 }
 test('unconfigured or wrong origin cannot use desk',async()=>{
@@ -136,7 +150,10 @@ test('authenticated status shows provider UUID without unlocking a mismatch',asy
 });
 async function runner(){
  const x=setup(),{send,obj,calls,data}=x;
- await send('start',{confirm:true,manageExit:true});await send('tick');
+ await send('start',{confirm:true,manageExit:true});
+ // Session persisted by the previous release retains the original exit policy.
+ (await obj.deskReady).auto.guard=false;
+ await send('tick');
  const s=await obj.deskReady;
  s.auto.until=Date.now()-1;
  data.positions=[{symbol:'ABC',qty:calls[0].qty,side:'long',avg_entry_price:'42'}];
@@ -186,4 +203,33 @@ test('post-window holds are separately identified and consume zero tokens',async
  const r=await send('decisions');
  assert.equal(r.summary.inputs,200);
  assert.equal(r.rows.find(x=>x.source==='Trailing exit').usage,null);
+});
+test('legacy clients must reload before starting',async()=>{
+ const {send}=setup();assert.match((await send('start',{confirm:true,guardVersion:null})).error,/Refresh/);
+});
+test('new paper session places a fractional stop, keeps monitoring and confirms the fill',async()=>{
+ const {send,data,calls}=setup();data.fill=true;
+ await send('start',{confirm:true});await send('tick');
+ assert.deepEqual(calls.map(o=>o.type),['limit','stop']);
+ assert.equal(calls[1].stop_price,'41.58');assert.equal(calls[1].qty,calls[0].qty);
+ assert.equal(calls[1].time_in_force,'day');
+ assert.ok(data.alarm);assert.ok((await send('cancel',{id:data.orders[1].id})).error);
+ await send('tick');assert.equal((await send('status')).protection.stop,'new');
+ Object.assign(data.orders[1],{status:'filled',filled_qty:calls[1].qty,filled_avg_price:'41.40'});
+ data.positions=[];await send('tick');
+ const r=await send('status');assert.equal(r.auto,null);assert.match(r.notice,/confirmed/);
+ assert.equal(calls.length,2);
+ const journal=await send('decisions');assert.equal(journal.summary.inputs,200);
+ assert.ok(journal.groups.find(x=>x.source==='Broker stop').net<0);
+});
+test('existing position is detected read-only until confirmed and never generates a buy',async()=>{
+ const {send,data,calls,env}=setup();data.fill=true;
+ data.positions=[{symbol:'ABC',qty:'0.5',avg_entry_price:'42',side:'long',current_price:'42'}];
+ const x={account:env.ALPACA_PAPER_ACCOUNT_ID,confirm:true,qty:.5,entry:42};
+ assert.equal((await send('status')).positions[0].symbol,'ABC');
+ await send('tick');assert.ok((await send('start',{confirm:true})).error);
+ for(const mod of [{confirm:false},{qty:.49},{entry:43},{account:'other'}])assert.ok((await send('protectExisting',{...x,...mod})).error);
+ assert.equal(calls.length,0);await send('protectExisting',x);
+ assert.deepEqual(calls.map(o=>o.side),['sell']);assert.equal(calls[0].type,'stop');
+ assert.ok((await send('status')).protection.existing);
 });

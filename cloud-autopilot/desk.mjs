@@ -1,3 +1,4 @@
+import {protect,stream,disconnect} from './guard.mjs';
 import {init,usage,record,attempt,reconcile,sync,report} from './decisions.mjs';
 import {lab} from './lab.mjs';
 // Only this module handles the stock paper desk. Broker credentials stay here.
@@ -30,6 +31,7 @@ async function api(env,path,body,method=body?'POST':'GET'){
  const base=ai?'https://api.openai.com':path.startsWith('/v2/stocks/')?data:paper;
  const headers=ai?{Authorization:'Bearer '+env.OPENAI_API_KEY}:{'APCA-API-KEY-ID':env.ALPACA_PAPER_KEY,'APCA-API-SECRET-KEY':env.ALPACA_PAPER_SECRET};
  const r=await fetch(base+path,{headers:{...headers,'Content-Type':'application/json'},redirect:'manual',method,body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(10000)});
+ if(!r.ok&&body?.type==='stop'&&path==='/v2/orders'&&[400,422].includes(r.status))return {stopDeclined:true};
  requireThat(r.ok,(ai?'OpenAI':base===paper?'Alpaca paper':'Alpaca data')+' returned '+r.status+'. Check credentials, permissions and orders.');
  return r.status===204?null:r.json();
 }
@@ -130,7 +132,7 @@ async function submit(env,storage,s,ticket,auto=false){
   s.auto.count++;
   if(side==='buy'){
 
-   s.auto.bought=true;s.auto.buyRef=client_order_id;s.auto.maxQty=qty;
+   s.auto.placed=Date.now();s.auto.bought=true;s.auto.buyRef=client_order_id;s.auto.maxQty=qty;
   }
  }
  s.notes=[{symbol,side,qty,limit,reason,at:Date.now(),client_order_id},...s.notes].slice(0,100);
@@ -143,23 +145,69 @@ async function submit(env,storage,s,ticket,auto=false){
  s.pending=null;await storage.put('desk',s);
  return {message:order.status+' · '+symbol+' · Check order history for fills.'};
 }
+async function guardTick(obj,s){
+ const {env,ctx}=obj,storage=ctx.storage,g=s.auto;
+ const current=()=>s.auto===g&&!s.stopped&&enabled(env)&&env.ALPACA_PAPER_ACCOUNT_ID===g.account&&Date.now()<g.close;
+ const save=()=>storage.put('desk',s);
+ const schedule=ms=>storage.setAlarm(Date.now()+ms);
+ if(!current()){g.unverified=true;disconnect(obj);s.notice='Protection paused · verify orders, position and account.';await save();return {}}
+ const wake=urgent=>{
+  if(!current())return;
+  if(urgent){
+   if(!obj.exitWake){obj.exitWake=true;ctx.waitUntil(schedule(50).finally(()=>{obj.exitWake=false}))}
+  }else ctx.waitUntil(save());
+ };
+ try{
+  g.unverified=false;
+  const msg=await protect(g,{
+   account:()=>account(env),read:path=>api(env,path),current,save,
+   post:body=>api(env,'/v2/orders',body),cancel:id=>api(env,'/v2/orders/'+id,null,'DELETE'),
+   loss:a=>dayLoss(a)>=risk.dailyLossMax,
+   watch:()=>{if(ctx.waitUntil&&!g.exit)ctx.waitUntil(stream(obj,g,current,wake))},
+   log:o=>{logFill(storage.sql,g.account,o);if(o.client_order_id===s.pending)s.pending=null},
+   note:(a,p,reason,qty,type)=>{
+    const id=logDecision(storage.sql,{a,p,q:{bp:g.bid||+p.current_price,ap:g.ask||+p.current_price},close:g.close},
+      g.symbol,{side:'sell',reason},type==='stop'?'Broker stop':'Managed exit',g.budget);
+    try{attempt(storage.sql,{account:a.id,id,qty,limit:null,orderType:type,stopPrice:type==='stop'?g.floor:null},p)}catch{}
+    s.notes=[{symbol:g.symbol,side:'sell',qty,reason,at:Date.now(),client_order_id:'tpd-'+id},...s.notes].slice(0,100);
+    return id;
+   }
+  });
+  if(s.auto===g){
+   s.notice=msg;
+   if(g.finished){s.auto=null;disconnect(obj)}
+  }
+ }catch{
+  if(s.auto===g){s.notice='URGENT · Protection or order unverified. Check Alpaca now. Retrying checks.';g.unverified=true}
+ }
+ if(s.auto===g&&g.exit)disconnect(obj);
+ await save();
+ if(current())await schedule(g.unverified?5000:g.exit&&!g.exitRef?650:g.exitRef||!g.stopRef||g.stopState!=='new'?2000:12000);
+ return {};
+}
 async function run(obj,body,tick){
  const env=obj.env,storage=obj.ctx.storage;
  const s=await (obj.deskReady??=storage.get('desk').then(value=>value||{notes:[]}));
  const save=()=>storage.put('desk',s);
  const {action,symbol}=body;
  if(action==='stop'){
-  s.stopped=true;s.auto=null;s.ticket=null;s.notice='Automation stopped.';await save();
+  disconnect(obj);s.stopped=true;s.auto=null;s.ticket=null;s.notice='Automation stopped.';await save();
   return {message:'Automation stopped. Review any open orders separately.'};
  }
  if(tick&&!active(s)){
-  if(s.auto){s.notice=s.auto.bought?'Market session ended. Check positions and fills.':'Entry window ended.';s.auto=null;await save()}
+  if(s.auto){disconnect(obj);s.notice=s.auto.bought?'Market session ended. Check positions and fills.':'Entry window ended.';s.auto=null;await save()}
   return {};
  }
+ if(tick&&s.auto?.guard&&s.auto.bought)return guardTick(obj,s);
  if(tick&&s.auto?.budget===undefined){s.auto=null;s.notice='Previous session stopped by fractional upgrade. Review positions and start a new session.';await save();return {}}
  if(tick&&(!enabled(env)||s.pending)){s.auto=null;s.notice='Stopped. Check configuration and pending orders.';await save();return {}}
  if(action==='status'){
-  const meta={fractionalVersion:1,risk,enabled:enabled(env),auto:active(s)?s.auto:null,notes:s.notes,pending:s.pending,notice:s.notice};
+  const meta={guardVersion:1,fractionalVersion:1,risk,enabled:enabled(env),auto:active(s)?s.auto:null,notes:s.notes,pending:s.pending,notice:s.notice};
+  if(meta.auto?.guard){
+   const g=s.auto;
+   meta.protection={existing:!!g.existing,bought:g.bought,entry:g.entry,floor:g.floor,stop:g.unverified?'unverified':g.stopState,high:g.high,trail:g.trail,
+    stream:!!obj.feed?.live&&Date.now()-obj.feed.last<15000,stamp:g.stamp,exit:g.exit};
+  }
   if(meta.auto)meta.auto={symbol:s.auto.symbol,until:s.auto.until,close:s.auto.close,managing:!!(s.auto.manage&&s.auto.bought&&Date.now()>=s.auto.until),count:s.auto.count,budget:s.auto.budget??25};
   try{
    const a=await readPaperAccount(env);
@@ -169,12 +217,13 @@ async function run(obj,body,tick){
    requireThat(a.status==='ACTIVE'&&!a.trading_blocked&&!a.account_blocked,'Paper account unavailable.');
    const [positions,orders]=await Promise.all([api(env,'/v2/positions'),api(env,'/v2/orders?status=all&limit=50')]);
    for(const o of orders)logFill(storage.sql,a.id,o);
-   const list=orders.map(o=>({symbol:o.symbol,side:o.side,qty:o.qty,filled:o.filled_qty,price:o.filled_avg_price||o.limit_price,status:o.status,at:Date.parse(o.created_at),id:o.id,client_order_id:o.client_order_id}));
+   const list=orders.map(o=>({symbol:o.symbol,side:o.side,qty:o.qty,filled:o.filled_qty,type:o.type,price:o.filled_avg_price||o.limit_price||o.stop_price,status:o.status,at:Date.parse(o.created_at),id:o.id,client_order_id:o.client_order_id}));
    if(s.pending&&list.some(o=>o.client_order_id===s.pending)){s.pending=null;meta.pending=null;await save()}
-   return {...meta,riskUsed:daily(s,a).attempted,lossUsed:Number.isFinite(+a.equity)&&Number.isFinite(+a.last_equity)?Math.max(0,+a.last_equity-+a.equity):null,equity:a.equity,cash:a.cash,power:a.buying_power,day:a.equity-a.last_equity,positions:positions.map(p=>({symbol:p.symbol,qty:p.qty,entry:p.avg_entry_price,last:p.current_price,pnl:p.unrealized_pl})),orders:list};
+   return {...meta,riskUsed:daily(s,a).attempted,lossUsed:Number.isFinite(+a.equity)&&Number.isFinite(+a.last_equity)?Math.max(0,+a.last_equity-+a.equity):null,equity:a.equity,cash:a.cash,power:a.buying_power,day:a.equity-a.last_equity,positions:positions.map(p=>({symbol:p.symbol,side:p.side,qty:p.qty,entry:p.avg_entry_price,last:p.current_price,pnl:p.unrealized_pl})),orders:list};
   }catch(e){return {...meta,warning:safe(e)}}
  }
  if(action==='cancel'){
+  requireThat(!active(s),'Stop Autopilot before canceling a managed order.');
   requireThat(enabled(env),'Stock trading is locked.');
   await account(env);
   requireThat(uuid.test(body.id),'Invalid order.');
@@ -222,9 +271,11 @@ async function run(obj,body,tick){
    if(!active(s)||auto!==s.auto)return {};
    s.notice=idea.side+' · '+idea.reason;
    if(idea.side!=='hold'){const limit=price(snap.q,idea.side);const qty=idea.side==='buy'?dollarsToQty(budget,limit,snap.asset):sellQty(snap.p,null,limit);await submit(env,storage,s,{...idea,account:auto.account,symbol:auto.symbol,qty,limit,id:idea.id,until:Date.now()+20000},true);}
+   if(auto.guard&&auto.bought&&s.auto===auto)return guardTick(obj,s);
    if(auto.count>=2){s.auto=null;s.notice+=' · Sell submitted. Verify fill in Orders.'}
   }catch(e){
    if(auto!==s.auto)return {};
+   if(auto.guard&&auto.bought){s.notice='Entry status uncertain. Checking Alpaca.';await save();return guardTick(obj,s)}
    if(auto.manage&&auto.bought&&auto.count===1&&!s.pending&&active(s)&&
       (!(e instanceof DeskError)||/^(Quote unavailable|Alpaca data|Alpaca paper|OpenAI|AI unavailable)/.test(e.message))){
     auto.next=0;s.notice='Retrying position check · '+safe(e);
@@ -233,6 +284,21 @@ async function run(obj,body,tick){
   await save();return {};
  }
  requireThat(!active(s),'Stop Autopilot first.');
+ if(action==='protectExisting'){
+  requireThat(body.guardVersion===1&&body.confirm===true&&uuid.test(body.account)&&body.account===env.ALPACA_PAPER_ACCOUNT_ID,'Confirm the dedicated paper account first.');
+  s.stopped=false;s.ticket=null;
+  const snap=await snapshot(env,symbol),p=snap.p;
+  requireThat(!s.stopped&&snap.a.id===body.account&&snap.positions.length===1&&p?.side==='long','Position or account changed.');
+  const qty=Number(p.qty),entry=Number(p.avg_entry_price);
+  requireThat(qtyValid(qty)&&qty===body.qty&&entry===body.entry&&Number.isFinite(entry)&&entry>=1&&entry*qty<=risk.tradeMax+1e-7&&
+   Number(p.qty_available??p.qty)===qty&&(Number.isInteger(qty)||snap.asset.fractionable===true),'Check shares, entry and $250 cost cap.');
+  requireThat(snap.close>Date.now()+300000,'Too close to market close.');
+  s.auto={guard:true,manage:true,bought:true,existing:true,symbol,qty,entry,account:snap.a.id,budget:qty*entry,
+    floor:Math.floor(entry*99+1e-8)/100,count:1,until:Math.min(Date.now()+1800000,snap.close-300000),close:snap.close};
+  s.notice='Verifying existing shares. No new buys.';await save();
+  if(!s.stopped&&s.auto)await guardTick(obj,s);
+  return {message:s.notice};
+ }
  if(action==='confirm'){
   const t=s.ticket;
   requireThat(t&&t.id===body.id&&t.fractionalVersion===1,'Ticket consumed, expired or from an older version. Review a new ticket.');
@@ -249,10 +315,11 @@ async function run(obj,body,tick){
   requireThat(!snap.positions.length,'Close existing paper positions before starting.');
   const budget=amount(body.amount??risk.defaultAmount);
   const limit=price(snap.q,'buy'),qty=dollarsToQty(budget,limit,snap.asset);checkBuy(s,snap.a,qty,limit);
-  const manage=body.manageExit===true;
+  requireThat(body.guardVersion===1&&body.manageExit===true,'Refresh TraderPrep to confirm protected paper trading.');
+  const manage=true;
   const until=manage?Math.min(Date.now()+1800000,snap.close-300000):Date.now()+1800000;
   requireThat(until>Date.now(),'Too close to market close.');
-  s.auto={symbol,budget,manage,close:snap.close,until,next:0,count:0,account:snap.a.id,bought:false};
+  s.auto={guard:true,symbol,budget,manage,close:snap.close,until,next:0,count:0,account:snap.a.id,bought:false};
   s.notice='Waiting for next scheduled check.';await save();return {message:'30-minute stock simulation started.'};
  }
  const budget=body.amount!==undefined||action==='assist'?amount(body.amount??risk.defaultAmount):null;
@@ -292,6 +359,10 @@ export async function handle(obj,req,tick=false){
   obj.ctx.waitUntil(obj.syncing);
  }
  const emergency=body.action==='stop';
+ if(tick&&obj.deskBusy){
+  if((await obj.deskReady)?.auto?.guard)await obj.ctx.storage.setAlarm(Date.now()+1500);
+  return response({});
+ }
  if(!emergency&&obj.deskBusy)return response({error:'Desk busy. Try again.'},409);
  if(!emergency)obj.deskBusy=true;
  try{return response(await run(obj,body,tick))}

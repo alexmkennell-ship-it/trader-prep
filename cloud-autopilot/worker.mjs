@@ -46,6 +46,9 @@ export default {
 export class Autopilot extends DurableObject {
  constructor(ctx,env){super(ctx,env);this.running=false;this.db=ctx.storage.sql;this.db.exec("CREATE TABLE IF NOT EXISTS journal (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, event TEXT NOT NULL, payload TEXT NOT NULL)");this.db.exec("CREATE INDEX IF NOT EXISTS journal_ts ON journal(ts)")}
  log(event,data={}){this.db.exec("INSERT INTO journal (ts,event,payload) VALUES (?,?,?)",Date.now(),event,JSON.stringify(data));console.log("Autopilot:",event,event==="error"?String(data.message).slice(0,180):"")}
+ async alarm(){
+  if(this.env.RUN_MODE==='STOCKS')await handle(this,null,true);
+ }
  async fetch(req){
   if(new URL(req.url).pathname==='/lab-tick')return json(await lab(this,'tick'));
   if(new URL(req.url).pathname==="/desk")return handle(this,req);
