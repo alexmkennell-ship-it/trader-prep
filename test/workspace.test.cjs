@@ -74,7 +74,7 @@ test('workspace CSS ships with HTML and cannot be mixed with an older service wo
 });
 
 test('V73 version and futures lab controls exist; futures download is explicitly authorized',()=>{
- assert.match(html,/id="appVersion">v75\.1/);
+ assert.match(html,/id="appVersion">v75\.2/);
  assert.match(paper,/id="futuresLabPage" hidden/);
  assert.match(paper,/id="futuresDownload" class="primary" disabled/);
  const run=js.slice(js.indexOf('async function runFuturesReplay'),js.indexOf("$('stockLabTab').onclick"));
@@ -103,4 +103,11 @@ test('multi-day study preserves explicit paid approval and separates validation'
 test('daily download limit is reported by backend rather than hardcoded',()=>{
  assert.match(js,/d\.limits\?\.maxDownloadsPerDay/);
  assert.doesNotMatch(js,/\/ 5 downloads/);
+});
+
+test('VWAP bounce replaces breakout for new runs and legacy studies remain readable',()=>{
+ assert.match(js,/const ids=\['sma','ema','vwap','vwapBounce','momentum','adaptive'\]/);
+ assert.match(js,/legacyCampaignIds/);
+ assert.match(js,/writable=campaignRun\?\.editable===true/);
+ assert.match(js,/strategyRevision:2/);
 });
