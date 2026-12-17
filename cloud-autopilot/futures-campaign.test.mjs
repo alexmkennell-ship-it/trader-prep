@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {campaignPlan,campaignManage,completeSession,reportRun,modelRevision} from './futures-campaign.mjs';
-import {syntheticFutures} from './futures-replay.mjs';
+import {syntheticFutures,compareFutures} from './futures-replay.mjs';
 import {futuresLab} from './futures.mjs';
 const now=Date.parse('2026-12-17T23:00:00Z');
 const plan={product:'MES',count:5,endDate:'2026-12-14'};
@@ -122,4 +122,16 @@ test('batch price increase prevents paid download, failed session cannot reuse a
  cost=.001;assert.ok((await futuresLab(obj,req)).error);assert.equal(paid,1);
  assert.ok((await futuresLab(obj,req)).error);assert.equal(paid,1);
  assert.equal((await futuresLab(obj,{action:'futuresStatus'})).downloads,1);
+});
+
+test('saved custom tick settings persist through sessions, revision 3 reads original defaults',async()=>{
+ const {storage}=fixture();
+ const {run}=await campaignManage(storage,{action:'futuresRunCreate',...plan,capital:1000,tickSettings:{fixedStop:20,fixedTarget:40,atrMin:16,atrMax:16}});
+ assert.equal(run.tickSettings.fixedStop,20);assert.equal(run.tickSettings.atrMax,16);
+ const r=await storage.get('futuresRun:'+run.id);
+ r.sessions[0].state='reserved';completeSession(r,0,syntheticFutures(),.001,0);
+ assert.equal(reportRun(r).tickSettings.fixedTarget,40);
+ assert.equal(reportRun(r).portfolios.find(p=>p.id==='sma').overall.netPnl,compareFutures(syntheticFutures(),1000,r.tickSettings).portfolios.find(p=>p.id==='sma').netPnl);
+ const legacy={...r,modelRevision:'v75-model1-r3',tickSettings:undefined};
+ assert.equal(reportRun(legacy).tickSettings.fixedStop,12);assert.equal(reportRun(legacy).editable,false);
 });
