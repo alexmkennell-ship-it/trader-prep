@@ -64,7 +64,7 @@ function controls(){
  $('releaseFlat').hidden=sim||(!view?.auto&&!view?.lateAlert?.length)||!!recovery||!!view?.pending||!Array.isArray(view?.positions)||view.positions.length!==0;
  $('releaseFlat').disabled=!canRecover;
  $('lateOrderInfo').hidden=sim||!(view?.lateWatchCount||view?.lateWatchError||view?.lateAlert?.length);
- $('lateOrderInfo').textContent=view?.lateAlert?.length?'URGENT: late broker order '+view.lateAlert.join(', ')+'. Check Alpaca directly; new trades are locked.':view?.lateWatchError?'Late-order surveillance unavailable. New trading locked.':'Watching '+(view?.lateWatchCount||0)+' previously absent order ID(s).';
+ $('lateOrderInfo').textContent=view?.lateAlert?.length?'URGENT: late broker order '+view.lateAlert.join(', ')+'. Check Alpaca directly; new trades are locked.':view?.lateWatchError?'Late-order surveillance unavailable. New trading locked. '+(view.lateWatchReason||''):'Watching '+(view?.lateWatchCount||0)+' previously absent order ID(s).';
  $('retryExit').hidden=sim||!view?.retryExitEligible;
  $('retryExit').disabled=!canRecover;
  $('stockPicker').disabled=sim||busy||!!view?.auto||!!view?.pending;
@@ -152,7 +152,7 @@ function showGuard(data){
  }
  heading.textContent=p.symbol+' · Outside Autopilot';
  detail.textContent='TraderPrep sees '+p.qty+' shares at '+money(p.entry)+'. Check existing orders in Alpaca. Managing these shares requires confirmation during regular hours, no open orders and a single long position with a cost of $250 or less.';
- if(data.deskVersion===70&&data.enabled&&!data.warning&&!data.pending&&data.accountIdStatus==='matched'&&data.positions.length===1&&p.side==='long'&&+p.entry*+p.qty<=250.0000001){
+ if(data.deskVersion===70&&data.recoveryVersion===1&&data.enabled&&data.accountAsOf&&!data.partial&&(!data.warning||data.lateWatchError||data.lateAlert?.length)&&!data.pending&&data.accountIdStatus==='matched'&&data.positions.length===1&&p.side==='long'&&+p.entry*+p.qty<=250.0000001){
   show('adopt');
   $('adopt').onclick=()=>{
    if(busy||view!==data)return;
