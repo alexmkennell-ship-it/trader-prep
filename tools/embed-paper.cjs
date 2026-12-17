@@ -12,6 +12,11 @@ function build(index){
  .replace('<a href="./index.html">','<a href="./#markets" target="_top">')
  .replace('</body>',()=>'<script>'+js+'</script></body>');
  const payload=JSON.stringify(doc).replaceAll('<','\\u003c');
+ const css=read('theme.css')+'\n'+read('style.css');
+ if(/<\/style/i.test(css))throw Error('Invalid embedded CSS');
+ const styles='<!-- workspace-style:start -->\n<style id="workspaceStyles">\n'+css+'\n</style>\n<!-- workspace-style:end -->';
+ if(!index.includes('<!-- workspace-style:start -->'))throw Error('Missing workspace style markers');
+ index=index.replace(/<!-- workspace-style:start -->[\s\S]*?<!-- workspace-style:end -->/,()=>styles);
  return index.replace(/<!-- desk:start -->[\s\S]*?<!-- desk:end -->/,()=>shell.replace('__PAYLOAD__',()=>payload));
 }
 if(require.main===module)fs.writeFileSync('index.html',build(fs.readFileSync('index.html','utf8')));

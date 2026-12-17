@@ -8,7 +8,7 @@ test('V72 preserves source IDs and includes persistent nav and a shared theme',(
   assert.equal((paper.match(new RegExp('id="'+id+'"','g'))||[]).length,1,id);
  }
  for(const page of ['markets','autopilot','journal','lab','settings'])assert.ok(html.includes('data-page="'+page+'"'));
- assert.match(html,/href="theme.css"/);assert.match(paper,/href="theme.css"/);
+ assert.match(html,/<style id="workspaceStyles">/);assert.match(paper,/href="theme.css"/);
  assert.match(js,/change\(true\);\nfor\(const \[i,b\]/);
  assert.match(js,/if\(change\(false\)\)navigate\('autopilot'\)/);
  assert.match(js,/buy decisions/);
@@ -63,4 +63,12 @@ test('priority position and stop precede detailed monitor, with version in Setti
  assert.match(paper,/<details id="monitorDetails">/);
  assert.ok(paper.indexOf('id="deskBuild"')>paper.indexOf('id="settingsPage"'));
  assert.match(paper,/<button id="refresh" hidden>/);
+});
+
+test('workspace CSS ships with HTML and cannot be mixed with an older service worker stylesheet',()=>{
+ const css=html.match(/<style id="workspaceStyles">\n([\s\S]*?)\n<\/style>/)[1];
+ assert.equal(css,fs.readFileSync('theme.css','utf8')+'\n'+fs.readFileSync('style.css','utf8'));
+ const head=html.slice(0,html.indexOf('</head>'));
+ assert.doesNotMatch(head,/href="(?:theme|style)\.css"/);
+ assert.match(css,/#workspaceNav a svg\{width:20px;height:20px/);
 });
