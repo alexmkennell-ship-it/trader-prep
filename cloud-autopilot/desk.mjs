@@ -120,6 +120,8 @@ function logFill(db,accountId,order){
 }
 async function submit(env,storage,s,ticket,auto=false){
  const {symbol,side,qty,limit,id,reason}=ticket;
+ if(s.lateWatch?.length)await scanLate(env,storage,s);
+ requireThat(!s.lateAlert?.length&&!s.lateWatchError,'Late order surveillance requires review.');
  requireThat(enabled(env)&&ticket.until>Date.now(),'Ticket expired or trading disabled.');
  const {a,p,q,positions,asset,close:snapClose}=await snapshot(env,symbol);
  requireThat(ticket.account===a.id,'Account changed.');
@@ -192,6 +194,31 @@ async function resolveMissing(read,expected,{operator=false}={}){
  if(operator&&expected.missingCount>=3)return {absent:true};
  return {waiting:true};
 }
+// Keep retired potentially dispatched IDs across sessions and restarts. Never
+// silently expire them or submit/cancel an order from this read-only watcher.
+function rememberAbsent(s,intent){
+ if(intent.phase==='prepared')return;
+ const watches=s.lateWatch??=[];
+ if(!watches.some(x=>x.ref===intent.ref))watches.push({ref:intent.ref,account:intent.account,symbol:intent.symbol,side:intent.side,qty:intent.qty,at:Date.now()});
+}
+async function scanLate(env,storage,s){
+ if(!s.lateWatch?.length)return;
+ try{
+  const a=await account(env);
+  const found=await Promise.all(s.lateWatch.map(async w=>{
+   requireThat(w.account===a.id,'Watched account changed.');
+   try{
+    const o=await api(env,'/v2/orders:by_client_order_id?client_order_id='+encodeURIComponent(w.ref));
+    requireThat(o?.client_order_id===w.ref&&uuid.test(o.id)&&o.symbol===w.symbol&&o.side===w.side&&Math.abs(+o.qty-+w.qty)<1e-9,'Late order identity unverified.');
+    logFill(storage.sql,a.id,o);return w.ref;
+   }catch(e){if(e instanceof ProviderError&&e.status===404)return null;throw e}
+  }));
+  s.lateWatchError=false;
+  const refs=found.filter(Boolean);
+  if(refs.length){s.lateAlert=[...new Set([...(s.lateAlert||[]),...refs])];s.stopped=true;s.ticket=null;if(s.auto&&!s.auto.bought)s.auto=null;}
+ }catch{s.lateWatchError=true}
+ await storage.put('desk',s);
+}
 async function reconcilePending(env,storage,s,operator=false){
  if(!s.pending)return 'No unresolved submission.';
  const a=await account(env),ref=s.pending;
@@ -202,6 +229,7 @@ async function reconcilePending(env,storage,s,operator=false){
  const result=await resolveMissing(path=>api(env,path),expected,{operator});
  if(result.waiting){s.pendingOrder=expected;await storage.put('desk',s);return 'Order not found yet. Submission remains locked; verify with Alpaca. No retry.'}
  if(result.absent){
+  rememberAbsent(s,expected);
   if(expected.phase==='rejected')logFill(storage.sql,a.id,{client_order_id:ref,symbol:expected.symbol,side:expected.side,status:'rejected',filled_qty:'0'});
   s.pending=null;s.pendingOrder=null;
   if(s.auto?.buyRef===ref&&!s.auto.entry)s.auto=null;
@@ -239,7 +267,7 @@ async function guardTick(obj,s,operatorRef=null){
   g.unverified=false;
   const msg=await protect(g,{
    account:()=>account(env),read:path=>api(env,path),current,save,
-   resolve:async expected=>{const result=await resolveMissing(path=>api(env,path),expected,{operator:operatorRef===expected.ref});if(result.absent&&expected.phase==='rejected')logFill(storage.sql,g.account,{client_order_id:expected.ref,symbol:expected.symbol,side:expected.side,status:'rejected',filled_qty:'0'});await save();return result},
+   resolve:async expected=>{const result=await resolveMissing(path=>api(env,path),expected,{operator:operatorRef===expected.ref});if(result.absent)rememberAbsent(s,expected);if(result.absent&&expected.phase==='rejected')logFill(storage.sql,g.account,{client_order_id:expected.ref,symbol:expected.symbol,side:expected.side,status:'rejected',filled_qty:'0'});await save();return result},
    post:body=>api(env,'/v2/orders',body),cancel:id=>api(env,'/v2/orders/'+id,null,'DELETE'),
    loss:a=>dayLoss(a)>=risk.dailyLossMax,
    watch:()=>{if(ctx.waitUntil&&!g.exit)ctx.waitUntil(stream(obj,g,current,wake))},
@@ -264,6 +292,7 @@ async function guardTick(obj,s,operatorRef=null){
  if(s.auto===g&&g.exit)disconnect(obj);
  await save();
  if(current())await schedule(g.marketClosed||g.awaitingBroker?60000:g.unverified?5000:g.exit&&!g.exitRef?2000:g.exitRef||!g.stopRef||g.stopState!=='new'?2000:12000);
+ else if(s.lateWatch?.length)await schedule(60000);
  return {};
 }
 async function run(obj,body,tick){
@@ -271,6 +300,7 @@ async function run(obj,body,tick){
  const s=await (obj.deskReady??=storage.get('desk').then(value=>value||{notes:[]}));
  const save=()=>storage.put('desk',s);
  const {action,symbol}=body;
+ if(tick&&s.lateWatch?.length&&!(s.auto?.guard&&s.auto.bought)){await scanLate(env,storage,s);await storage.setAlarm(Date.now()+60000)}
  if(action==='stop'){
   try{saveDip(storage.sql,s.auto)}catch{}
   s.stopped=true;s.ticket=null;
@@ -294,16 +324,16 @@ async function run(obj,body,tick){
  if(action==='releaseFlat'){
   requireThat(body.confirm===true&&body.account===env.ALPACA_PAPER_ACCOUNT_ID,'Confirm the dedicated account and flat-session release.');
   const a=await account(env),g=s.auto;
-  requireThat(g?.guard&&g.account===a.id&&!s.pending&&!g.awaitingBroker,'Resolve unknown submissions first.');
+  requireThat((g?.guard&&g.account===a.id||!g&&s.lateAlert?.length)&&!s.pending&&!g?.awaitingBroker,'Resolve unknown submissions first.');
   const [positions,open]=await Promise.all([api(env,'/v2/positions'),api(env,'/v2/orders?status=open&limit=500')]);
   requireThat(Array.isArray(positions)&&Array.isArray(open)&&!positions.length&&!open.length,'Account must be flat with no open orders.');
-  for(const ref of [g.buyRef,g.stopRef,g.exitRef].filter(Boolean)){
+  for(const ref of [g?.buyRef,g?.stopRef,g?.exitRef,...(s.lateAlert||[])].filter(Boolean)){
    const o=await api(env,'/v2/orders:by_client_order_id?client_order_id='+encodeURIComponent(ref));
-   requireThat(o.client_order_id===ref&&o.symbol===g.symbol&&['filled','canceled','expired','rejected'].includes(o.status),'An order is not terminal.');logFill(storage.sql,a.id,o);
+   requireThat(o.client_order_id===ref&&o.symbol===(s.lateWatch?.find(w=>w.ref===ref)?.symbol||g?.symbol)&&['filled','canceled','expired','rejected'].includes(o.status),'An order is not terminal.');logFill(storage.sql,a.id,o);
   }
   const [positionsAgain,openAgain]=await Promise.all([api(env,'/v2/positions'),api(env,'/v2/orders?status=open&limit=500')]);
   requireThat(Array.isArray(positionsAgain)&&Array.isArray(openAgain)&&!positionsAgain.length&&!openAgain.length,'Account changed during release.');
-  disconnect(obj);s.auto=null;s.stopped=true;s.ticket=null;s.notice='Operator released verified flat session. No order sent.';await save();return {message:s.notice};
+  disconnect(obj);s.auto=null;s.stopped=true;s.ticket=null;s.lateWatch=(s.lateWatch||[]).filter(w=>!(s.lateAlert||[]).includes(w.ref));s.lateAlert=[];s.notice='Operator released verified flat session. No order sent.';await save();return {message:s.notice};
  }
  if(action==='reconcile'){
   const operator=body.brokerConfirmedAbsent===true;
@@ -313,7 +343,7 @@ async function run(obj,body,tick){
    await guardTick(obj,s,operator?body.ref:null);return {message:s.notice};
   }
   if(operator)requireThat(typeof body.ref==='string'&&body.ref===s.pending,'Order reference changed. Refresh and verify the exact order.');
-  const message=await reconcilePending(env,storage,s,operator);return {message};
+  const message=await reconcilePending(env,storage,s,operator);if(s.lateWatch?.length)await storage.setAlarm(Date.now()+60000);return {message};
  }
  if(tick&&s.pending&&!(s.auto?.guard&&s.auto.bought)){
   try{s.notice=await reconcilePending(env,storage,s)}catch{s.notice='Unresolved submission · verify in Alpaca.'}
@@ -323,11 +353,11 @@ async function run(obj,body,tick){
   if(s.auto){disconnect(obj);s.notice=s.auto.bought?'Market session ended. Check positions and fills.':'Entry window ended.';s.auto=null;await save()}
   return {};
  }
- if(tick&&s.auto?.guard&&s.auto.bought)return guardTick(obj,s);
+ if(tick&&s.auto?.guard&&s.auto.bought){await guardTick(obj,s);if(s.lateWatch?.length)await scanLate(env,storage,s);return {}}
  if(tick&&s.auto?.budget===undefined){s.auto=null;s.notice='Previous session stopped by fractional upgrade. Review positions and start a new session.';await save();return {}}
  if(tick&&(!enabled(env)||s.pending)){s.auto=null;s.notice='Stopped. Check configuration and pending orders.';await save();return {}}
  if(action==='status'){
-  const meta={deskVersion:70,recoveryVersion:1,monitorVersion:1,monitor:monitoring(obj,s),guardVersion:1,fractionalVersion:1,risk,enabled:enabled(env),auto:active(s)?s.auto:null,notes:s.notes,pending:s.pending,notice:s.notice,retryExitEligible:!!(s.auto?.guard&&s.auto.entry>0&&s.auto.exit&&(s.auto.exitAttempts||0)>=3&&!s.pending&&!s.auto.awaitingBroker&&!s.auto.stopRef&&!s.auto.exitRef),recovery:s.auto?.awaitingBroker||s.pending?{ref:s.auto?.awaitingBroker?.ref||s.pending,checks:s.auto?.awaitingBroker?.missingCount||s.pendingOrder?.missingCount||0}:null};
+  const meta={deskVersion:70,recoveryVersion:1,monitorVersion:1,monitor:monitoring(obj,s),guardVersion:1,fractionalVersion:1,risk,enabled:enabled(env),auto:active(s)?s.auto:null,notes:s.notes,pending:s.pending,notice:s.notice,lateAlert:s.lateAlert||[],lateWatchCount:s.lateWatch?.length||0,lateWatchError:!!s.lateWatchError,retryExitEligible:!!(s.auto?.guard&&s.auto.entry>0&&s.auto.exit&&(s.auto.exitAttempts||0)>=3&&!s.pending&&!s.auto.awaitingBroker&&!s.auto.stopRef&&!s.auto.exitRef),recovery:s.auto?.awaitingBroker||s.pending?{ref:s.auto?.awaitingBroker?.ref||s.pending,checks:s.auto?.awaitingBroker?.missingCount||s.pendingOrder?.missingCount||0}:null};
   if(meta.auto?.guard){
    const g=s.auto;
    meta.protection={dip:g.dip,existing:!!g.existing,bought:g.bought,entry:g.entry,floor:g.floor,stop:g.unverified?'unverified':g.stopState,high:g.high,trail:g.trail,
@@ -348,7 +378,7 @@ async function run(obj,body,tick){
    const list=orders.map(o=>({symbol:o.symbol,side:o.side,qty:o.qty,filled:o.filled_qty,type:o.type,price:o.filled_avg_price||o.limit_price||o.stop_price,status:o.status,at:Date.parse(o.created_at),id:o.id,client_order_id:o.client_order_id}));
    let journalRealized=null;
    try{const rows=[...storage.sql.exec("SELECT count(pnl) n, sum(pnl) net FROM decisions WHERE account=? AND fillday=?",a.id,today())];if(rows.length)journalRealized={count:Number(rows[0].n),pnl:Number(rows[0].net??0)};}catch{}
-   return {...meta,accountAsOf:Date.now(),journalRealized,riskUsed:s.riskDay?.day===today()&&s.riskDay?.account===a.id?s.riskDay.attempted:0,lossUsed:Number.isFinite(+a.equity)&&Number.isFinite(+a.last_equity)?Math.max(0,+a.last_equity-+a.equity):null,equity:a.equity,cash:a.cash,power:a.buying_power,day:a.equity-a.last_equity,positions:positions.map(p=>({symbol:p.symbol,side:p.side,qty:p.qty,entry:p.avg_entry_price,last:p.current_price,pnl:p.unrealized_pl})),orders:list};
+   return {...meta,...(s.lateAlert?.length||s.lateWatchError?{warning:s.lateAlert?.length?'URGENT · Previously absent order appeared. Check Alpaca; new entries locked.':'Late-order surveillance unavailable; new entries locked.'}:{}),accountAsOf:Date.now(),journalRealized,riskUsed:s.riskDay?.day===today()&&s.riskDay?.account===a.id?s.riskDay.attempted:0,lossUsed:Number.isFinite(+a.equity)&&Number.isFinite(+a.last_equity)?Math.max(0,+a.last_equity-+a.equity):null,equity:a.equity,cash:a.cash,power:a.buying_power,day:a.equity-a.last_equity,positions:positions.map(p=>({symbol:p.symbol,side:p.side,qty:p.qty,entry:p.avg_entry_price,last:p.current_price,pnl:p.unrealized_pl})),orders:list};
   }catch(e){return {...meta,warning:safe(e)}}
  }
  if(action==='cancel'){
@@ -361,6 +391,7 @@ async function run(obj,body,tick){
   await api(env,'/v2/orders/'+body.id,null,'DELETE');return {message:'Cancel requested. Check order status.'};
  }
  requireThat(enabled(env)&&!s.pending,'Stock paper trading is locked or an order needs review.');
+ requireThat(!s.lateAlert?.length&&!s.lateWatchError,'Late order surveillance requires review.');
  if(tick){
   const auto=s.auto;
   const deadline=auto.manage&&auto.bought&&Date.now()>=auto.until;
