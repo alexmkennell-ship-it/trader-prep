@@ -141,3 +141,24 @@ a,summary{color:var(--tp-accent)}
 .text-link{display:inline-block;padding:8px 0;text-decoration:underline;text-underline-offset:3px}
 @media(min-width:760px){.grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#monitorPanel .monitor-grid{grid-template-columns:repeat(4,minmax(0,1fr))}#guardMonitor,#realizedPnl{grid-column:span 2}}
 @media(max-width:390px){body{padding-inline:10px}section{padding:12px}.page-heading h1{font-size:25px}#monitorPanel .monitor-grid p{padding:8px}#deskBuild{font-size:10px}}
+
+/* V72 review polish */
+#globalSafety #stop{min-height:44px}
+#priorityCards{display:grid;gap:10px}
+#priorityCards section{margin:0}
+#priorityCards.has-exposure{margin:0 0 12px}
+#desk{display:flex;flex-direction:column}
+#desk:not(:has(.has-exposure)) #balance{order:-1}
+#priorityCards:not(.has-exposure){margin:0 0 12px}
+#priorityCards section:has(#positions){padding-block:12px}
+#priorityCards .item{margin-top:5px;padding-top:6px}
+#guardText{font-size:13px;line-height:1.45;margin:6px 0}
+#protection details{margin:8px 0 0}
+#recoveryPanel{margin:8px 0 2px}
+#recoveryPanel summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
+#recoveryPanel summary::before{content:'▸';margin-right:8px}
+#recoveryPanel[open] summary::before{content:'▾'}
+#monitorPanel #engineHeartbeat{margin:4px 0}
+#monitorPanel .monitor-grid{margin:12px 0}
+#globalSafety .bar{position:relative}
+@media(min-width:760px){#priorityCards.has-exposure{grid-template-columns:1fr 1fr}}
