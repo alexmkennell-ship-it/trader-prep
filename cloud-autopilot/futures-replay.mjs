@@ -1,0 +1,82 @@
+"use strict";
+export function futuresReplay(input,settings={}) {
+ const specs={MES:{tick:.25,multiplier:5},MNQ:{tick:.25,multiplier:2},MYM:{tick:1,multiplier:.5},M2K:{tick:.1,multiplier:5}};
+ const {capital=500,margin=250,commission=1,slipTicks=1,stopTicks=12,targetTicks=24,maxDailyLoss=50,maxTrades=3,fast=5,slow=15}=settings;
+ const spec=specs[input?.product];
+ if(!spec||!["databento","synthetic"].includes(input?.source))throw Error("Select a supported product and source");
+ if(![capital,margin,commission,slipTicks,stopTicks,targetTicks,maxDailyLoss,maxTrades,fast,slow].every(Number.isFinite)||capital<=0||margin<=0||commission<0||!Number.isInteger(slipTicks)||slipTicks<0||!Number.isInteger(stopTicks)||stopTicks<1||!Number.isInteger(targetTicks)||targetTicks<1||maxDailyLoss<=0||!Number.isInteger(maxTrades)||maxTrades<1||!Number.isInteger(fast)||!Number.isInteger(slow)||fast<1||slow<=fast||slow>100)throw Error("Invalid replay settings");
+ const {tick,multiplier}=spec;
+ if(!Array.isArray(input.bars)||input.bars.length<=slow+1||input.bars.length>1440)throw Error("Use one contiguous session of 17–1,440 minute bars (enough for lookback)");
+ if(input.bars[0]?.synthetic||input.bars.at(-1)?.synthetic)throw Error('Replay must start and end on observed bars');
+ const id=input.bars[0]?.instrumentId;
+ if(!Number.isInteger(id))throw Error("Instrument ID is required");
+ let prevTime=null;
+ const bars=input.bars.map((b,i)=>{
+  const time=typeof b.time==="string"&&b.time.endsWith("Z")?Date.parse(b.time):NaN;
+  if(!Number.isFinite(time)||time%60000!==0||(prevTime!==null&&time-prevTime!==60000))throw Error("Missing or unordered minute bars at row "+(i+1)+". Use a contiguous window.");
+  prevTime=time;
+  if(b.instrumentId!==id)throw Error("Contract rollover or multiple instruments detected; use one contract");
+  if(![b.open,b.high,b.low,b.close,b.volume].every(Number.isFinite)||b.low<=0||b.high<Math.max(b.open,b.close)||b.low>Math.min(b.open,b.close)||b.volume<0||(!b.synthetic&&b.volume===0)||(b.synthetic&&(b.volume!==0||b.open!==b.high||b.open!==b.low||b.open!==b.close)))throw Error("Invalid OHLCV row "+(i+1));
+  for(const p of [b.open,b.high,b.low,b.close])if(Math.abs(p/tick-Math.round(p/tick))>1e-5)throw Error("Price off tick grid at row "+(i+1));
+  return {...b,open:Math.round(b.open/tick),high:Math.round(b.high/tick),low:Math.round(b.low/tick),close:Math.round(b.close/tick)};
+ });
+ let cash=capital,peak=capital,drawdown=0,pos=null,pending=0,entryDisabled=false;
+ const trades=[],equity=[],decisions=[];
+ const tickValue=tick*multiplier;
+ const mark=ticks=>cash+(pos?(ticks-pos.entry)*pos.side*tickValue-commission:0);
+ const observe=value=>{peak=Math.max(peak,value);drawdown=Math.max(drawdown,peak-value);if(capital-value>=maxDailyLoss||value<0)entryDisabled=true;};
+ function close(b,ticks,reason){
+  const p=pos,fill=ticks-p.side*slipTicks,pnl=(fill-p.entry)*p.side*tickValue-commission*2;
+  cash+=(fill-p.entry)*p.side*tickValue-commission;
+  trades.push({side:p.side===1?"long":"short",entryTime:p.time,exitBar:b.time,entryPrice:p.entry*tick,exitPrice:fill*tick,pnl,fees:commission*2,reason,maxAdverseDollars:p.adverse});
+  pos=null;observe(cash);
+ }
+ const mean=(i,n)=>bars.slice(i-n+1,i+1).reduce((s,b)=>s+b.close,0)/n;
+ for(let i=0;i<bars.length;i++){
+  const b=bars[i],last=i===bars.length-1;
+  if(b.synthetic){pending=0;equity.push({time:b.time,value:mark(b.close),synthetic:true});continue;}
+  observe(mark(b.open));
+  if(pending&&!pos&&!entryDisabled&&!last&&trades.length<maxTrades&&cash>=margin+commission){
+   pos={side:pending,entry:b.open+pending*slipTicks,time:b.time,adverse:0};cash-=commission;
+   decisions.push({time:b.time,action:"entry",side:pending===1?"long":"short"});
+  }
+  pending=0;
+  if(pos){
+   const p=pos,stop=p.entry-p.side*stopTicks,target=p.entry+p.side*targetTicks;
+   // Loss threshold is evaluated at the adverse end of the minute; the stop and target are
+   // evaluated with stop-first ambiguity. The adverse mark is clipped to the chosen stop fill
+   // except when an opening gap passes the stop. No claim of true intrabar path.
+   const adverse=p.side===1?b.low:b.high;
+   const gapStop=p.side===1?b.open<=stop:b.open>=stop;
+   const stopHit=p.side===1?b.low<=stop:b.high>=stop;
+   const targetHit=p.side===1?b.high>=target:b.low<=target;
+   const adverseMark=gapStop?b.open:stopHit?stop:adverse;
+   p.adverse=Math.max(p.adverse,Math.max(0,-(adverseMark-p.entry)*p.side*tickValue+2*commission));
+   observe(mark(adverseMark));
+   if(gapStop)close(b,b.open,"gap through stop");
+   else if(stopHit)close(b,stop,targetHit?"stop first (ambiguous bar)":"stop");
+   else if(targetHit)close(b,target,"target");
+   else if(entryDisabled)close(b,b.close,"loss threshold (bar close)");
+   else if(last)close(b,b.close,"end of replay");
+  }
+  const value=mark(b.close);observe(value);equity.push({time:b.time,value});
+  if(!pos&&!last&&!entryDisabled&&i>=slow&&trades.length<maxTrades&&!bars.slice(i-slow,i+1).some(b=>b.synthetic)){
+   const a=mean(i,fast)-mean(i,slow),p=mean(i-1,fast)-mean(i-1,slow);
+   if(p<=0&&a>0)pending=1;else if(p>=0&&a<0)pending=-1;
+   if(pending)decisions.push({time:b.time,action:"signal after close",side:pending===1?"long":"short"});
+  }
+ }
+ return {source:input.source,syntheticMinutes:bars.filter(b=>b.synthetic).length,product:input.product,instrumentId:id,capital,assumedMargin:margin,endingEquity:cash,netPnl:cash-capital,fees:trades.reduce((s,t)=>s+t.fees,0),maxDrawdown:drawdown,winRate:trades.length?trades.filter(t=>t.pnl>0).length/trades.length:null,entryDisabled,trades,equity,decisions,baselinePnl:0,settings:{capital,margin,commission,slipTicks,stopTicks,targetTicks,maxDailyLoss,maxTrades,fast,slow}};
+}
+export function syntheticFutures(product="MES"){
+ const ticks={MES:.25,MNQ:.25,MYM:1,M2K:.1};if(!ticks[product])throw Error("Unknown product");
+ const tick=ticks[product],base=product==="MES"?7000:product==="MNQ"?24000:product==="MYM"?45000:2000;
+ const bars=[];let last=Math.round(base/tick);
+ for(let i=0;i<120;i++){
+  const step=i<20?-2:i<45?3:i<70?-3:i<95?2:-2;
+  const open=last,close=open+step;last=close;
+  bars.push({time:new Date(Date.UTC(2026,0,5,14,30+i)).toISOString(),instrumentId:1,open:open*tick,high:(Math.max(open,close)+1)*tick,low:(Math.min(open,close)-1)*tick,close:close*tick,volume:100});
+ }
+ return {source:"synthetic",product,bars};
+}
+
