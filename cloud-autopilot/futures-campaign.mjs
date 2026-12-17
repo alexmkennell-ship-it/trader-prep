@@ -1,5 +1,5 @@
 import {futuresReplay,compareFutures} from './futures-replay.mjs';
-import {strategies,strategyRevision} from './futures-rules.mjs';
+import {strategies,legacyStrategies,strategyRevision} from './futures-rules.mjs';
 export const campaignVersion=1,modelRevision='v75-model1-r'+strategyRevision;
 export const campaignActions=['futuresRuns','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresRunSkip'];
 const DAY=86400000,MAX_RUNS=12;
@@ -70,13 +70,15 @@ function metrics(days,id,start){
  return {start,end:equity,netPnl:equity-start,returnPct:start>0?100*(equity-start)/start:null,maxDrawdown:dd,trades:n,winRate:n?wins/n:null,profitFactor:negative?positive/negative:null,noLosses:negative===0&&positive>0,expectancy:n?(positive-negative)/n:null,maxConsecutiveLosses:maxStreak,fees,daily};
 }
 export function reportRun(r){
- const portfolios=strategies.map(meta=>{
+ const list=r.modelRevision==='v75-model1-r1'?legacyStrategies:r.modelRevision===modelRevision?strategies:null;
+ check(list,'Unknown saved strategy revision.');
+ const portfolios=list.map(meta=>{
   const research=metrics(r.sessions.filter(s=>s.phase==='research'),meta.id,500);
   const validation=metrics(r.sessions.filter(s=>s.phase==='validation'),meta.id,research.end);
   return {id:meta.id,name:meta.id==='adaptive'?'SMA + ATR stops':meta.name,overall:metrics(r.sessions,meta.id,500),research,validation};
  });
  const {sessions,...rest}=r;
- return {...rest,sessions:sessions.map(({results,...s})=>s),portfolios,next:nextSession(r)};
+ return {...rest,editable:r.modelRevision===modelRevision,sessions:sessions.map(({results,...s})=>s),portfolios,next:nextSession(r)};
 }
 export function completeSession(r,i,input,estimate,missingEdges){
  check(r.modelRevision===modelRevision&&i===nextSession(r)&&r.sessions[i].state==='reserved','Saved run/session changed.');
