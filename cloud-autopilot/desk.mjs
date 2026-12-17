@@ -202,6 +202,7 @@ async function reconcilePending(env,storage,s,operator=false){
  const result=await resolveMissing(path=>api(env,path),expected,{operator});
  if(result.waiting){s.pendingOrder=expected;await storage.put('desk',s);return 'Order not found yet. Submission remains locked; verify with Alpaca. No retry.'}
  if(result.absent){
+  if(expected.phase==='rejected')logFill(storage.sql,a.id,{client_order_id:ref,symbol:expected.symbol,side:expected.side,status:'rejected',filled_qty:'0'});
   s.pending=null;s.pendingOrder=null;
   if(s.auto?.buyRef===ref&&!s.auto.entry)s.auto=null;
   s.stopped=true;s.ticket=null;
@@ -221,7 +222,7 @@ function monitoring(obj,s){
  lastQuote:g?.guard&&Number.isFinite(g.stamp)?g.stamp:null,stream:!!obj.feed?.live&&now-obj.feed.last<15000,
  protection:g?.guard?{stop:g.unverified?'unverified':g.stopState||null,floor:g.floor??null,trail:g.trail??null,high:g.high??null,dip:g.dip??null,bid:g.bid??null,entry:g.entry??null,exit:g.exit??null}:null};
 }
-async function guardTick(obj,s,operator=false){
+async function guardTick(obj,s,operatorRef=null){
  const {env,ctx}=obj,storage=ctx.storage,g=s.auto;
  if(!g.entry&&s.pendingOrder?.ref===g.buyRef)g.buyIntent=s.pendingOrder;
  const current=()=>s.auto===g&&enabled(env)&&env.ALPACA_PAPER_ACCOUNT_ID===g.account;
@@ -238,7 +239,7 @@ async function guardTick(obj,s,operator=false){
   g.unverified=false;
   const msg=await protect(g,{
    account:()=>account(env),read:path=>api(env,path),current,save,
-   resolve:async expected=>{const result=await resolveMissing(path=>api(env,path),expected,{operator});await save();return result},
+   resolve:async expected=>{const result=await resolveMissing(path=>api(env,path),expected,{operator:operatorRef===expected.ref});await save();return result},
    post:body=>api(env,'/v2/orders',body),cancel:id=>api(env,'/v2/orders/'+id,null,'DELETE'),
    loss:a=>dayLoss(a)>=risk.dailyLossMax,
    watch:()=>{if(ctx.waitUntil&&!g.exit)ctx.waitUntil(stream(obj,g,current,wake))},
@@ -284,8 +285,8 @@ async function run(obj,body,tick){
   const operator=body.brokerConfirmedAbsent===true;
   if(operator)requireThat(body.confirm===true&&body.account===env.ALPACA_PAPER_ACCOUNT_ID,'Confirm the account and broker finding.');
   if(s.auto?.guard&&s.auto.bought){
-   if(operator)requireThat(typeof body.ref==='string'&&body.ref===(s.auto.exitRef||s.auto.stopRef||s.auto.buyRef),'Order reference changed. Refresh and verify the exact order.');
-   await guardTick(obj,s,operator);return {message:s.notice};
+   if(operator)requireThat(typeof body.ref==='string'&&body.ref===s.auto.awaitingBroker?.ref,'Order reference changed. Refresh and verify the exact order.');
+   await guardTick(obj,s,operator?body.ref:null);return {message:s.notice};
   }
   if(operator)requireThat(typeof body.ref==='string'&&body.ref===s.pending,'Order reference changed. Refresh and verify the exact order.');
   const message=await reconcilePending(env,storage,s,operator);return {message};
