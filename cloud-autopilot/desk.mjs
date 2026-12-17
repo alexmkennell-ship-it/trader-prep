@@ -173,7 +173,7 @@ async function missingEvidence(read,expected){
  if(found)return {order:found};
  const p=positions.find(p=>p.symbol===expected.symbol);
  const qty=p?Number(p.qty):0;
- return {absent:!open.length&&Number.isFinite(expected.beforeQty)&&Math.abs(qty-expected.beforeQty)<1e-9&&(!p||p.side==='long')};
+ return {absent:!open.length&&Number.isFinite(expected.beforeQty)&&Math.abs(qty-expected.beforeQty)<1e-9&&(!p||p.side==='long'),flat:!open.length&&!positions.length};
 }
 async function resolveMissing(read,expected,{operator=false}={}){
  let order;
@@ -182,9 +182,9 @@ async function resolveMissing(read,expected,{operator=false}={}){
  if(order)return {order};
  const result=await missingEvidence(read,expected);
  if(result.order)return result;
- if(!result.absent){expected.missingCount=0;expected.lastMissingAt=0;return {waiting:true}}
+ if(!result.absent&&!result.flat){expected.missingCount=0;expected.lastMissingAt=0;return {waiting:true}}
  const now=Date.now();
- if(expected.phase==='prepared'||expected.phase==='rejected')return {absent:true};
+ if(result.absent&&(expected.phase==='prepared'||expected.phase==='rejected'))return {absent:true};
  // True timeouts cannot be safely declared absent solely from API snapshots.
  if(now-expected.at>=60000&&now-(expected.lastMissingAt||0)>=15000){
   expected.missingCount=(expected.missingCount||0)+1;expected.lastMissingAt=now;
@@ -239,7 +239,7 @@ async function guardTick(obj,s,operatorRef=null){
   g.unverified=false;
   const msg=await protect(g,{
    account:()=>account(env),read:path=>api(env,path),current,save,
-   resolve:async expected=>{const result=await resolveMissing(path=>api(env,path),expected,{operator:operatorRef===expected.ref});await save();return result},
+   resolve:async expected=>{const result=await resolveMissing(path=>api(env,path),expected,{operator:operatorRef===expected.ref});if(result.absent&&expected.phase==='rejected')logFill(storage.sql,g.account,{client_order_id:expected.ref,symbol:expected.symbol,side:expected.side,status:'rejected',filled_qty:'0'});await save();return result},
    post:body=>api(env,'/v2/orders',body),cancel:id=>api(env,'/v2/orders/'+id,null,'DELETE'),
    loss:a=>dayLoss(a)>=risk.dailyLossMax,
    watch:()=>{if(ctx.waitUntil&&!g.exit)ctx.waitUntil(stream(obj,g,current,wake))},
@@ -280,6 +280,20 @@ async function run(obj,body,tick){
   }
   disconnect(obj);s.auto=null;s.notice='New entries stopped. Manual and legacy orders require review.';await save();
   return {message:s.notice};
+ }
+ if(action==='releaseFlat'){
+  requireThat(body.confirm===true&&body.account===env.ALPACA_PAPER_ACCOUNT_ID,'Confirm the dedicated account and flat-session release.');
+  const a=await account(env),g=s.auto;
+  requireThat(g?.guard&&g.account===a.id&&!s.pending&&!g.awaitingBroker,'Resolve unknown submissions first.');
+  const [positions,open]=await Promise.all([api(env,'/v2/positions'),api(env,'/v2/orders?status=open&limit=500')]);
+  requireThat(Array.isArray(positions)&&Array.isArray(open)&&!positions.length&&!open.length,'Account must be flat with no open orders.');
+  for(const ref of [g.buyRef,g.stopRef,g.exitRef].filter(Boolean)){
+   const o=await api(env,'/v2/orders:by_client_order_id?client_order_id='+encodeURIComponent(ref));
+   requireThat(o.client_order_id===ref&&o.symbol===g.symbol&&['filled','canceled','expired','rejected'].includes(o.status),'An order is not terminal.');logFill(storage.sql,a.id,o);
+  }
+  const [positionsAgain,openAgain]=await Promise.all([api(env,'/v2/positions'),api(env,'/v2/orders?status=open&limit=500')]);
+  requireThat(Array.isArray(positionsAgain)&&Array.isArray(openAgain)&&!positionsAgain.length&&!openAgain.length,'Account changed during release.');
+  disconnect(obj);s.auto=null;s.stopped=true;s.ticket=null;s.notice='Operator released verified flat session. No order sent.';await save();return {message:s.notice};
  }
  if(action==='reconcile'){
   const operator=body.brokerConfirmedAbsent===true;
