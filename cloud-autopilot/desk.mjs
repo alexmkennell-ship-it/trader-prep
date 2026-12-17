@@ -204,7 +204,7 @@ async function run(obj,body,tick){
  if(tick&&s.auto?.budget===undefined){s.auto=null;s.notice='Previous session stopped by fractional upgrade. Review positions and start a new session.';await save();return {}}
  if(tick&&(!enabled(env)||s.pending)){s.auto=null;s.notice='Stopped. Check configuration and pending orders.';await save();return {}}
  if(action==='status'){
-  const meta={guardVersion:1,fractionalVersion:1,risk,enabled:enabled(env),auto:active(s)?s.auto:null,notes:s.notes,pending:s.pending,notice:s.notice};
+  const meta={deskVersion:69,guardVersion:1,fractionalVersion:1,risk,enabled:enabled(env),auto:active(s)?s.auto:null,notes:s.notes,pending:s.pending,notice:s.notice};
   if(meta.auto?.guard){
    const g=s.auto;
    meta.protection={dip:g.dip,existing:!!g.existing,bought:g.bought,entry:g.entry,floor:g.floor,stop:g.unverified?'unverified':g.stopState,high:g.high,trail:g.trail,
@@ -217,7 +217,11 @@ async function run(obj,body,tick){
    meta.accountIdStatus=!env.ALPACA_PAPER_ACCOUNT_ID?'missing':env.ALPACA_PAPER_ACCOUNT_ID===a.id?'matched':'mismatch';
    if(meta.accountIdStatus==='mismatch')return {fractionalVersion:1,risk,enabled:false,paperAccountId:a.id,accountIdStatus:'mismatch',warning:'Paper account mismatch. Copy the authenticated UUID below into Cloudflare.'};
    requireThat(a.status==='ACTIVE'&&!a.trading_blocked&&!a.account_blocked,'Paper account unavailable.');
-   const [positions,orders]=await Promise.all([api(env,'/v2/positions'),api(env,'/v2/orders?status=all&limit=50')]);
+   const [positions,orders,clock]=await Promise.all([api(env,'/v2/positions'),api(env,'/v2/orders?status=all&limit=50'),api(env,'/v2/clock').catch(()=>null)]);
+   if(typeof clock?.is_open==='boolean'){
+    const at=Date.parse(clock.timestamp),next=Date.parse(clock.is_open?clock.next_close:clock.next_open);
+    if(Number.isFinite(at)&&Number.isFinite(next)&&next>at&&Math.abs(Date.now()-at)<45000)meta.market={open:clock.is_open,at,next};
+   }
    for(const o of orders)logFill(storage.sql,a.id,o);
    const list=orders.map(o=>({symbol:o.symbol,side:o.side,qty:o.qty,filled:o.filled_qty,type:o.type,price:o.filled_avg_price||o.limit_price||o.stop_price,status:o.status,at:Date.parse(o.created_at),id:o.id,client_order_id:o.client_order_id}));
    if(s.pending&&list.some(o=>o.client_order_id===s.pending)){s.pending=null;meta.pending=null;await save()}

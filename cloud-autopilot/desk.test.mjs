@@ -33,7 +33,7 @@ function setup(){
   const now=new Date(Date.now()-data.age).toISOString();
   const results={
    '/v2/account':{status:'ACTIVE',id:'12345678-1234-1234-1234-123456789abc',cash:2000,buying_power:2000,equity:data.equity,last_equity:data.lastEquity},
-   '/v2/clock':{is_open:true,next_close:new Date(Date.now()+3600000)},
+   '/v2/clock':data.clock??{timestamp:new Date(),is_open:true,next_close:new Date(Date.now()+3600000)},
    '/v2/assets/ABC':{symbol:'ABC',class:'us_equity',status:'active',tradable:true,fractionable:data.fractionable},
    '/v2/stocks/ABC/quotes/latest':{quote:{ap:data.price,bp:data.price-.01,t:now}},
    '/v2/orders':data.orders,'/v2/positions':data.positions,
@@ -233,4 +233,13 @@ test('existing position is detected read-only until confirmed and never generate
  assert.equal(calls.length,0);await send('protectExisting',x);
  assert.deepEqual(calls.map(o=>o.side),['sell']);assert.equal(calls[0].type,'stop');
  assert.ok((await send('status')).protection.existing);
+});
+test('paper status uses Alpaca clock and discards stale readings without hiding positions',async()=>{
+ const {send,data}=setup();
+ const r=await send('status');assert.equal(r.market.open,true);assert.equal(r.deskVersion,69);
+ const next=Date.now()+900000;
+ data.clock={timestamp:new Date(),is_open:false,next_open:new Date(next)};
+ const closed=await send('status');assert.equal(closed.market.open,false);assert.equal(closed.market.next,next);
+ data.clock.timestamp=new Date(Date.now()-60000);
+ const stale=await send('status');assert.equal(stale.market,undefined);assert.deepEqual(stale.positions,[]);
 });
