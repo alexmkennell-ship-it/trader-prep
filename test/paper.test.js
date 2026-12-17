@@ -56,3 +56,5 @@ test('Alpaca session label expires at the boundary or after a missed refresh',()
  assert.equal(state({...m,next:90000},50000),'unknown');
  assert.equal(state(null,2000),'unknown');
 });
+
+test('monitor displays distinct snapshot and price timestamps',()=>{const html=fs.readFileSync('paper.html','utf8'),js=fs.readFileSync('paper.js','utf8');for(const id of ['engineHeartbeat','engineTick','guardCheck','quoteAge','accountAge','openPnl','realizedPnl'])assert.ok(html.includes('id="'+id+'"'));assert.match(js,/if\(result.partial\)/);assert.match(js,/journal-tracked realized gross/);});
