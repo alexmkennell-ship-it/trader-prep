@@ -36,3 +36,17 @@ test('reject routine closures and handle Central daylight saving time',()=>{
  assert.throws(()=>check('2026-12-13T14:30:00.000Z','2026-12-13T16:30:00.000Z'),/weekday/);
  assert.throws(()=>check('2026-12-14T20:30:00.000Z','2026-12-14T22:30:00.000Z'),/weekday/);
 });
+
+test('VWAP bounce retests the prior known level, rejects crossover-only candles, and mirrors shorts',()=>{
+ const bars=Array.from({length:20},(_,i)=>({open:100+i,high:101+i,low:99+i,close:100+i,volume:100}));
+ bars.push({open:112,high:117,low:109,close:116,volume:100});
+ assert.deepEqual(ruleFor('vwapBounce',bars)(20),{side:1,stopTicks:12,targetTicks:24});
+ const mirrored=bars.map(b=>({...b,open:300-b.open,close:300-b.close,high:300-b.low,low:300-b.high}));
+ assert.deepEqual(ruleFor('vwapBounce',mirrored)(20),{side:-1,stopTicks:12,targetTicks:24});
+ assert.equal(ruleFor('vwapBounce',bars.map((b,i)=>i===20?{...b,low:112}:b))(20),null);
+ assert.equal(ruleFor('vwapBounce',bars.map((b,i)=>i===20?{...b,low:100}:b))(20),null);
+ assert.equal(ruleFor('vwapBounce',bars.map((b,i)=>i===18?{...b,synthetic:true}:b))(20),null);
+ assert.throws(()=>ruleFor('breakout',bars),/Unsupported/);
+ assert.ok(compareFutures(syntheticFutures()).portfolios.some(p=>p.id==='vwapBounce'));
+ assert.ok(!compareFutures(syntheticFutures()).portfolios.some(p=>p.id==='breakout'));
+});
