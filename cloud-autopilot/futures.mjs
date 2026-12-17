@@ -1,10 +1,11 @@
 // Historical-data only. No brokerage API, trading credentials, scheduled downloads or automatic retries.
 import {compareFutures} from './futures-replay.mjs';
-import {strategyRevision} from './futures-rules.mjs';
+import {strategyRevision,normalizeTickSettings,defaultTickSettings} from './futures-rules.mjs';
 import {campaignVersion,campaignActions,campaignManage,loadRun,saveRun,nextSession,reportRun,completeSession,modelRevision} from './futures-campaign.mjs';
 const products=['MES','MNQ','MYM','M2K'],minute=60000;
 export const limits=Object.freeze({maxEstimatedPerRun:.10,maxEstimatedPerDay:.50,maxDownloadsPerDay:100,maxMinutes:360,quoteLifetimeMs:120000});
 class LabError extends Error {}
+function tickConfig(value){try{return normalizeTickSettings(value)}catch(e){throw new LabError(e.message)}}
 const need=(condition,message)=>{if(!condition)throw new LabError(message)};
 const day=()=>new Date().toISOString().slice(0,10);
 const queryTime=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\.000Z$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString()===s?Date.parse(s):NaN;
@@ -81,7 +82,7 @@ export async function futuresLab(obj,body){
   const env=obj.env;
   const state=await storage.get('futuresBudget')||{};
   if(state.day!==day()){state.day=day();state.estimated=0;state.downloads=0;state.ticket=null}
-  if(body.action==='futuresStatus')return {futuresVersion:1,comparisonVersion:1,strategyRevision,campaignVersion,configured:!!env.DATABENTO_API_KEY,limits,estimatedReserved:state.estimated,downloads:state.downloads};
+  if(body.action==='futuresStatus')return {futuresVersion:1,comparisonVersion:1,strategyRevision,campaignVersion,configured:!!env.DATABENTO_API_KEY,defaultTickSettings,limits,estimatedReserved:state.estimated,downloads:state.downloads};
   if(['futuresRunCreate','futuresRunQuote','futuresQuote','futuresBatchQuote','futuresBatchStep'].includes(body.action))need(body.strategyRevision===strategyRevision,'Refresh TraderPrep to the current strategy revision before creating or quoting a new run.');
   if(campaignActions.includes(body.action)&&body.action!=='futuresRunQuote'){
    try{return await campaignManage(storage,body)}catch(e){throw new LabError(e.message)}
@@ -108,26 +109,26 @@ export async function futuresLab(obj,body){
    }
    const total=items.reduce((n,x)=>n+x.cost,0);
    need(state.day===day()&&state.estimated+total<=limits.maxEstimatedPerDay,'Batch exceeds remaining daily estimated spending or UTC day changed.');
-   const batch={id:crypto.randomUUID(),strategyRevision,runId:run.id,items,total,expires:Date.now()+15*60000,offset:0};
+   const batch={id:crypto.randomUUID(),strategyRevision,runId:run.id,tickSettings:tickConfig(run.tickSettings),items,total,expires:Date.now()+15*60000,offset:0};
    state.ticket=batch;await storage.put('futuresBudget',state);
    return {campaignVersion,comparisonVersion:1,strategyRevision,batch,estimatedReserved:state.estimated,downloads:state.downloads,limits};
   }
   if(body.action==='futuresQuote'||body.action==='futuresRunQuote'){
-   let campaign=null,spec;
+   let campaign=null,spec,tickSettings;
    if(body.action==='futuresRunQuote'){
     let run;try{run=await loadRun(storage,body.runId)}catch(e){throw new LabError(e.message)}
     const i=nextSession(run),session=run.sessions[i];
     need(run.modelRevision===modelRevision&&session&&session.date===body.date&&['pending','failed','reserved'].includes(session.state),'Run changed, complete or from an earlier model revision.');
     need(session.state==='pending'||body.retry===true,'Previous download may have been billed. Explicitly acknowledge retry or mark unavailable.');
     spec=requestSpec({product:run.product,start:session.start,end:session.end});
-    campaign={runId:run.id,index:i,date:session.date,state:session.state};
-   }else spec=requestSpec(body);
+    campaign={runId:run.id,index:i,date:session.date,state:session.state};tickSettings=tickConfig(run.tickSettings);
+   }else {spec=requestSpec(body);tickSettings=tickConfig(body.tickSettings);}
    need(Date.now()-(state.lastQuote||0)>=5000,'Wait five seconds before requesting another estimate.');
    state.lastQuote=Date.now();state.ticket=null;await storage.put('futuresBudget',state);
    need(state.downloads<limits.maxDownloadsPerDay,'Daily download limit reached. Resets at midnight UTC.');
    const cost=await estimate(env,spec);
    need(cost<=limits.maxEstimatedPerRun&&state.estimated+cost<=limits.maxEstimatedPerDay&&state.downloads<limits.maxDownloadsPerDay,'Estimate exceeds the lab spending or download limit.');
-   state.ticket={id:crypto.randomUUID(),strategyRevision,spec,cost,expires:Date.now()+limits.quoteLifetimeMs,...(campaign?{campaign}:{})};
+   state.ticket={id:crypto.randomUUID(),strategyRevision,spec,tickSettings,cost,expires:Date.now()+limits.quoteLifetimeMs,...(campaign?{campaign}:{})};
    await storage.put('futuresBudget',state);
    return {futuresVersion:1,comparisonVersion:1,strategyRevision,campaignVersion,quote:state.ticket,estimatedReserved:state.estimated,downloads:state.downloads,limits};
   }
@@ -135,11 +136,12 @@ export async function futuresLab(obj,body){
   if(batch){
    need(Array.isArray(batch.items)&&batch.runId===body.runId&&body.index===batch.offset,'Batch changed. Get a new estimate.');
   }else need(body.action==='futuresReplay'&&!ticket?.items,'Use the approved batch action or request a new estimate.');
-  const t=batch?{...batch.items[batch.offset],id:batch.id,expires:batch.expires,strategyRevision:batch.strategyRevision}:ticket;
+  const t=batch?{...batch.items[batch.offset],id:batch.id,expires:batch.expires,strategyRevision:batch.strategyRevision,tickSettings:batch.tickSettings}:ticket;
   need(body.confirm===true&&typeof body.id==='string'&&t?.id===body.id&&Date.now()<t.expires,'Get a fresh estimate and explicitly confirm the download.');
   need(t.strategyRevision===strategyRevision,'Strategy revision changed. Request a fresh estimate.');
+  const tickSettings=tickConfig(t.tickSettings);
   let run=null,index=-1;
-  if(t.campaign){try{run=await loadRun(storage,t.campaign.runId)}catch(e){throw new LabError(e.message)}index=t.campaign.index;const session=run.sessions[index];need(run.modelRevision===modelRevision&&nextSession(run)===index&&session?.state===t.campaign.state&&session.date===t.campaign.date,'Saved run changed; request a new estimate.')}
+  if(t.campaign){try{run=await loadRun(storage,t.campaign.runId)}catch(e){throw new LabError(e.message)}index=t.campaign.index;const session=run.sessions[index];need(run.modelRevision===modelRevision&&nextSession(run)===index&&session?.state===t.campaign.state&&session.date===t.campaign.date&&JSON.stringify(tickConfig(run.tickSettings))===JSON.stringify(tickSettings),'Saved run changed; request a new estimate.')}
   const cost=await estimate(env,t.spec);
   need(Date.now()<t.expires&&state.day===day(),'Quote expired or UTC day changed. Request a new estimate.');
   need(cost<=t.cost&&cost<=limits.maxEstimatedPerRun&&state.estimated+t.cost<=limits.maxEstimatedPerDay&&state.downloads<limits.maxDownloadsPerDay,'Estimate changed or budget exhausted. Request a new estimate.');
@@ -154,10 +156,10 @@ export async function futuresLab(obj,body){
    // Reissue only the next offset after a fully saved result; an interrupted request loses approval, never repeats a paid download.
    if(batch&&batch.offset+1<batch.items.length&&state.day===day()&&Date.now()<batch.expires){state.ticket={...batch,offset:batch.offset+1};await storage.put('futuresBudget',state)}
    return {futuresVersion:1,comparisonVersion:1,strategyRevision,campaignVersion,run:reportRun(run),batchNext:state.ticket?.items?state.ticket.offset:null,estimatedReserved:state.estimated,downloads:state.downloads,limits};}
-  let comparison;try{comparison=compareFutures(input)}catch(e){throw new LabError('Data rejected by the replay validator. The download may still be billed.')}
+  let comparison;try{comparison=compareFutures(input,500,tickSettings)}catch(e){throw new LabError('Data rejected by the replay validator. The download may still be billed.')}
   // No raw provider data stored or sent to the client. Private derived simulation only.
   const summary=comparison.portfolios[0];
-  return {futuresVersion:1,comparisonVersion:1,strategyRevision,spec:t.spec,estimate:cost,estimatedReserved:state.estimated,downloads:state.downloads,missingEdges:input.missingEdges,result:summary,comparison,limits};
+  return {futuresVersion:1,comparisonVersion:1,strategyRevision,spec:t.spec,tickSettings,estimate:cost,estimatedReserved:state.estimated,downloads:state.downloads,missingEdges:input.missingEdges,result:summary,comparison,limits};
   }catch(e){if(run&&run.sessions[index].state==='reserved'){run.sessions[index].state='failed';run.sessions[index].reason='Download or simulation failed; data cost may have been billed.';await saveRun(storage,run)}throw e}
  }catch(e){return {error:e instanceof LabError?e.message:'Futures Lab unavailable. Check Databento usage before retrying.'}}
  finally{obj.futuresBusy=false}
