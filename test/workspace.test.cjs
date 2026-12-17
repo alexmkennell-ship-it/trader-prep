@@ -74,7 +74,7 @@ test('workspace CSS ships with HTML and cannot be mixed with an older service wo
 });
 
 test('V73 version and futures lab controls exist; futures download is explicitly authorized',()=>{
- assert.match(html,/id="appVersion">v75\.2/);
+ assert.match(html,/id="appVersion">v75\.3/);
  assert.match(paper,/id="futuresLabPage" hidden/);
  assert.match(paper,/id="futuresDownload" class="primary" disabled/);
  const run=js.slice(js.indexOf('async function runFuturesReplay'),js.indexOf("$('stockLabTab').onclick"));
@@ -106,8 +106,16 @@ test('daily download limit is reported by backend rather than hardcoded',()=>{
 });
 
 test('VWAP bounce replaces breakout for new runs and legacy studies remain readable',()=>{
- assert.match(js,/const ids=\['sma','ema','vwap','vwapBounce','momentum','adaptive'\]/);
+ assert.match(js,/const ids=\['sma','ema','vwap','vwapBounce','vwapBounceRelaxed','crt','momentum','adaptive'\]/);
  assert.match(js,/legacyCampaignIds/);
  assert.match(js,/writable=campaignRun\?\.editable===true/);
- assert.match(js,/strategyRevision:2/);
+ assert.match(js,/strategyRevision:3/);
+});
+
+test('batch requires explicit approval and stops after current request; capital and deletion are explicit',()=>{
+ const run=js.slice(js.indexOf('async function runBatch'),js.indexOf('async function skipCampaign'));
+ assert.ok(run.indexOf('if(!confirm(')<run.indexOf("api('futuresBatchStep'"));
+ assert.match(run,/batchStop/);assert.match(run,/confirm:true/);assert.match(run,/batchNext!==index\+1/);
+ assert.match(paper,/id="campaignCapital"/);assert.match(paper,/id="campaignBatchStop"/);
+ assert.match(js,/futuresRunDelete'[^\n]*confirm:true/);
 });
