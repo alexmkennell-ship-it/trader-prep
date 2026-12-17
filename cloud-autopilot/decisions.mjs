@@ -21,7 +21,7 @@ export function record(db,snap,symbol,idea,source,budget){
  const ai=source.startsWith('AI');
  const data={id,at,symbol,source,bid:snap.q.bp,ask:snap.q.ap,held:Number(snap.p?.qty||0),
   basis:Number(snap.p?.avg_entry_price)||null,budget,side:idea.side,reason:idea.reason,
-  proposed:idea.proposed,originalReason:idea.originalReason,usage:ai?idea.usage||{cost:null}:null,
+  proposed:idea.proposed,originalReason:idea.originalReason,strategyInput:idea.strategyInput,promptVersion:idea.promptVersion,usage:ai?idea.usage||{cost:null}:null,
   target:target<=snap.close&&source!=='Manual'?target:null};
  db.exec('INSERT INTO decisions(id,account,dt,at,due,pending,data) VALUES(?,?,?,?,?,0,?)',id,snap.a.id,day(at),at,data.target?target+minute:null,JSON.stringify(data));
  return id;
@@ -42,7 +42,7 @@ export function saveDip(db,g){
 }
 export function attempt(db,t,p){
  const d=get(db,t.id,t.account);if(!d)return;
- d.orderType=t.orderType||'limit';d.stopPrice=t.stopPrice;d.qty=t.qty;d.limit=t.limit;d.status='Unconfirmed';d.basis=Number(p?.avg_entry_price)||d.basis;
+ d.orderType=t.orderType||'limit';d.stopPrice=t.stopPrice;d.qty=t.qty;d.limit=t.limit;d.status='Unconfirmed';d.executionQuote=t.executionQuote||null;d.basis=Number(p?.avg_entry_price)||d.basis;
  db.exec('UPDATE decisions SET data=?,pending=1 WHERE id=?',JSON.stringify(d),t.id);
 }
 export function reconcile(db,account,o){
@@ -56,6 +56,11 @@ export function reconcile(db,account,o){
  if(filled>0&&avg>0){
   d.filled=filled;d.avg=avg;d.fillTime=Date.parse(o.filled_at||o.updated_at)||Date.now();
   if(o.side==='sell'&&d.basis>0)d.pnl=(avg-d.basis)*filled;
+  const q=d.executionQuote;
+  if(q&&[q.bid,q.ask].every(Number.isFinite)&&q.bid>0&&q.ask>=q.bid){
+   const mid=(q.bid+q.ask)/2,touch=o.side==='buy'?q.ask:q.bid,sign=o.side==='buy'?1:-1;
+   d.executionCosts={filledQty:filled,quoteAt:q.at,indicative:!!q.indicative,halfSpread:(q.ask-q.bid)*filled/2,fillVsQuotedTouch:sign*(avg-touch)*filled,fillVsMid:sign*(avg-mid)*filled};
+  }
  }else if(filled>0||o.status==='filled')d.final=false;
  db.exec('UPDATE decisions SET data=?,pending=?,fillday=?,pnl=? WHERE id=?',JSON.stringify(d),d.final?0:1,d.fillTime?day(d.fillTime):null,d.pnl??null,d.id);
 }
