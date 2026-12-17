@@ -86,6 +86,20 @@ $('copyAccountId').onclick=async()=>{
  catch{field.focus();field.select();field.setSelectionRange(0,id.length);$('copyAccountStatus').textContent='UUID selected. Use your device’s Copy command.';}
 };
 const exitTerms='Request a 1% DAY stop after fill. At +1% trail by 0.5% without a profit cap. Exit at or below entry after the 30-minute window, on a $25 daily account loss, on stop rejection, or 5 minutes before close. Managed exits cancel the stop before a market sell. Gaps and slippage are possible. Verify fills. Stopping leaves outstanding orders in place.';
+const ctClock=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+function marketState(m,now){
+ if(typeof m?.open!=='boolean'||!Number.isFinite(m.at)||!Number.isFinite(m.next)||Math.abs(now-m.at)>=45000||m.next<=now)return 'unknown';
+ return m.open?'open':'closed';
+}
+function showStockClock(){
+ const m=view?.market,state=marketState(m,Date.now()),label=$('stockState'),next=$('stockNext');
+ const title=!connected?'Practice · Simulated prices':!ready?'Alpaca · Connect for market hours':state==='unknown'?'Alpaca stocks · Status unavailable':state==='open'?'Alpaca stocks · Open':'Alpaca stocks · Closed';
+ if(label.textContent!==title)label.textContent=title;
+ label.dataset.state=state;
+ const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
+ if(next.textContent!==detail)next.textContent=detail;
+ $('deskBuild').textContent='Paper v69'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+}
 function showGuard(data){
  const g=data.protection,p=data.positions?.[0];
  hide('adopt');hide('protection');$('adopt').onclick=null;
@@ -116,7 +130,7 @@ function showGuard(data){
  }
 }
 function draw(data){
- view=data;showAccountInfo(data);showGuard(data);
+ view=data;showStockClock();showAccountInfo(data);showGuard(data);
  $('label').textContent=connected?'Alpaca • Paper equity':'Practice • Fictional equity';
  $('asof').textContent=connected?stamp(Date.now()):'Session only';
  $('equity').textContent=money(data.equity);fmt($('day'),data.day);$('day').append(connected?' today':' session');
@@ -172,7 +186,7 @@ async function perform(action,params={}){
 }
 function change(remote){
  if(busy||view?.auto){say('Stop Autopilot or wait for the current request first.');return}
- resetJournal();returnToLab=false;version++;ready=false;connected=remote;token='';view=null;showAccountInfo(null);clearTicket();say('');local.auto=null;
+ resetJournal();returnToLab=false;version++;ready=false;connected=remote;token='';view=null;showStockClock();showAccountInfo(null);clearTicket();say('');local.auto=null;
  $('practice').setAttribute('aria-pressed',!remote);$('connect').setAttribute('aria-pressed',remote);
  $('stockPicker').value=remote?'':'DEMO';$('symbol').value=remote?'':'DEMO';hide('customTicker');$('pass').value='';
  if(remote){hide('desk');show('login');$('pass').focus()}else refresh();
@@ -213,11 +227,13 @@ $('tradeAmount').oninput=()=>{clearTicket();controls()};
 $('qty').oninput=$('discard').onclick=clearTicket;
 $('stop').onclick=()=>perform('stop');
 let last=0;
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){showStockClock();if(connected)last=0}});
 setInterval(()=>{
+ if(connected)showStockClock();
  if(ticket&&ticket.until<=Date.now()){clearTicket();say('Review expired.')}
  if(!ready||busy||ticket)return;
  if(connected){
-  if(Date.now()-last>=(view?.protection?.bought?7500:20000)&&!document.hidden){last=Date.now();const v=version;refresh(v).catch(()=>{if(version===v)say('Refresh failed. Values may be stale.')})}
+  if(Date.now()-last>=(view?.market?.next<=Date.now()?3000:view?.protection?.bought?7500:20000)&&!document.hidden){last=Date.now();const v=version;refresh(v).catch(()=>{if(version===v)say('Refresh failed. Values may be stale.')})}
   return;
  }
  local.price=+(50+Math.sin(++local.step*.73)*.64+Math.sin(local.step*.28)*.9).toFixed(2);

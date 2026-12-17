@@ -47,3 +47,12 @@ test('Strategy Lab measures recovered dips and resets for each new position',()=
  assert.equal(dips.get(fills[1]),.5);
  assert.equal(dips.get(fills[2]),.25);
 });
+test('Alpaca session label expires at the boundary or after a missed refresh',()=>{
+ const js=fs.readFileSync('paper.js','utf8');
+ const state=Function(js.slice(js.indexOf('function marketState'),js.indexOf('function showStockClock'))+';return marketState')();
+ const m={at:1000,next:2000,open:false};
+ assert.equal(state(m,1200),'closed');assert.equal(state(m,2000),'unknown');
+ assert.equal(state({...m,open:true},1200),'open');
+ assert.equal(state({...m,next:90000},50000),'unknown');
+ assert.equal(state(null,2000),'unknown');
+});

@@ -82,3 +82,7 @@ body:has(#historyModal[open]){overflow:hidden}
 #jEntries .rationale{color:#f4eefb}
 #historyModal small{font-size:12px}
 #jEntries details{margin:10px 0 0;font-size:14px}
+#paperClock{margin:12px 0 18px;padding:10px 12px;border:1px solid var(--line);border-radius:13px;background:#191822;font-size:14px}
+#deskBuild,#stockNext{color:var(--soft);font-size:12px}
+#stockState[data-state=open]{color:var(--mint)}
+#stockState[data-state=closed]{color:#ffce83}
