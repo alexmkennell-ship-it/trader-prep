@@ -1,5 +1,5 @@
 import {futuresReplay,compareFutures} from './futures-replay.mjs';
-import {strategies,legacyStrategies,revision2Strategies,strategyRevision} from './futures-rules.mjs';
+import {strategies,legacyStrategies,revision2Strategies,strategyRevision,normalizeTickSettings} from './futures-rules.mjs';
 export const campaignVersion=1,modelRevision='v75-model1-r'+strategyRevision;
 export const campaignActions=['futuresRuns','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresRunSkip','futuresRunDelete'];
 const DAY=86400000,MAX_RUNS=12;
@@ -8,6 +8,7 @@ const dateFormat=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',hou
 const dayStamp=t=>new Date(t).toISOString().slice(0,10);
 export function campaignPlan(body,now=Date.now()){
  const {product,endDate,count,capital=500}=body;
+ const tickSettings=normalizeTickSettings(body.tickSettings);
  check(Number.isInteger(capital)&&capital>=250&&capital<=100000,'Choose whole-dollar simulated starting equity from $250 to $100,000.');
  check(['MES','MNQ','MYM','M2K'].includes(product),'Unsupported contract.');
  check([5,10,20,30].includes(count),'Select 5, 10, 20 or 30 sessions.');
@@ -22,7 +23,7 @@ export function campaignPlan(body,now=Date.now()){
   check(Date.parse(end)<=now-DAY,'All planned sessions must be at least 24 hours old.');
   return {date,start,end,phase:i<split?'research':'validation',state:'pending'};
  });
- return {product,count,endDate,capital,split,sessions};
+ return {product,count,endDate,capital,tickSettings,split,sessions};
 }
 const key=id=>'futuresRun:'+id;
 const indexKey='futuresRunIndex';
@@ -79,7 +80,7 @@ function metrics(days,id,start){
  return {start,end:equity,netPnl:equity-start,returnPct:start>0?100*(equity-start)/start:null,maxDrawdown:dd,trades:n,winRate:n?wins/n:null,profitFactor:negative?positive/negative:null,noLosses:negative===0&&positive>0,expectancy:n?(positive-negative)/n:null,maxConsecutiveLosses:maxStreak,fees,daily,diagnostics,capitalBlockedSessions,capitalBlockedAtEnd:equity<251};
 }
 export function reportRun(r){
- const list=r.modelRevision==='v75-model1-r1'?legacyStrategies:r.modelRevision==='v75-model1-r2'?revision2Strategies:r.modelRevision===modelRevision?strategies:null;
+ const list=r.modelRevision==='v75-model1-r1'?legacyStrategies:r.modelRevision==='v75-model1-r2'?revision2Strategies:['v75-model1-r3',modelRevision].includes(r.modelRevision)?strategies:null;
  check(list,'Unknown saved strategy revision.');
  const portfolios=list.map(meta=>{
   const research=metrics(r.sessions.filter(s=>s.phase==='research'),meta.id,r.capital??500);
@@ -87,16 +88,16 @@ export function reportRun(r){
   return {id:meta.id,name:meta.id==='adaptive'?'SMA + ATR stops':meta.name,overall:metrics(r.sessions,meta.id,r.capital??500),research,validation};
  });
  const {sessions,...rest}=r;
- return {...rest,capital:r.capital??500,editable:r.modelRevision===modelRevision,sessions:sessions.map(({results,...s})=>s),portfolios,next:nextSession(r)};
+ return {...rest,capital:r.capital??500,tickSettings:normalizeTickSettings(r.tickSettings),editable:r.modelRevision===modelRevision,sessions:sessions.map(({results,...s})=>s),portfolios,next:nextSession(r)};
 }
 export function completeSession(r,i,input,estimate,missingEdges){
  check(r.modelRevision===modelRevision&&i===nextSession(r)&&r.sessions[i].state==='reserved','Saved run/session changed.');
  // Validate the same input even when all portfolios have exhausted their balances.
- const baseline=compareFutures(input,r.capital??500);
+ const baseline=compareFutures(input,r.capital??500,r.tickSettings);
  const prior=reportRun(r);
  const results=strategies.map(meta=>{
   const capital=prior.portfolios.find(x=>x.id===meta.id).overall.end;
-  const x=capital===(r.capital??500)?baseline.portfolios.find(x=>x.id===meta.id):capital>0?futuresReplay(input,{strategyId:meta.id,capital}):null;
+  const x=capital===(r.capital??500)?baseline.portfolios.find(x=>x.id===meta.id):capital>0?futuresReplay(input,{strategyId:meta.id,capital,tickSettings:r.tickSettings}):null;
   return {id:meta.id,start:capital,end:x?.endingEquity??capital,pnl:x?.netPnl??0,min:x?.minEquity??capital,max:x?.maxEquity??capital,drawdown:x?.maxDrawdown??0,fees:x?.fees??0,pnls:x?.trades.map(t=>t.pnl)??[],diagnostics:x?.diagnostics??{}};
  });
  Object.assign(r.sessions[i],{state:'done',results,estimate,missingEdges,syntheticMinutes:baseline.portfolios[0].syntheticMinutes,instrumentId:baseline.portfolios[0].instrumentId});

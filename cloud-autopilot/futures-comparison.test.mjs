@@ -72,3 +72,14 @@ test('configurable capital is independent and margin blocking is explicit',()=>{
  const funded=compareFutures(syntheticFutures(),1000);
  for(const p of funded.portfolios)assert.equal(p.capital,1000);
 });
+
+test('custom ticks apply to fixed and adaptive exits; invalid ranges fail',()=>{
+ const input=syntheticFutures();
+ const baseline=compareFutures(input);
+ assert.deepEqual(compareFutures(input,500,{fixedStop:12,fixedTarget:24,atrMin:8,atrMax:24,atrMultiplier:1.5,atrRewardRatio:2,crtMaxStop:24,crtMaxTarget:0}),baseline);
+ const custom=compareFutures(input,1000,{fixedStop:20,fixedTarget:40,atrMin:16,atrMax:16,atrRewardRatio:1.5});
+ for(const p of custom.portfolios.filter(x=>x.id!=='crt'&&x.id!=='adaptive'))assert.ok(p.trades.every(t=>t.stopTicks===20&&t.targetTicks===40));
+ const atr=custom.portfolios.find(p=>p.id==='adaptive');assert.ok(atr.trades.length>0);assert.ok(atr.trades.every(t=>t.stopTicks===16&&t.targetTicks===24));
+ assert.throws(()=>compareFutures(input,500,{atrMin:25,atrMax:12}),/ATR settings/);
+ assert.throws(()=>compareFutures(input,500,{fixedStop:0}),/tick limit/);
+});
