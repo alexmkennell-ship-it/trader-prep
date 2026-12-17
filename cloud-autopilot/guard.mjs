@@ -88,7 +88,7 @@ export async function protect(g,io){
   const buy=await lookup(g.buyRef,'buy');
   verify(!g.buyId||g.buyId===buy.id);
   if(!done(buy)){
-   if(+buy.filled_qty>0||Date.now()>=g.until||Date.now()-g.placed>30000){
+   if(g.entryClosed||+buy.filled_qty>0||Date.now()>=g.until||Date.now()-g.placed>30000){
     check();if(buy.status!=='pending_cancel')await io.cancel(buy.id);
     return 'Canceling unfilled entry quantity · stop pending';
    }
@@ -103,24 +103,34 @@ export async function protect(g,io){
  const [positions,open,clock]=await Promise.all([read('/v2/positions'),read('/v2/orders?status=open&limit=500'),read('/v2/clock')]);
  check();
  const p=positions.find(p=>p.symbol===g.symbol);
- let stop,exit,remaining=g.qty;
+ // Previously confirmed terminal sell orders are never reused. Carry their
+ // filled quantities into the remaining-lot calculation across restarts.
+ let stop,exit,remaining=+(g.qty-(g.closedSells||[]).reduce((n,o)=>n+o.filled,0)).toFixed(9);
+ verify(remaining>=0&&remaining<=g.qty);
+ const archive=(o,kind)=>{
+  verify(done(o)&&Number.isFinite(+o.filled_qty)&&+o.filled_qty>=0&&+o.filled_qty<=+o.qty);
+  (g.closedSells??=[]).push({ref:o.client_order_id,filled:+o.filled_qty,kind});
+  if(kind==='stop'){g.stopRef=null;g.stopQty=null}
+  else{g.exitRef=null;g.exitQty=null}
+ };
  if(g.stopRef){
   stop=await lookup(g.stopRef,'sell');
-  verify(+stop.qty===g.qty&&['stop','market'].includes(stop.type));
+  verify(+stop.qty===(g.stopQty??g.qty)&&['stop','market'].includes(stop.type));
   remaining=+(remaining-Number(stop.filled_qty)).toFixed(9);
   verify(remaining>=0&&remaining<=g.qty);
   g.stopState=stop.status;
   markSale(g,stop);
   if(!done(stop)&&+stop.filled_qty>0)return 'Stop partially filled · verifying remainder';
-  if(done(stop)&&remaining>0)g.exit||='Protective stop unavailable';
+  if(done(stop)&&remaining>0){archive(stop,'stop');stop=null;g.exit||='Protective stop unavailable';await save()}
  }
  if(g.exitRef){
   exit=await lookup(g.exitRef,'sell');
-  verify(+exit.qty===remaining&&exit.type==='market');
+  verify(+exit.qty===(g.exitQty??remaining)&&+exit.qty===remaining&&exit.type==='market');
   markSale(g,exit);
   if(!done(exit))return 'Exit '+exit.status+' · checking fill';
   remaining=+(remaining-Number(exit.filled_qty)).toFixed(9);
-  if(remaining>0)return 'URGENT · Exit incomplete. Review remaining shares in Alpaca.';
+  verify(remaining>=0);
+  if(remaining>0){archive(exit,'exit');exit=null;await save()}
  }
  if(remaining===0){
   if(p&&+p.qty>0)return 'Sell filled · verifying position is flat';
@@ -129,8 +139,15 @@ export async function protect(g,io){
  verify(remaining>0&&positions.length===1&&p?.side==='long'&&Math.abs(+p.qty-remaining)<1e-9&&
   Math.abs(+p.avg_entry_price-g.entry)<Math.max(.011,g.entry*.0001));
  verify(open.every(o=>stop&&o.id===stop.id));
- const close=Math.min(g.close,Date.parse(clock.next_close));
- verify(clock.is_open&&close>Date.now());
+ const brokerClose=Date.parse(clock.next_close);
+ if(!clock.is_open||!Number.isFinite(brokerClose)||brokerClose<=Date.now()){
+  g.marketClosed=true;g.exit||='Market closed with unresolved exposure';g.unverified=true;
+  return 'URGENT · Market closed with shares remaining. Verify in Alpaca; management retained.';
+ }
+ if(Date.now()>=g.close){g.close=brokerClose;g.exit||='Prior session exposure';g.exitAttempts=0;g.fallbackAttempts=0;await save()}
+ g.marketClosed=false;
+ const close=Math.min(g.close,brokerClose);
+ verify(close>Date.now());
  if(Date.now()>=close-300000)g.exit||='Five minutes before close';
  if(io.loss(account))g.exit||='Daily loss threshold';
  const send=async(type,reason)=>{
@@ -138,15 +155,16 @@ export async function protect(g,io){
   check();
   const id=io.note(account,p,reason,remaining,type);
   const ref='tpd-'+id;
-  if(type==='stop')g.stopRef=ref;else g.exitRef=ref;
+  if(type==='stop'){g.stopRef=ref;g.stopQty=remaining;if(g.exit)g.fallbackAttempts=(g.fallbackAttempts||0)+1}
+  else{g.exitRef=ref;g.exitQty=remaining;g.exitAttempts=(g.exitAttempts||0)+1}
   await save();check();
   verify(Date.now()<close);
   const order=await post({symbol:g.symbol,qty:String(remaining.toFixed(9).replace(/0+$/,'').replace(/\.$/,'')),side:'sell',type,
    time_in_force:'day',client_order_id:ref,...(type==='stop'?{stop_price:g.floor.toFixed(2)}:{})});
-  if(type==='stop'&&order.stopDeclined){
-   g.stopRef=null;g.stopState='rejected';g.exit='Stop rejected · emergency exit';
+  if(order?.orderDeclined||type==='stop'&&order.stopDeclined){
+   if(type==='stop'){g.stopRef=null;g.stopQty=null;g.stopState='rejected';g.exit||='Stop rejected · emergency exit'}else{g.exitRef=null;g.exitQty=null}
    log({client_order_id:ref,symbol:g.symbol,side:'sell',status:'rejected',filled_qty:'0'});
-   return 'URGENT · Broker declined stop. Checking position for emergency exit.';
+   await save();return 'URGENT · Broker declined '+type+'. Rechecking remaining exposure.';
   }
   verify(matching(order,g,ref,'sell'));log(order);markSale(g,order);
   if(type==='stop'){
@@ -161,6 +179,8 @@ export async function protect(g,io){
   else return send('stop','1% protective stop');
  }
  if(stop&&!done(stop)){
+  // After bounded market-exit failures leave the fallback broker stop intact.
+  if(g.exit&&(g.exitAttempts||0)>=3)return 'URGENT · Market exit retry limit reached. Fallback stop '+stop.status+'; verify in Alpaca.';
   if(!g.exit){
    io.watch();
    if(!g.stamp||Date.now()-g.stamp>10000||Date.now()>=g.until&&g.stamp<g.until){
@@ -175,6 +195,10 @@ export async function protect(g,io){
   }
   return 'Exit requested · waiting for stop cancellation';
  }
- if(g.exit&&!g.exitRef)return send('market',g.exit);
+ if(g.exit&&!g.exitRef){
+  if((g.exitAttempts||0)<3)return send('market',g.exit);
+  if((g.fallbackAttempts||0)<1&&+p.current_price>g.floor)return send('stop','Fallback stop after incomplete exit');
+  g.unverified=true;return 'URGENT · Exit retry limit reached; no verified stop. Manual action required in Alpaca.';
+ }
  throw Error('Unconfirmed order');
 }
