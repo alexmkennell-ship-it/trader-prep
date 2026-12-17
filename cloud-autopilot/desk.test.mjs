@@ -8,6 +8,7 @@ function setup(){
  const calls=[],data={orders:[],positions:[],age:0,price:42,fractionable:true,equity:2000,lastEquity:2000};
  global.fetch=async(url,opt)=>{
   const path=new URL(url).pathname;
+  if(path==='/v2/account'&&data.accountBlock){const b=data.accountBlock;data.accountBlock=null;await b}
   assert.ok(['paper-api.alpaca.markets','data.alpaca.markets','api.openai.com'].includes(new URL(url).hostname));
   if(path==='/v2/orders:by_client_order_id'){
    const ref=new URL(url).searchParams.get('client_order_id');
@@ -17,7 +18,9 @@ function setup(){
   if(path==='/v2/orders'&&url.includes('status=open'))return Response.json(data.orders.filter(o=>!['filled','canceled','expired','rejected'].includes(o.status)));
   if(path==='/v2/orders'&&opt.method==='POST'){
    assert.equal(url,'https://paper-api.alpaca.markets/v2/orders');
-   calls.push(JSON.parse(opt.body));if(data.fail)throw Error('timeout');
+   calls.push(JSON.parse(opt.body));if(data.postBlock)await data.postBlock;
+   if(data.reject)return Response.json({message:'insufficient buying power'},{status:data.reject});
+   if(data.fail)throw Error('timeout');
    if(data.fill){
     const o={...calls.at(-1),id:crypto.randomUUID(),status:'new',filled_qty:'0'};
     if(o.side==='buy'){
@@ -26,7 +29,7 @@ function setup(){
     }
     data.orders.push(o);return Response.json(o);
    }
-   return Response.json({status:'new',id:env.ALPACA_PAPER_ACCOUNT_ID});
+   return Response.json({...calls.at(-1),status:'new',id:env.ALPACA_PAPER_ACCOUNT_ID,filled_qty:'0'});
   }
   if(path==='/v1/responses'&&data.block)await data.block;
   if(path==='/v2/orders/'+env.ALPACA_PAPER_ACCOUNT_ID)return Response.json({...calls[0],id:env.ALPACA_PAPER_ACCOUNT_ID,status:'filled',filled_qty:calls[0].qty});
@@ -78,7 +81,7 @@ test('ambiguous submit blocks further tickets',async()=>{
 test('automated tick requires explicit start, no additional immediate order',async()=>{
  const {send,calls}=setup();await send('tick');await send('start');await send('tick');assert.equal(calls.length,0);
  await send('start',{confirm:true});await send('tick');await send('tick');assert.equal(calls.length,1);
- await send('stop');assert.ok(!(await send('status')).auto);
+ await send('stop');assert.ok((await send('status')).auto); // guard retains unresolved buy
 });
 test('emergency stop while AI is working suppresses submission',async()=>{
  const {send,data,calls}=setup();let release;
@@ -182,7 +185,7 @@ for(const reason of ['close','loss','stop','changed','stale'])test('runner handl
  if(reason==='stale')assert.ok((await send('status')).auto);
 });
 test('holds, AI costs and ticket outcomes persist without triggering submission on reads',async()=>{
- const {send,calls,data,env}=setup();
+ const {send,calls,data,env,obj}=setup();
  data.side='hold';await send('assist');
  data.side='buy';const {ticket}=await send('assist');
  const before=await send('decisions');
@@ -190,8 +193,8 @@ test('holds, AI costs and ticket outcomes persist without triggering submission 
  assert.equal(before.summary.outputs,40);assert.equal(before.groups.length,0);
  assert.equal(calls.length,0);
  await send('confirm',{id:ticket.id});
- data.orders=[{...calls[0],status:'filled',filled_qty:calls[0].qty,filled_avg_price:'41.95',filled_at:new Date().toISOString()}];
- await send('status');await send('status');
+ data.orders=[{...calls[0],id:env.ALPACA_PAPER_ACCOUNT_ID,status:'filled',filled_qty:calls[0].qty,filled_avg_price:'41.95',filled_at:new Date().toISOString()}];
+ obj.ctx.waitUntil=()=>{};await send('tick');await obj.syncing;
  const report=await send('decisions');
  assert.equal(report.groups[0].fills,1);assert.equal(report.groups[0].exits,0);
  assert.equal(report.rows.find(d=>d.id===ticket.id).avg,41.95);
@@ -258,4 +261,48 @@ test('full snapshot has independent timestamps and realized journal scope',async
  const {send}=setup();
  const r=await send('status');assert.equal(r.monitorVersion,1);assert.ok(r.monitor.at>0);assert.ok(r.accountAsOf>0);
  assert.deepEqual(r.journalRealized,{count:0,pnl:0});
+});
+
+test('Stop during in-flight entry retains guard and protects resulting fill',async()=>{
+ const {send,data,calls,obj}=setup();data.fill=true;
+ let release;data.postBlock=new Promise(r=>release=r);
+ await send('start',{confirm:true});const work=send('tick');
+ while(!calls.length)await new Promise(r=>setImmediate(r));
+ await send('stop');data.postBlock=null;release();await work;
+ assert.equal(calls[0].side,'buy');assert.equal(calls[1].type,'stop');
+ const state=await obj.deskReady;assert.equal(state.auto.entryClosed,true);
+ assert.ok((await send('status')).auto);
+});
+test('definite broker rejection unlocks without refunding attempt budget',async()=>{
+ for(const code of [403,422]){
+  const {send,data,calls}=setup();const {ticket}=await send('review',{amount:25});
+  data.reject=code;assert.match((await send('confirm',{id:ticket.id})).error,/rejected/);
+  data.reject=null;const status=await send('status');assert.equal(status.pending,null);
+  assert.ok(status.riskUsed>0);assert.ok((await send('review',{amount:25})).ticket);
+  assert.equal(calls.length,1);
+ }
+});
+test('unknown order remains locked on 404, positive lookup reconciles',async()=>{
+ const {send,data,calls}=setup();const {ticket}=await send('review',{amount:25});
+ data.fail=true;await send('confirm',{id:ticket.id});data.fail=false;
+ assert.match((await send('reconcile')).message,/remains locked/);
+ assert.ok((await send('review')).error);
+ data.orders=[{...calls[0],id:crypto.randomUUID(),status:'filled',filled_qty:calls[0].qty,filled_avg_price:'42'}];
+ assert.match((await send('reconcile')).message,/identity reconciled/);
+ assert.equal((await send('status')).pending,null);assert.equal(calls.length,1);
+});
+test('slow status does not block trading tick',async()=>{
+ const {send,data,calls}=setup();data.fill=true;await send('start',{confirm:true});
+ let release;data.accountBlock=new Promise(r=>release=r);
+ const status=send('status');await new Promise(r=>setImmediate(r));
+ await send('tick');assert.equal(calls[1].type,'stop');
+ release();assert.equal((await status).partial,true);
+});
+test('guard stays active across close and Stop until unresolved position reconciled',async()=>{
+ const {send,data,calls,obj}=setup();data.fill=true;
+ await send('start',{confirm:true});await send('tick');await send('stop');
+ const state=await obj.deskReady;state.auto.close=Date.now()-1;
+ data.clock={is_open:false,next_close:new Date(Date.now()+86400000)};
+ await send('tick');assert.ok((await send('status')).auto);assert.equal(state.auto.marketClosed,true);
+ assert.equal(calls.length,2);
 });
