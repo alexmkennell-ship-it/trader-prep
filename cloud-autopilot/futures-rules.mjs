@@ -1,13 +1,15 @@
 // Deterministic experimental futures strategies. All signals use only closed bars.
-export const strategyRevision=1;
+export const strategyRevision=2;
 export const strategies=Object.freeze([
  {id:'sma',name:'SMA crossover',description:'5/15 minute simple moving-average crossover (V73 baseline).'},
  {id:'ema',name:'EMA trend',description:'9/21 minute exponential moving-average crossover.'},
  {id:'vwap',name:'Window VWAP',description:'Cross the volume-weighted typical-price proxy anchored to the selected replay window, with 15-minute trend confirmation.'},
- {id:'breakout',name:'Opening-range breakout',description:'Cross the high or low of the first 15 observed window minutes; this is the selected window, not necessarily the exchange open.'},
+ {id:'vwapBounce',name:'VWAP bounce',description:'Three prior closes on the trend side of window VWAP, five-minute VWAP slope, retest of prior closed-bar VWAP within a one-tick touch / four-tick penetration, directional rejection and 15 SMA confirmation.'},
  {id:'momentum',name:'RSI momentum',description:'14-minute simple RSI crosses 55/45 with 15-minute SMA trend confirmation.'},
  {id:'adaptive',name:'ATR adaptive',description:'5/15 SMA crossover with 14-minute ATR-based stop (8–24 ticks) and a 2:1 target.'}
 ].map(Object.freeze));
+// Keep metadata only for previously saved studies; no new breakout simulations.
+export const legacyStrategies=Object.freeze(strategies.map(x=>x.id==='vwapBounce'?Object.freeze({id:'breakout',name:'Opening-range breakout',description:'Historical revision 1 breakout.'}):x));
 export function ruleFor(id,bars){
  if(!strategies.some(x=>x.id===id))throw Error('Unsupported strategy');
  const sma=(i,n)=>bars.slice(i-n+1,i+1).reduce((s,b)=>s+b.close,0)/n;
@@ -35,10 +37,12 @@ export function ruleFor(id,bars){
   }else if(id==='vwap'){
    side=cross(bars[i-1].close-vwap(i-1),bars[i].close-vwap(i));
    if(side*(bars[i].close-sma(i,15))<=0)side=0;
-  }else if(id==='breakout'){
-   if(bars.slice(0,15).some(b=>b.synthetic))return null;
-   const high=Math.max(...bars.slice(0,15).map(b=>b.high)),low=Math.min(...bars.slice(0,15).map(b=>b.low));
-   side=bars[i-1].close<=high&&bars[i].close>high?1:bars[i-1].close>=low&&bars[i].close<low?-1:0;
+  }else if(id==='vwapBounce'){
+   // Prices are in integer ticks. Retest a level known before this candle opens.
+   const level=vwap(i-1),current=vwap(i),slope=level-vwap(i-6),b=bars[i],trend=sma(i,15);
+   const recent=bars.slice(i-3,i).map((p,j)=>p.close-vwap(i-3+j));
+   if(slope>0&&recent.every(d=>d>0)&&b.low<=level+1&&b.low>=level-4&&b.close>Math.max(level,current,trend)&&b.close>b.open)side=1;
+   else if(slope<0&&recent.every(d=>d<0)&&b.high>=level-1&&b.high<=level+4&&b.close<Math.min(level,current,trend)&&b.close<b.open)side=-1;
   }else if(id==='momentum'){
    const prev=rsi(i-1),next=rsi(i);
    side=prev<=55&&next>55&&bars[i].close>sma(i,15)?1:prev>=45&&next<45&&bars[i].close<sma(i,15)?-1:0;
