@@ -58,11 +58,13 @@ function controls(){
  $('reconcilePending').hidden=sim||!(view?.pending||recovery);
  $('reconcilePending').disabled=!canRecover;
  $('recoveryInfo').hidden=sim||!recovery;
- $('recoveryInfo').textContent=recovery?'Unverified order '+recovery.ref+' · '+Math.min(3,recovery.checks||0)+'/3 spaced absence checks. A missing record is not proof that no order exists. Contact Alpaca support.':'';
+ $('recoveryInfo').textContent=recovery?'Unverified order '+recovery.ref+' · '+Math.min(3,recovery.checks||0)+'/3 spaced absence checks. A missing record is not proof that no order exists. Contact Alpaca support.'+(recovery.blocked?' '+recovery.blocked:''):'';
  $('confirmAbsent').hidden=sim||!recovery;
  $('confirmAbsent').disabled=!canRecover||(recovery?.checks||0)<3;
- $('releaseFlat').hidden=sim||!view?.auto||!!recovery||!!view?.pending||!Array.isArray(view?.positions)||view.positions.length!==0;
+ $('releaseFlat').hidden=sim||(!view?.auto&&!view?.lateAlert?.length)||!!recovery||!!view?.pending||!Array.isArray(view?.positions)||view.positions.length!==0;
  $('releaseFlat').disabled=!canRecover;
+ $('lateOrderInfo').hidden=sim||!(view?.lateWatchCount||view?.lateWatchError||view?.lateAlert?.length);
+ $('lateOrderInfo').textContent=view?.lateAlert?.length?'URGENT: late broker order '+view.lateAlert.join(', ')+'. Check Alpaca directly; new trades are locked.':view?.lateWatchError?'Late-order surveillance unavailable. New trading locked.':'Watching '+(view?.lateWatchCount||0)+' previously absent order ID(s).';
  $('retryExit').hidden=sim||!view?.retryExitEligible;
  $('retryExit').disabled=!canRecover;
  $('stockPicker').disabled=sim||busy||!!view?.auto||!!view?.pending;
@@ -96,7 +98,7 @@ $('copyAccountId').onclick=async()=>{
  try{await navigator.clipboard.writeText(id);$('copyAccountStatus').textContent='UUID copied.';}
  catch{field.focus();field.select();field.setSelectionRange(0,id.length);$('copyAccountStatus').textContent='UUID selected. Use your device’s Copy command.';}
 };
-const exitTerms='Request a 1% DAY stop after fill. At +1% trail by 0.5% without a profit cap. Exit at or below entry after the 30-minute window, on a $25 daily account loss, on stop rejection, or 5 minutes before close. Managed exits cancel the stop before a market sell. Gaps and slippage are possible. Verify fills. Stop entries keeps V70 managed positions under exit protection. Manual or legacy positions require review.';
+const exitTerms='SUPERVISED PAPER ONLY: stay available and monitor Alpaca; a lost order may leave shares unprotected until the broker confirms its status. Request a 1% DAY stop after fill. At +1% trail by 0.5% without a profit cap. Exit at or below entry after the 30-minute window, on a $25 daily account loss, on stop rejection, or 5 minutes before close. Managed exits cancel the stop before a market sell. Gaps and slippage are possible. Verify fills. Stop entries keeps V70 managed positions under exit protection. Manual or legacy positions require review.';
 const ctClock=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
 function marketState(m,now){
  if(typeof m?.open!=='boolean'||!Number.isFinite(m.at)||!Number.isFinite(m.next)||Math.abs(now-m.at)>=45000||m.next<=now)return 'unknown';
