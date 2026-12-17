@@ -32,7 +32,7 @@ function setup(){
    return Response.json({...calls.at(-1),status:'new',id:env.ALPACA_PAPER_ACCOUNT_ID,filled_qty:'0'});
   }
   if(path==='/v1/responses'&&data.block)await data.block;
-  if(path==='/v2/orders/'+env.ALPACA_PAPER_ACCOUNT_ID)return Response.json({...calls[0],id:env.ALPACA_PAPER_ACCOUNT_ID,status:'filled',filled_qty:calls[0].qty});
+  if(path.startsWith('/v2/orders/')){const o=data.orders.find(o=>path==='/v2/orders/'+o.id);if(o)return Response.json(o);if(path==='/v2/orders/'+env.ALPACA_PAPER_ACCOUNT_ID)return Response.json({...calls[0],id:env.ALPACA_PAPER_ACCOUNT_ID,status:'filled',filled_qty:calls[0].qty});}
   const now=new Date(Date.now()-data.age).toISOString();
   const results={
    '/v2/account':{status:'ACTIVE',id:'12345678-1234-1234-1234-123456789abc',cash:2000,buying_power:2000,equity:data.equity,last_equity:data.lastEquity},
