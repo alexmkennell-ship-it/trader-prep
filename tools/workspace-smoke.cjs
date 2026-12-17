@@ -52,9 +52,9 @@ const server=http.createServer((req,res)=>{
    await desk.locator('#pass').fill('mock-desk-passcode-for-browser-smoke-test-only');
    await desk.locator('#unlock').click();
    await desk.locator('#balance').waitFor({state:'visible'});
-   assert.match(await desk.locator('#deskBuild').textContent(),/UI v74\.0.*Engine v71/);
+   assert.match(await desk.locator('#deskBuild').textContent(),/UI v75\.0.*Engine v71/);
    assert.equal(await desk.locator('#deskBuild').isVisible(),false);
-   assert.equal(await page.locator('#appVersion').innerText(),'v74.0');
+   assert.equal(await page.locator('#appVersion').innerText(),'v75.0');
    assert.equal(await desk.locator('#demoBanner').isVisible(),false);
    await page.locator('[data-page="journal"]').click();
    await desk.locator('#historyModal').waitFor({state:'visible'});
