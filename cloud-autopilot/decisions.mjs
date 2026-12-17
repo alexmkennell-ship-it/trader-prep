@@ -21,7 +21,7 @@ export function record(db,snap,symbol,idea,source,budget){
  const ai=source.startsWith('AI');
  const data={id,at,symbol,source,bid:snap.q.bp,ask:snap.q.ap,held:Number(snap.p?.qty||0),
   basis:Number(snap.p?.avg_entry_price)||null,budget,side:idea.side,reason:idea.reason,
-  proposed:idea.proposed,originalReason:idea.originalReason,strategyInput:idea.strategyInput,promptVersion:idea.promptVersion,usage:ai?idea.usage||{cost:null}:null,
+  proposed:idea.proposed,originalReason:idea.originalReason,strategyInput:idea.strategyInput,promptVersion:idea.promptVersion,promptMeta:idea.promptMeta,relatedDecision:idea.relatedDecision,usage:ai?idea.usage||{cost:null}:null,
   target:target<=snap.close&&source!=='Manual'?target:null};
  db.exec('INSERT INTO decisions(id,account,dt,at,due,pending,data) VALUES(?,?,?,?,?,0,?)',id,snap.a.id,day(at),at,data.target?target+minute:null,JSON.stringify(data));
  return id;
@@ -56,6 +56,7 @@ export function reconcile(db,account,o){
  if(filled>0&&avg>0){
   d.filled=filled;d.avg=avg;d.fillTime=Date.parse(o.filled_at||o.updated_at)||Date.now();
   if(o.side==='sell'&&d.basis>0)d.pnl=(avg-d.basis)*filled;
+  if(d.orderType==='stop'&&Number.isFinite(d.stopPrice)&&d.stopPrice>0)d.stopFillDifference=(d.stopPrice-avg)*filled;
   const q=d.executionQuote;
   if(q&&[q.bid,q.ask].every(Number.isFinite)&&q.bid>0&&q.ask>=q.bid){
    const mid=(q.bid+q.ask)/2,touch=o.side==='buy'?q.ask:q.bid,sign=o.side==='buy'?1:-1;
