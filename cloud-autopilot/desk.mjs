@@ -1,6 +1,7 @@
 import {protect,stream,disconnect} from './guard.mjs';
 import {init,saveDip,usage,record,attempt,reconcile,sync,report} from './decisions.mjs';
 import {lab} from './lab.mjs';
+import {strategy,entryEligible,spreadBps,features} from './strategy.mjs';
 // Only this module handles the stock paper desk. Broker credentials stay here.
 const origin='https://trader-prep.alexmkennell.workers.dev';
 const paper='https://paper-api.alpaca.markets',data='https://data.alpaca.markets';
@@ -86,22 +87,27 @@ async function snapshot(env,symbol){
 }
 async function propose(env,symbol,snap,budget=25){
  requireThat(env.OPENAI_API_KEY,'Missing OpenAI secret.');
- const {p,q}=snap;
- const bars=await api(env,'/v2/stocks/'+symbol+'/bars?timeframe=1Min&sort=desc&limit=15&feed=iex');
- const age=Date.now()-Date.parse(bars.bars?.[0]?.t);
- requireThat(bars.bars?.length>=5&&age>=0&&age<180000,'Need recent IEX minute bars.');
- const result=await api(env,'/v1/responses',{model:env.OPENAI_MODEL||'gpt-4o-mini',store:false,max_output_tokens:240,
- input:[{role:'system',content:'Stock simulation only. Compare recent prices, volume and spread. Choose buy within the supplied dollar budget if flat, sell the available long position if held, or hold. Prefer hold on weak or mixed evidence. Give a short factual reason, no forecasts.'},
- {role:'user',content:JSON.stringify({symbol,shares:p?.qty||0,budget,bid:q.bp,ask:q.ap,newestFirst:bars.bars.map(b=>[b.c,b.v])})}],
- text:{format:{type:'json_schema',name:'paper',strict:true,schema:{type:'object',additionalProperties:false,properties:{side:{type:'string',enum:['buy','sell','hold']},reason:{type:'string'}},required:['side','reason']}}}});
+ const {p,q}=snap,now=Date.now();
+ const query='?timeframe=1Min&sort=desc&limit=35&feed=iex&end='+encodeURIComponent(new Date(Math.floor(now/60000)*60000-1).toISOString());
+ const [bars,benchmark]=await Promise.all([api(env,'/v2/stocks/'+symbol+'/bars'+query),symbol==='SPY'?Promise.resolve(null):api(env,'/v2/stocks/SPY/bars'+query).catch(()=>null)]);
+ let input;
+ try{input=features({symbol,q,bars:bars.bars,benchmark:symbol==='SPY'?bars.bars:benchmark?.bars,close:snap.close,budget,shares:Number(p?.qty||0),now})}
+ catch{throw new DeskError('Need recent completed IEX minute bars.')}
+ const system='Paper stock simulation only. Compare completed minute OHLCV bars, rolling 30-minute VWAP if available, price range, spread cost, minutes to close and SPY context if available. Missing features are unknown, never invent them. Prefer hold unless evidence supports an entry after estimated spread cost. Avoid chasing a move or assuming a rising price will continue. Choose buy when flat, sell only an existing long, or hold. Give a short factual reason, no forecasts.';
+ let result;
+ try{result=await api(env,'/v1/responses',{model:env.OPENAI_MODEL||'gpt-4o-mini',store:false,max_output_tokens:240,
+ input:[{role:'system',content:system},{role:'user',content:JSON.stringify(input)}],
+ text:{format:{type:'json_schema',name:'paper',strict:true,schema:{type:'object',additionalProperties:false,properties:{side:{type:'string',enum:['buy','sell','hold']},reason:{type:'string'}},required:['side','reason']}}}})}
+ catch(e){e.strategyInput=input;throw e}
  const tokens=usage(result,env.OPENAI_MODEL||'gpt-4o-mini');
  let choice;
  try{choice=JSON.parse(result.output?.flatMap(o=>o.content||[]).find(c=>c.type==='output_text')?.text||'{}')}catch{}
+ const context={usage:tokens,strategyInput:input,promptVersion:1};
  if(result.status!=='completed'||!['buy','sell','hold'].includes(choice?.side)||typeof choice.reason!=='string')
-  return {side:'error',reason:'AI response unavailable.',usage:tokens};
+  return {side:'error',reason:'AI response unavailable.',...context};
  if(choice.side==='buy'&&p||choice.side==='sell'&&!(Number(p?.qty_available??p?.qty)>0))
-  return {side:'hold',reason:'Position outside the long-only AI limits.',proposed:choice.side,originalReason:choice.reason.slice(0,220),usage:tokens};
- return {side:choice.side,reason:choice.reason.slice(0,220),usage:tokens};
+  return {side:'hold',reason:'Position outside the long-only AI limits.',proposed:choice.side,originalReason:choice.reason.slice(0,220),...context};
+ return {side:choice.side,reason:choice.reason.slice(0,220),...context};
 }
 function logDecision(db,snap,symbol,idea,source,budget){
  try{return record(db,snap,symbol,idea,source,budget)}
@@ -110,7 +116,7 @@ function logDecision(db,snap,symbol,idea,source,budget){
 async function evaluate(obj,snap,symbol,budget,source){
  let idea;
  try{idea=await propose(obj.env,symbol,snap,budget)}
- catch(e){logDecision(obj.ctx.storage.sql,snap,symbol,{side:'error',reason:safe(e)},source,budget);throw e}
+ catch(e){logDecision(obj.ctx.storage.sql,snap,symbol,{side:'error',reason:safe(e),strategyInput:e.strategyInput,promptVersion:1},source,budget);throw e}
  const id=logDecision(obj.ctx.storage.sql,snap,symbol,idea,source,budget);
  requireThat(idea.side!=='error','AI unavailable.');
  return {...idea,id};
@@ -126,6 +132,7 @@ async function submit(env,storage,s,ticket,auto=false){
  const {a,p,q,positions,asset,close:snapClose}=await snapshot(env,symbol);
  requireThat(ticket.account===a.id,'Account changed.');
  const mark=price(q,side);
+ if(auto&&side==='buy'&&s.auto?.strategyVersion===1){requireThat(entryEligible(q),'Autopilot entry quote stale or spread above 20 bps.');requireThat(Math.abs(q.ap/limit-1)*10000<=strategy.maxEntryDriftBps,'Autopilot entry quote moved more than 20 bps.');}
  requireThat(['buy','sell'].includes(side)&&qtyValid(qty)&&(Number.isInteger(qty)||asset.fractionable===true)&&Number.isFinite(limit)&&limit>=1&&Math.abs(mark/limit-1)<=.02,'Quote changed. Review a new ticket.');
  if(auto&&side==='buy')requireThat(active(s)&&Date.now()<s.auto.until&&(!s.auto.manage||Date.now()<snapClose-300000),'Entry window has ended.');
  if(auto&&side==='sell'&&s.auto?.manage)requireThat(+p?.qty===qty&&qty<=s.auto.maxQty,'Position changed. Review account.');
@@ -141,13 +148,13 @@ async function submit(env,storage,s,ticket,auto=false){
   s.auto.count++;
   if(side==='buy'){
 
-   s.auto.placed=Date.now();s.auto.bought=true;s.auto.buyRef=client_order_id;s.auto.maxQty=qty;
+   s.auto.placed=Date.now();s.auto.bought=true;s.auto.buyRef=client_order_id;s.auto.maxQty=qty;s.auto.entryQuote={bid:q.bp,ask:q.ap,at:q.t,spreadBps:spreadBps(q)};
   }
  }
  s.notes=[{symbol,side,qty,limit,reason,at:Date.now(),client_order_id},...s.notes].slice(0,100);
  await storage.put('desk',s);
  if(s.stopped||auto&&(!active(s)||side==='buy'&&Date.now()>=s.auto.until)){s.pending=null;s.pendingOrder=null;if(auto&&side==='buy'&&s.auto?.buyRef===client_order_id)s.auto=null;await storage.put('desk',s);throw new DeskError('Stopped. Before order submission.');}
- try{attempt(storage.sql,ticket,p)}catch{console.error('Journal submission write failed')}
+ try{attempt(storage.sql,{...ticket,executionQuote:{bid:q.bp,ask:q.ap,at:q.t,spreadBps:spreadBps(q)}},p)}catch{console.error('Journal submission write failed')}
  s.pendingOrder.phase='dispatching';await storage.put('desk',s);
  if(s.stopped){s.pending=null;s.pendingOrder=null;if(auto&&side==='buy'&&s.auto?.buyRef===client_order_id)s.auto=null;await storage.put('desk',s);throw new DeskError('Stopped. Before order submission.')}
  const order=await api(env,'/v2/orders',{symbol,side,qty:qty.toFixed(9).replace(/0+$/,'').replace(/\.$/,''),limit_price:limit.toFixed(2),type:'limit',time_in_force:'day',client_order_id});
@@ -285,7 +292,7 @@ async function guardTick(obj,s,operatorRef=null){
    note:(a,p,reason,qty,type)=>{
     const id=logDecision(storage.sql,{a,p,q:{bp:g.bid||+p.current_price,ap:g.ask||+p.current_price},close:g.close},
       g.symbol,{side:'sell',reason},type==='stop'?'Broker stop':'Managed exit',g.budget);
-    try{attempt(storage.sql,{account:a.id,id,qty,limit:null,orderType:type,stopPrice:type==='stop'?g.floor:null},p)}catch{}
+    try{attempt(storage.sql,{account:a.id,id,qty,limit:null,orderType:type,stopPrice:type==='stop'?g.floor:null,executionQuote:type==='market'&&g.stamp&&Date.now()-g.stamp<=15000?{bid:g.bid,ask:g.ask,at:new Date(g.stamp).toISOString(),indicative:true}:null},p)}catch{}
     s.notes=[{symbol:g.symbol,side:'sell',qty,reason,at:Date.now(),client_order_id:'tpd-'+id},...s.notes].slice(0,100);
     return id;
    }
@@ -367,13 +374,13 @@ async function run(obj,body,tick){
  if(tick&&s.auto?.budget===undefined){s.auto=null;s.notice='Previous session stopped by fractional upgrade. Review positions and start a new session.';await save();return {}}
  if(tick&&(!enabled(env)||s.pending)){s.auto=null;s.notice='Stopped. Check configuration and pending orders.';await save();return {}}
  if(action==='status'){
-  const meta={deskVersion:70,recoveryVersion:1,monitorVersion:1,monitor:monitoring(obj,s),guardVersion:1,fractionalVersion:1,risk,enabled:enabled(env),auto:active(s)?s.auto:null,notes:s.notes,pending:s.pending,notice:s.notice,lateAlert:s.lateAlert||[],lateWatchCount:s.lateWatch?.length||0,lateWatchError:!!s.lateWatchError,lateWatchReason:s.lateWatchError?s.lateWatchReason:null,retryExitEligible:!!(s.auto?.guard&&s.auto.entry>0&&s.auto.exit&&(s.auto.exitAttempts||0)>=3&&!s.pending&&!s.auto.awaitingBroker&&!s.auto.stopRef&&!s.auto.exitRef),recovery:s.auto?.awaitingBroker||s.pending?{ref:s.auto?.awaitingBroker?.ref||s.pending,checks:s.auto?.awaitingBroker?.missingCount||s.pendingOrder?.missingCount||0,blocked:s.auto?.awaitingBroker?.blocked||s.pendingOrder?.blocked||null}:null};
+  const meta={deskVersion:71,strategyVersion:1,strategy,recoveryVersion:1,monitorVersion:1,monitor:monitoring(obj,s),guardVersion:1,fractionalVersion:1,risk,enabled:enabled(env),auto:active(s)?s.auto:null,notes:s.notes,pending:s.pending,notice:s.notice,lateAlert:s.lateAlert||[],lateWatchCount:s.lateWatch?.length||0,lateWatchError:!!s.lateWatchError,lateWatchReason:s.lateWatchError?s.lateWatchReason:null,retryExitEligible:!!(s.auto?.guard&&s.auto.entry>0&&s.auto.exit&&(s.auto.exitAttempts||0)>=3&&!s.pending&&!s.auto.awaitingBroker&&!s.auto.stopRef&&!s.auto.exitRef),recovery:s.auto?.awaitingBroker||s.pending?{ref:s.auto?.awaitingBroker?.ref||s.pending,checks:s.auto?.awaitingBroker?.missingCount||s.pendingOrder?.missingCount||0,blocked:s.auto?.awaitingBroker?.blocked||s.pendingOrder?.blocked||null}:null};
   if(meta.auto?.guard){
    const g=s.auto;
    meta.protection={dip:g.dip,existing:!!g.existing,bought:g.bought,entry:g.entry,floor:g.floor,stop:g.unverified?'unverified':g.stopState,high:g.high,trail:g.trail,
     stream:!!obj.feed?.live&&Date.now()-obj.feed.last<15000,stamp:g.stamp,exit:g.exit};
   }
-  if(meta.auto)meta.auto={symbol:s.auto.symbol,until:s.auto.until,close:s.auto.close,managing:!!(s.auto.manage&&s.auto.bought&&(s.auto.entryClosed||Date.now()>=s.auto.until)),count:s.auto.count,budget:s.auto.budget??25};
+  if(meta.auto)meta.auto={symbol:s.auto.symbol,strategyVersion:s.auto.strategyVersion??0,holdUntil:s.auto.holdUntil??null,fillAt:s.auto.fillAt??null,until:s.auto.until,close:s.auto.close,managing:!!(s.auto.manage&&s.auto.bought&&(s.auto.entryClosed||Date.now()>=s.auto.until)),count:s.auto.count,budget:s.auto.budget??25};
   try{
    const a=await readPaperAccount(env);
    meta.paperAccountId=a.id;
@@ -437,6 +444,8 @@ async function run(obj,body,tick){
     const exit=closing?'Market close buffer':bid<=entry?'At or below entry':bid<=auto.high*.995?'0.5% trailing exit':'';
     idea=exit?{side:'sell',reason:exit}:{side:'hold',reason:'Exit only · trailing bid peak $'+auto.high.toFixed(2)};
     idea.id=logDecision(storage.sql,snap,auto.symbol,idea,'Trailing exit',budget);
+   }else if(!auto.bought&&auto.strategyVersion===1&&!entryEligible(snap.q)){
+    idea={side:'hold',reason:'Entry filter · quote stale or spread above 20 bps'};idea.id=logDecision(storage.sql,snap,auto.symbol,idea,'Entry filter',budget);
    }else idea=await evaluate(obj,snap,auto.symbol,budget,'AI Autopilot');
    if(!active(s)||auto!==s.auto)return {};
    s.notice=idea.side+' · '+idea.reason;
@@ -485,12 +494,13 @@ async function run(obj,body,tick){
   requireThat(!snap.positions.length,'Close existing paper positions before starting.');
   const budget=amount(body.amount??risk.defaultAmount);
   const limit=price(snap.q,'buy'),qty=dollarsToQty(budget,limit,snap.asset);checkBuy(s,snap.a,qty,limit);
-  requireThat(body.guardVersion===1&&body.manageExit===true,'Refresh TraderPrep to confirm protected paper trading.');
+  requireThat(body.guardVersion===1&&body.manageExit===true&&body.strategyVersion===1,'Refresh TraderPrep to confirm protected paper trading and V71 strategy.');
+  requireThat(entryEligible(snap.q),'Autopilot entry quote stale or spread above 20 bps.');
   const manage=true;
   const until=manage?Math.min(Date.now()+1800000,snap.close-300000):Date.now()+1800000;
   requireThat(until>Date.now(),'Too close to market close.');
-  s.auto={guard:true,symbol,budget,manage,close:snap.close,until,next:0,count:0,account:snap.a.id,bought:false};
-  s.notice='Waiting for next scheduled check.';await save();return {message:'30-minute stock simulation started.'};
+  s.auto={guard:true,symbol,budget,manage,strategyVersion:1,close:snap.close,until,next:0,count:0,account:snap.a.id,bought:false};
+  s.notice='Waiting for next scheduled check.';await save();return {message:'30-minute entry window started. Hold review runs from fill.'};
  }
  const budget=body.amount!==undefined||action==='assist'?amount(body.amount??risk.defaultAmount):null;
  const idea=action==='assist'?await evaluate(obj,snap,symbol,budget,'AI Assist'):{side:body.side,reason:'Manual ticket'};
@@ -534,7 +544,7 @@ export async function handle(obj,req,tick=false){
  if(body.action==='status'&&obj.deskBusy){
   const state=obj.deskReady?await obj.deskReady:null;
   const safeState=state?.auto?.account===obj.env.ALPACA_PAPER_ACCOUNT_ID?state:null;
-  return response({deskVersion:70,monitorVersion:1,partial:true,monitor:monitoring(obj,safeState),warning:'Trading engine busy; account figures are from the last full refresh.'});
+  return response({deskVersion:71,strategyVersion:1,monitorVersion:1,partial:true,monitor:monitoring(obj,safeState),warning:'Trading engine busy; account figures are from the last full refresh.'});
  }
  if(body.action==='status'){
   // Status does not own the execution mutex. A concurrent mutation can make the
@@ -543,7 +553,7 @@ export async function handle(obj,req,tick=false){
   const result=await run(obj,body,false);
   if(obj.deskBusy||(obj.tradeGeneration||0)!==generation){
    const state=await obj.deskReady;
-   return response({deskVersion:70,monitorVersion:1,partial:true,monitor:monitoring(obj,state?.auto?.account===obj.env.ALPACA_PAPER_ACCOUNT_ID?state:null),warning:'Trade state changed during refresh. Account snapshot not updated.'});
+   return response({deskVersion:71,strategyVersion:1,monitorVersion:1,partial:true,monitor:monitoring(obj,state?.auto?.account===obj.env.ALPACA_PAPER_ACCOUNT_ID?state:null),warning:'Trade state changed during refresh. Account snapshot not updated.'});
   }
   return response(result);
  }
