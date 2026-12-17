@@ -19,7 +19,7 @@ function setup(){
   if(path==='/v2/orders'&&opt.method==='POST'){
    assert.equal(url,'https://paper-api.alpaca.markets/v2/orders');
    calls.push(JSON.parse(opt.body));if(data.postBlock)await data.postBlock;
-   if(data.reject)return Response.json({message:'insufficient buying power'},{status:data.reject});
+   if(data.reject)return Response.json({message:data.rejectMessage||'order rejected by risk check'},{status:data.reject});
    if(data.fail)throw Error('timeout');
    if(data.fill){
     const o={...calls.at(-1),id:crypto.randomUUID(),status:'new',filled_qty:'0'};
@@ -326,4 +326,54 @@ test('definite rejection of automated entry ends guard and retains buy attempt b
  await send('start',{confirm:true});await send('tick');
  const status=await send('status');assert.equal(status.pending,null);assert.equal(status.auto,null);assert.ok(status.riskUsed>0);
  await send('tick');assert.equal(calls.length,1);
+});
+
+test('never-created manual order requires three spaced observations and exact broker-confirmed release',async()=>{
+ const {send,data,obj,env,calls}=setup();const {ticket}=await send('review',{amount:25});
+ data.fail=true;await send('confirm',{id:ticket.id});data.fail=false;
+ const state=await obj.deskReady;state.pendingOrder.at=Date.now()-120000;
+ const ref=state.pending,opts={brokerConfirmedAbsent:true,confirm:true,account:env.ALPACA_PAPER_ACCOUNT_ID,ref};
+ await send('reconcile',opts);assert.ok((await send('status')).pending);
+ for(let i=0;i<2;i++){state.pendingOrder.lastMissingAt=Date.now()-16000;await send('reconcile')}
+ assert.equal((await send('status')).recovery.checks,3);
+ assert.ok((await send('reconcile',{...opts,ref:'wrong'})).error);
+ assert.ok((await send('status')).pending);
+ await send('reconcile',opts);assert.equal((await send('status')).pending,null);assert.equal(calls.length,1);
+});
+test('never-created auto buy remains guarded until broker-confirmed absence, no repeat buy',async()=>{
+ const {send,data,obj,env,calls}=setup();data.fail=true;
+ await send('start',{confirm:true});await send('tick');data.fail=false;
+ const state=await obj.deskReady;state.pendingOrder.at=Date.now()-120000;
+ for(let i=0;i<3;i++){state.pendingOrder.lastMissingAt=Date.now()-16000;await send('reconcile')}
+ const status=await send('status');assert.equal(status.recovery.checks,3);
+ await send('reconcile',{brokerConfirmedAbsent:true,confirm:true,account:env.ALPACA_PAPER_ACCOUNT_ID,ref:status.recovery.ref});
+ const after=await send('status');assert.equal(after.auto,null);assert.equal(after.pending,null);assert.equal(calls.length,1);
+});
+test('stop rejected with generic message is reconciled and exits remaining position',async()=>{
+ const {send,data,calls}=setup();data.fill=true;
+ const original=global.fetch;
+ global.fetch=async(url,opt)=>{if(opt.method==='POST'&&JSON.parse(opt.body).type==='stop'){calls.push(JSON.parse(opt.body));return Response.json({message:'order rejected by risk check'},{status:422})}return original(url,opt)};
+ await send('start',{confirm:true});await send('tick');await send('tick');
+ assert.deepEqual(calls.map(x=>x.type),['limit','stop','market']);
+});
+test('restart before dispatching a prepared stop recovers without broker confirmation',async()=>{
+ const {send,data,obj,calls}=setup();data.fill=true;
+ await send('start',{confirm:true});await send('tick');
+ const state=JSON.parse(JSON.stringify(await obj.deskReady));state.auto.stopIntent.phase='prepared';data.orders=data.orders.filter(o=>o.side==='buy');
+ const restored={env:obj.env,ctx:{storage:{...obj.ctx.storage,async get(){return state}}}};
+ await handle(restored,null,true);
+ assert.deepEqual(calls.map(x=>x.type),['limit','stop','market']);
+ assert.notEqual(calls[1].client_order_id,calls[2].client_order_id);
+});
+test('missing market exit does not repeat until confirmed, then sends remaining quantity',async()=>{
+ const {send,data,obj,calls,env}=setup();data.fill=true;
+ await send('start',{confirm:true});await send('tick');
+ const state=await obj.deskReady,g=state.auto;g.exit='close';data.orders[1].status='canceled';data.fail=true;
+ await send('tick');data.fail=false;
+ assert.equal(calls[2].type,'market');assert.equal(g.exitIntent.phase,'dispatching');
+ g.exitIntent.at=Date.now()-120000;
+ for(let i=0;i<3;i++){g.exitIntent.lastMissingAt=Date.now()-16000;await send('reconcile')}
+ const status=await send('status');assert.equal(status.recovery.checks,3);assert.equal(calls.length,3);
+ await send('reconcile',{brokerConfirmedAbsent:true,confirm:true,account:env.ALPACA_PAPER_ACCOUNT_ID,ref:status.recovery.ref});
+ assert.equal(calls.length,4);assert.equal(calls[3].qty,calls[2].qty);assert.notEqual(calls[3].client_order_id,calls[2].client_order_id);
 });
