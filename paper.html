@@ -12,7 +12,7 @@
 <body>
 <header><a href="./index.html">‹ Markets</a><strong>Trader Prep</strong><span>SIM ONLY</span></header>
 <main>
-<div class="row"><h1>Paper Trading</h1><button id="refresh">↻ Refresh</button></div>
+<div class="row"><h1>Paper Trading</h1><div class="row"><button id="historyOpen">Journal</button><button id="refresh">↻ Refresh</button></div></div>
 <div class="row" id="source"><button aria-pressed="true" id="practice">Practice</button><button id="connect" aria-pressed="false">Alpaca Paper</button><button id="labOpen">Strategy Lab</button></div>
 <dialog id="lab" aria-labelledby="labTitle">
 <div class="row"><h1 id="labTitle">Strategy Lab</h1><button id="labClose">Back to desk</button></div>
@@ -36,6 +36,24 @@
 <p>For 30 minutes after entry, the strategy can exit on its own rule, a 1% loss or a 2% gain. Then a profitable trade trails its best closing price since the cutoff by 0.5%. It also exits if the estimated gain disappears. Strategies exit at the final five-minute bar’s open. Buy &amp; hold stays invested overnight as a benchmark.</p>
 <p>Simulations only. No broker orders or AI calls. Results can differ from actual fills.</p></details>
 </dialog>
+<dialog id="historyModal" aria-labelledby="historyTitle">
+<div class="row"><h1 id="historyTitle">Decision journal</h1><button id="historyClose">Back to desk</button></div>
+<div id="jGate"><section><h2>Paper trading reports</h2><p>Connect with your desk passcode to see AI decisions, holds, order fills and estimated API costs by day, week or month.</p><button class="primary" id="jSign">Connect Alpaca Paper</button></section></div>
+<div id="jPrivate" hidden>
+<div class="row" id="jKinds"><button id="jday">Daily</button><button id="jweek">Weekly</button><button id="jmonth">Monthly</button></div>
+<div class="row"><label>Report date · ET<input id="jDate" type="date"></label><button id="jRefresh">↻ Refresh</button></div>
+<p id="jStatus" role="status"></p>
+<div id="jResults" hidden>
+<section id="jHero"><div class="row"><strong>Realized P&amp;L</strong><small id="jRange"></small></div>
+<div id="jNet"></div><div id="jWins"></div><div id="jSources"></div></section>
+<section id="jStats"><h2 id="jCounts"></h2><p id="jTokens"></p><p id="jMissed"></p><p id="jWarn"></p></section>
+<details><summary>How to read the report</summary>
+<p>Decisions use Eastern time and weeks start Monday. Reviews count even if you skip the order. Only confirmed TraderPrep paper fills count toward results. Each filled sell uses its average fill price against the position’s average entry at submission, before fees. Partial fills update one order. Results group by exit method and latest fill date.</p>
+<p>For a hold, compare buying at the ask while flat or selling at the bid while invested with the first full 30-minute interval’s closing price on IEX. This is a hypothetical comparison per share, excluding costs. Missing bars and horizons past close are skipped.</p>
+<p>Estimated GPT-4o mini charges use reported tokens at $0.15 input, $0.075 cached input and $0.60 output per million. Unknown costs are excluded. Strategy Lab has its own history.</p></details>
+<h2>Decision history</h2><div id="jEntries"></div>
+<div class="row"><button id="jPrev">Newer</button><small id="jPage"></small><button id="jNext">Older</button></div>
+</div></div></dialog>
 <section id="login" hidden>
 <h2>Connect paper account</h2>
 <p>Enter your private desk passcode. Keep Alpaca and OpenAI keys in Cloudflare.</p>

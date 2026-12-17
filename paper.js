@@ -109,7 +109,7 @@ function draw(data){
 async function refresh(v=version){
  const result=connected?await api('status'):demo();
  if(v!==version)return;
- ready=true;last=Date.now();hide('login');show('desk');draw(result);if(connected&&returnToLab){returnToLab=false;openLab()}
+ ready=true;last=Date.now();hide('login');show('desk');draw(result);if(connected&&returnToJournal){returnToJournal=false;openJournal()}if(connected&&returnToLab){returnToLab=false;openLab()}
 }
 async function perform(action,params={}){
  if(busy&&action!=='stop')return;
@@ -142,7 +142,7 @@ async function perform(action,params={}){
 }
 function change(remote){
  if(busy||view?.auto){say('Stop Autopilot or wait for the current request first.');return}
- returnToLab=false;version++;ready=false;connected=remote;token='';view=null;showAccountInfo(null);clearTicket();say('');local.auto=null;
+ resetJournal();returnToLab=false;version++;ready=false;connected=remote;token='';view=null;showAccountInfo(null);clearTicket();say('');local.auto=null;
  $('practice').setAttribute('aria-pressed',!remote);$('connect').setAttribute('aria-pressed',remote);
  $('stockPicker').value=remote?'':'DEMO';$('symbol').value=remote?'':'DEMO';hide('customTicker');$('pass').value='';
  if(remote){hide('desk');show('login');$('pass').focus()}else refresh();
@@ -288,4 +288,91 @@ $('replay').onclick=()=>{selection=null;labMode='labReplay';loadLab()};
 $('forward').onclick=()=>{selection=null;labMode='labForward';loadLab()};
 $('labReload').onclick=loadLab;
 setInterval(()=>{if($('lab').open&&connected&&ready&&labMode==='labForward'&&!document.hidden)loadLab()},300000);
+let returnToJournal=false,jSeq=0,jKind='day',jPage=0;
+const jClock=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit'});
+const jCost=n=>n==null?'Cost unavailable':'$'+n.toFixed(7);
+const jMoney=n=>Math.abs(n)>0&&Math.abs(n)<.01?n.toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:5}):money(n);
+function jAdd(parent,tag,value,cls){
+ const el=document.createElement(tag);el.textContent=value;if(cls)el.className=cls;parent.append(el);return el;
+}
+function resetJournal(){
+ returnToJournal=false;jSeq++;hide('jResults');hide('jPrivate');
+ $('jEntries').replaceChildren();$('jSources').replaceChildren();
+ for(const id of ['jStatus','jNet','jCounts','jTokens','jMissed','jWarn','jWins','jPage','jRange'])$(id).textContent='';
+}
+function openJournal(){
+ $('historyModal').showModal();$('historyModal').scrollTop=0;
+ const auth=connected&&ready&&!!token;
+ $('jGate').hidden=auth;$('jPrivate').hidden=!auth;
+ if(auth){
+  const x=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',month:'2-digit',day:'2-digit',year:'numeric'}).formatToParts(new Date()).map(p=>[p.type,p.value]));
+  $('jDate').value=x.year+'-'+x.month+'-'+x.day;
+  loadReport();
+ }
+}
+function renderEntry(d){
+ const row=jAdd($('jEntries'),'section','');
+ const top=jAdd(row,'div','','row');
+ jAdd(top,'strong',d.side.toUpperCase()+' · '+d.symbol,d.side==='buy'?'up':d.side==='sell'?'down':'');
+ jAdd(top,'small',jClock.format(d.at)+' ET');
+ jAdd(row,'p',d.source+' · Bid '+money(d.bid)+' / Ask '+money(d.ask));
+ jAdd(row,'p',d.reason,'rationale');
+ if(d.proposed)jAdd(row,'p','Original AI choice · '+d.proposed+' · '+d.originalReason);
+ if(d.status)jAdd(row,'p',d.status+' · '+d.qty+' shares · Limit '+money(d.limit));
+ else if(['buy','sell'].includes(d.side))jAdd(row,'p','No submission recorded');
+ if(d.avg){
+  jAdd(row,'p',d.filled+' filled @ '+jMoney(d.avg)+' · '+jClock.format(d.fillTime)+' ET');
+  if(d.side==='sell')jAdd(row,'p',d.pnl==null?'Entry basis unavailable':'Entry '+jMoney(d.basis)+' → Exit '+jMoney(d.avg)+' · '+jMoney(d.pnl),d.pnl>=0?'up':'down');
+ }
+ if(d.target){
+  const alt=d.held?'Sell now vs hold':'Buy now vs stay out';
+  jAdd(row,'p',d.mark?'30 min · '+jMoney(d.mark)+' · '+alt+' '+jMoney(d.delta)+'/share':d.noBar?'30 min · No matching bar':'30 min · Awaiting price');
+ }
+ const info=jAdd(row,'details','');jAdd(info,'summary','Position and API usage');
+ jAdd(info,'p',d.held+' shares held'+(d.basis?' · Basis '+jMoney(d.basis):'')+(d.budget?' · Budget '+money(d.budget):''));
+ const u=d.usage;
+ jAdd(info,'p',u?[u.model,u.input==null?'Tokens unavailable':u.input+' in ('+u.cached+' cached) · '+u.output+' out',jCost(u.cost)].filter(Boolean).join(' · '):'No AI call');
+}
+function showReport({summary:s,groups,rows,page,start,end}){
+ jPage=page;
+ const sum=k=>groups.reduce((a,b)=>a+(b[k]||0),0);
+ const net=sum('net'),exits=sum('exits'),wins=sum('wins');
+ $('jRange').textContent=jKind==='day'?start:start+' – '+new Date(Date.parse(end)-86400000).toISOString().slice(0,10);
+ $('jNet').textContent=exits?jMoney(net):'—';$('jNet').className=exits?(net>=0?'up':'down'):'';
+ $('jWins').textContent=exits?wins+' of '+exits+' sells profitable · '+Math.round(100*wins/exits)+'%':'No realized results yet';
+ $('jSources').replaceChildren();
+ for(const g of groups)jAdd($('jSources'),'p',g.source+' · '+g.fills+(g.fills===1?' order with fills':' orders with fills')+(g.exits?' · '+jMoney(g.net):''));
+ $('jCounts').textContent=(s.buys||0)+' buy · '+(s.sells||0)+' sell · '+(s.holds||0)+' hold';
+ $('jTokens').textContent='AI tokens · '+(s.inputs||0)+' in / '+(s.outputs||0)+' out · Est. '+jCost(s.cost||0);
+ $('jMissed').textContent=s.measured?'Alternative ahead after 30 min · '+(s.better||0)+' of '+s.measured+' holds before costs.':'No 30-minute hold comparisons available yet.';
+ $('jWarn').textContent=[s.pending?s.pending+' orders awaiting confirmation':'',s.errors?s.errors+' evaluation errors':'',s.unknown?s.unknown+' unpriced evaluations':'',sum('missing')?sum('missing')+' sells missing basis':''].filter(Boolean).join(' · ');
+ $('jEntries').replaceChildren();rows.forEach(renderEntry);
+ if(!s.n)jAdd($('jEntries'),'p','No decisions this period. Recording starts with the first paper evaluation after the journal update.');
+ $('jPrev').disabled=!page;$('jNext').disabled=(page+1)*30>=s.n;
+ $('jPage').textContent=s.n?page*30+1+'–'+(page*30+rows.length)+' of '+s.n:'0 decisions';
+ show('jResults');
+}
+async function loadReport(page=0){
+ const seq=++jSeq;
+ for(const kind of ['day','week','month'])$('j'+kind).setAttribute('aria-pressed',kind===jKind);
+ hide('jResults');$('jStatus').textContent='Loading report…';
+ try{
+  const data=await api('decisions',{kind:jKind,date:$('jDate').value,page});
+  if(seq!==jSeq)return;
+  $('jStatus').textContent='';showReport(data);
+ }catch(e){if(seq===jSeq)$('jStatus').textContent=e.message}
+}
+$('historyOpen').onclick=openJournal;
+$('historyClose').onclick=()=>$('historyModal').close();
+$('historyModal').onclose=()=>{jSeq++};
+$('jSign').onclick=()=>{
+ $('historyModal').close();
+ if(!connected)change(true);
+ if(connected){returnToLab=false;returnToJournal=true;$('pass').focus()}
+};
+for(const kind of ['day','week','month'])$('j'+kind).onclick=()=>{jKind=kind;loadReport()};
+$('jDate').onchange=()=>loadReport();
+$('jRefresh').onclick=()=>loadReport(jPage);
+$('jPrev').onclick=()=>{loadReport(jPage-1);$('historyModal').scrollTop=0};
+$('jNext').onclick=()=>{loadReport(jPage+1);$('historyModal').scrollTop=0};
 change(false);
