@@ -150,7 +150,7 @@ function showStockClock(){
  label.dataset.state=state;
  const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
  if(next.textContent!==detail)next.textContent=detail;
- $('deskBuild').textContent='UI v73.0 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+ $('deskBuild').textContent='UI v74.0 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
 }
 let monitorServerAt=0,monitorReceivedAt=0;
 const monitorNow=()=>monitorServerAt?monitorServerAt+Math.max(0,Date.now()-monitorReceivedAt):Date.now();
@@ -460,7 +460,7 @@ $('forward').onclick=()=>{selection=null;labMode='labForward';loadLab()};
 $('labReload').onclick=loadLab;
 setInterval(()=>{if(currentPage==='lab'&&labKind==='stocks'&&connected&&ready&&labMode==='labForward'&&!document.hidden)loadLab()},300000);
 // Futures requests have their own state and never invoke paper-order actions.
-let labKind='stocks',futuresSeq=0,futuresBusy=false,futuresConfigured=false,futuresQuote=null;
+let labKind='stocks',futuresSeq=0,futuresBusy=false,futuresConfigured=false,futuresQuote=null,futuresResult=null;
 const futuresFields=['futuresProduct','futuresStart','futuresEnd'];
 function futuresControls(){
  const auth=connected&&ready&&!!token;
@@ -472,7 +472,7 @@ function futuresControls(){
 function clearFuturesQuote(){futuresQuote=null;hide('futuresApproval');$('futuresQuoteText').textContent='';futuresControls()}
 function resetFutures(){
  futuresSeq++;futuresBusy=false;futuresConfigured=false;clearFuturesQuote();
- hide('futuresResults');$('futuresLedger').replaceChildren();$('futuresCurve').replaceChildren();
+ hide('futuresResults');futuresResult=null;$('futuresRanking').replaceChildren();$('futuresLedger').replaceChildren();$('futuresCurve').replaceChildren();
  for(const id of ['futuresMessage','futuresStatusText','futuresBudget','futuresWindow','futuresNet','futuresDip','futuresEquity','futuresTrades','futuresCosts','futuresGaps','futuresBaseline','futuresResultSymbol'])$(id).textContent='';
 }
 function futuresBudgetText(d){
@@ -484,7 +484,7 @@ async function futuresStatus(){
  const seq=++futuresSeq;futuresBusy=true;futuresConfigured=false;clearFuturesQuote();
  $('futuresStatusText').textContent='Checking historical lab…';
  try{const d=await api('futuresStatus');if(seq!==futuresSeq)return;
-  if(d.futuresVersion!==1)throw Error('Futures backend update required.');
+  if(d.futuresVersion!==1||d.comparisonVersion!==1)throw Error('V74 futures backend update required.');
   futuresConfigured=d.configured===true;futuresBudgetText(d);
   $('futuresStatusText').textContent=futuresConfigured?'Historical lab available · Worker key configured (provider access not yet tested).':'Databento key missing in Cloudflare.';
  }catch(e){if(seq===futuresSeq)$('futuresStatusText').textContent=e.message}
@@ -498,6 +498,9 @@ function selectLab(kind){
 }
 function loadSelectedLab(){if(labKind==='futures'){futuresControls();if(!futuresBusy&&!futuresConfigured)futuresStatus()}else loadLab()}
 function utcField(id){const v=$(id).value;if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v))throw Error('Enter both UTC times.');return v+':00.000Z'}
+const futureClock=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
+function futuresTime(s){const t=new Date(s);return Number.isFinite(+t)?futureClock.format(t):'—'}
+function updateFuturesTimes(){for(const id of ['futuresStart','futuresEnd']){let v='';try{v=futuresTime(utcField(id))}catch{}$(id+'CT').textContent=v}}
 function futuresSpec(){return {product:$('futuresProduct').value,start:utcField('futuresStart'),end:utcField('futuresEnd')}}
 async function getFuturesEstimate(){
  if(futuresBusy||!futuresConfigured||!connected||!ready||!token)return;
@@ -506,17 +509,36 @@ async function getFuturesEstimate(){
  $('futuresMessage').textContent='Requesting cost estimate only…';
  try{const d=await api('futuresQuote',spec);if(seq!==futuresSeq)return;
   const q=d.quote;
-  if(d.futuresVersion!==1||!q||typeof q.id!=='string'||!Number.isFinite(q.cost)||q.cost<0||q.cost>.10||!Number.isFinite(q.expires)||q.expires<=Date.now()||!['product','start','end'].every(k=>q.spec?.[k]===spec[k]))throw Error('Unexpected estimate. Request a fresh quote.');
+  if(d.futuresVersion!==1||d.comparisonVersion!==1||!q||typeof q.id!=='string'||!Number.isFinite(q.cost)||q.cost<0||q.cost>.10||!Number.isFinite(q.expires)||q.expires<=Date.now()||!['product','start','end'].every(k=>q.spec?.[k]===spec[k]))throw Error('Unexpected estimate. Request a fresh quote.');
   futuresQuote=q;futuresBudgetText(d);
-  $('futuresQuoteText').textContent=q.spec.product+' · '+q.spec.start+' to '+q.spec.end+' · estimated '+q.cost.toFixed(6)+' USD (not actual billing). Quote expires '+new Date(q.expires).toLocaleTimeString()+'.';
+  $('futuresQuoteText').textContent=q.spec.product+' · '+futuresTime(q.spec.start)+' to '+futuresTime(q.spec.end)+' · estimated '+q.cost.toFixed(6)+' USD (not actual billing). Quote expires '+new Date(q.expires).toLocaleTimeString()+'.';
   show('futuresApproval');$('futuresMessage').textContent='Confirm only if you approve metered historical data.';
  }catch(e){if(seq===futuresSeq)$('futuresMessage').textContent=e.message}
  finally{if(seq===futuresSeq){futuresBusy=false;futuresControls()}}
 }
 function renderFutures(d){
- const r=d.result;if(d.futuresVersion!==1||r?.source!=='databento'||!Array.isArray(r.trades)||!Array.isArray(r.equity)||!Number.isFinite(r.netPnl)||!Number.isFinite(r.endingEquity))throw Error('Invalid replay result.');
+ const list=d.comparison?.portfolios;
+ const ids=['sma','ema','vwap','breakout','momentum','adaptive'];
+ if(d.futuresVersion!==1||d.comparisonVersion!==1||d.comparison?.comparisonVersion!==1||!Array.isArray(list)||list.length!==6||!ids.every(id=>list.filter(r=>r.id===id).length===1)||list.some(r=>r.source!=='databento'||r.product!==d.spec.product||!Array.isArray(r.trades)||!Array.isArray(r.equity)||![r.netPnl,r.endingEquity,r.maxDrawdown,r.fees,r.capital].every(Number.isFinite)))throw Error('Invalid strategy comparison.');
+ futuresResult=d;
+ $('futuresComparisonNote').textContent='Six portfolios · one data download · each starts at $500. Ranked by net P&L for this window only. AI Autopilot not simulated.';
+ const rank=$('futuresRanking');rank.replaceChildren();
+ const sorted=[...list].sort((a,b)=>b.netPnl-a.netPnl||a.maxDrawdown-b.maxDrawdown||a.id.localeCompare(b.id));
+ for(const r of sorted){
+  const b=document.createElement('button');b.className='futures-rank';b.dataset.strategy=r.id;
+  const title=document.createElement('strong'),meta=document.createElement('small'),value=document.createElement('strong');
+  title.textContent=r.name;meta.textContent='Drawdown '+money(r.maxDrawdown)+' · '+r.trades.length+' trades';fmt(value,r.netPnl);
+  const left=document.createElement('span');left.append(title,meta);b.append(left,value);
+  b.onclick=()=>renderPortfolio(r.id);rank.append(b);
+ }
+ renderPortfolio('sma');futuresBudgetText(d);show('futuresResults');
+}
+function renderPortfolio(id){
+ const d=futuresResult,r=d?.comparison?.portfolios.find(x=>x.id===id);if(!r)return;
+ $('futuresSelected').textContent=r.name;$('futuresRule').textContent=r.description;
+ for(const b of $('futuresRanking').querySelectorAll('button'))b.setAttribute('aria-pressed',b.dataset.strategy===id);
  $('futuresResultSymbol').textContent=r.product+' · SIM';
- $('futuresWindow').textContent=d.spec.start+' to '+d.spec.end+' · Instrument '+r.instrumentId;
+ $('futuresWindow').textContent=futuresTime(d.spec.start)+' – '+futuresTime(d.spec.end)+' · Instrument '+r.instrumentId;
  fmt($('futuresNet'),r.netPnl);$('futuresDip').textContent=money(r.maxDrawdown);$('futuresEquity').textContent=money(r.endingEquity);
  $('futuresTrades').textContent=r.trades.length+' / '+(r.winRate==null?'—':(100*r.winRate).toFixed(1)+'%');
  $('futuresCosts').textContent='Modeled trade commissions '+money(r.fees)+' · Data estimate '+Number(d.estimate).toFixed(6)+' USD.';
@@ -531,9 +553,8 @@ function renderFutures(d){
   line.setAttribute('points',values.map((v,i)=>(10+320*i/(values.length-1)).toFixed(2)+','+y(v).toFixed(2)).join(' '));line.setAttribute('fill','none');line.setAttribute('stroke','currentColor');line.setAttribute('stroke-width','2');svg.append(line);
  }
  $('futuresLedger').replaceChildren();
- for(const t of r.trades)item('futuresLedger',t.side.toUpperCase()+' · '+t.reason,money(t.pnl),t.entryTime+' → '+t.exitBar+' · '+t.entryPrice+' → '+t.exitPrice+' · adverse '+money(t.maxAdverseDollars));
+ for(const t of r.trades)item('futuresLedger',t.side.toUpperCase()+' · '+t.reason,money(t.pnl),futuresTime(t.entryTime)+' → '+futuresTime(t.exitBar)+' · '+t.entryPrice+' → '+t.exitPrice+' · worst adverse '+money(t.maxAdverseDollars)+' · stop/target '+t.stopTicks+'/'+t.targetTicks+' ticks');
  if(!r.trades.length)$('futuresLedger').textContent='No simulated trades.';
- futuresBudgetText(d);show('futuresResults');
 }
 async function runFuturesReplay(){
  const q=futuresQuote;
@@ -549,11 +570,12 @@ async function runFuturesReplay(){
 $('stockLabTab').onclick=()=>selectLab('stocks');$('futuresLabTab').onclick=()=>selectLab('futures');
 $('futuresCheck').onclick=futuresStatus;$('futuresEstimate').onclick=getFuturesEstimate;$('futuresDownload').onclick=runFuturesReplay;
 $('futuresSignIn').onclick=()=>{if(!connected&&!change(true))return;returnToLab=true;returnToJournal=false;navigate('autopilot')};
-for(const id of futuresFields)$(id).oninput=()=>{clearFuturesQuote();hide('futuresResults');$('futuresMessage').textContent='Request an estimate for the new selection.'};
+for(const id of futuresFields)$(id).oninput=()=>{updateFuturesTimes();clearFuturesQuote();hide('futuresResults');$('futuresMessage').textContent='Request an estimate for the new selection.'};
 const defaultDate=new Date(Date.now()-3*86400000);
 while([0,6].includes(defaultDate.getUTCDay()))defaultDate.setUTCDate(defaultDate.getUTCDate()-1);
 const defaultDay=defaultDate.toISOString().slice(0,10);
-$('futuresStart').value=defaultDay+'T14:30';$('futuresEnd').value=defaultDay+'T16:30';
+const summerOffset=Number(new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',hour:'numeric',hourCycle:'h23'}).format(new Date(defaultDay+'T12:00:00Z')))===7?13:14;
+$('futuresStart').value=defaultDay+'T'+summerOffset+':30';$('futuresEnd').value=defaultDay+'T'+(summerOffset+2)+':30';updateFuturesTimes();
 let returnToJournal=false,jSeq=0,jKind='day',jPage=0;
 const jClock=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit'});
 const jCost=n=>n==null?'Cost unavailable':'$'+n.toFixed(7);
