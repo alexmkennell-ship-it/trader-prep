@@ -46,8 +46,10 @@
 <div id="jResults" hidden>
 <section id="jHero"><div class="row"><strong>Realized P&amp;L</strong><small id="jRange"></small></div>
 <div id="jNet"></div><div id="jWins"></div><div id="jSources"></div></section>
-<section id="jStats"><h2 id="jCounts"></h2><p id="jTokens"></p><p id="jMissed"></p><p id="jWarn"></p></section>
+<section id="jStats"><h2 id="jCounts"></h2><p id="jTokens"></p><p id="jDip"></p><p id="jMissed"></p><p id="jWarn"></p></section>
 <details><summary>How to read the report</summary>
+<p>Worst dip measures the largest loss below the original cost. Peak drop measures the largest decline from a previous high, including gains given back. These figures can overlap. Each trade may appear on several orders. Report totals show the largest individual dips.</p>
+<p>Managed trades use observed bids and sell fills, including proceeds from partial sales, before fees. Tracking starts when monitoring begins. Earlier moves and gaps between observations can be missed. Final realized results appear on sell fills.</p>
 <p>Decisions use Eastern time and weeks start Monday. Reviews count even if you skip the order. Only confirmed TraderPrep paper fills count toward results. Each filled sell uses its average fill price against the position’s average entry at submission, before fees. Partial fills update one order. Results group by exit method and latest fill date.</p>
 <p>For a hold, compare buying at the ask while flat or selling at the bid while invested with the first full 30-minute interval’s closing price on IEX. This is a hypothetical comparison per share, excluding costs. Missing bars and horizons past close are skipped.</p>
 <p>Estimated GPT-4o mini charges use reported tokens at $0.15 input, $0.075 cached input and $0.60 output per million. Unknown costs are excluded. Strategy Lab has its own history.</p></details>

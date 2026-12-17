@@ -39,3 +39,11 @@ test('existing exposure and new sessions need separate explicit confirmations',(
  assert.match(js,/data.positions.length===1&&p.side==='long'/);
  assert.match(js,/connected&&!data.auto&&o.client_order_id/);
 });
+test('Strategy Lab measures recovered dips and resets for each new position',()=>{
+ const js=fs.readFileSync('paper.js','utf8');
+ const labDips=Function(js.slice(js.indexOf('function labDips'),js.indexOf('function drawLab'))+';return labDips')();
+ const fills=[{side:'Buy',time:'a'},{side:'Sell',time:'c'},{side:'Buy',time:'d'}];
+ const dips=labDips(['start','a','b','c','d'],{fills,curve:[25,25,24.5,26,25.75]});
+ assert.equal(dips.get(fills[1]),.5);
+ assert.equal(dips.get(fills[2]),.25);
+});

@@ -95,7 +95,7 @@ function showGuard(data){
  if(g?.bought){
   heading.textContent=g.exit?'Exit in progress':g.stop==='new'?'DAY stop on file · '+money(g.floor):'Stop status · '+(g.stop||'awaiting confirmation');
   detail.textContent=[g.entry?'Entry '+money(g.entry):'Waiting for fill',g.high?'Best bid seen '+money(g.high):'',
-   g.trail?'Trail '+money(g.trail):'Trail arms at +1%',g.stream?'IEX streaming':g.stop==='new'?'Quote polling / connecting':'',g.exit,
+   g.trail?'Trail '+money(g.trail):'Trail arms at +1%',g.stream?'IEX streaming':g.stop==='new'?'Quote polling / connecting':'',g.exit,g.dip?dipText(g.dip):'Awaiting dip data',
    g.stamp?'Last quote '+new Date(g.stamp).toLocaleTimeString():'',data.warning?'Status may be stale. Verify in Alpaca.':''].filter(Boolean).join(' · ');
   return;
  }
@@ -254,6 +254,24 @@ function plotLab(data){
   add('polyline',{points,fill:'none',stroke:palette[b.id],'stroke-width':b.id===selection?2.6:1.35,'stroke-dasharray':b.id===4?'5 3':'none'});
  }
 }
+function labDips(labels,b){
+ const dips=new Map();
+ let start;
+ for(const f of b.fills){
+  const i=labels.indexOf(f.time);
+  if(i<1)continue;
+  if(f.side==='Buy')start={i,f};
+  else if(f.side==='Sell'&&start){
+   const base=b.curve[start.i-1],low=Math.min(base,...b.curve.slice(start.i,i+1));
+   dips.set(f,Math.max(0,base-low));start=null;
+  }
+ }
+ if(start){
+  const base=b.curve[start.i-1];
+  dips.set(start.f,Math.max(0,base-Math.min(...b.curve.slice(start.i))));
+ }
+ return dips;
+}
 function drawLab(data){
  show('labBody');
  $('labInstrument').textContent=data.sample?'Fictional demo':'GLD · '+(labMode==='labReplay'?'Replay':'Forward');
@@ -268,11 +286,16 @@ function drawLab(data){
   $('portfolio').textContent=b.name+' · '+money(b.equity);
   $('rule').textContent=b.rule;
   $('stats').textContent='Net '+money(b.net)+' · Realized '+money(b.realized)+' · Open '+money(b.open)+' · Cash '+money(b.cash)+' · '+(b.closed?Math.round(100*b.wins/b.closed)+'% wins':'No closed trades')+(b.id===4?'':' · '+money(b.net-data.books[4].net)+' vs hold')+(b.pending?' · Pending '+b.pending:'');
+  const dips=labDips(data.labels,b);
+  let peak=25,drop=0;
+  for(const v of b.curve){peak=Math.max(peak,v);drop=Math.max(drop,peak-v)}
+  $('stats').textContent+=' · Portfolio peak drop '+jMoney(drop)+' · Dips measured at bar closes';
   $('ledgerTitle').textContent='Trade history · '+b.fills.length+' fills';
   $('ledger').replaceChildren();
   for(const f of b.fills.slice().reverse()){
    const row=document.createElement('p');
    row.textContent=f.time+' ET · '+f.side+' '+f.qty+' @ '+money(f.price)+' · '+f.reason+(f.pnl==null?'':' · P&L '+money(f.pnl));
+   if(dips.has(f))row.textContent+=' · Worst dip '+jMoney(dips.get(f));
    $('ledger').append(row);
   }
  }
@@ -323,13 +346,16 @@ let returnToJournal=false,jSeq=0,jKind='day',jPage=0;
 const jClock=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit'});
 const jCost=n=>n==null?'Cost unavailable':'$'+n.toFixed(7);
 const jMoney=n=>Math.abs(n)>0&&Math.abs(n)<.01?n.toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:5}):money(n);
+function dipText(d){
+ return 'Cost '+jMoney(d.basis)+' · Worst dip '+jMoney(d.worst)+' · Low value '+jMoney(d.basis-d.worst)+' · Peak drop '+jMoney(d.drawdown)+(d.existing?' · Since protection started':'');
+}
 function jAdd(parent,tag,value,cls){
  const el=document.createElement(tag);el.textContent=value;if(cls)el.className=cls;parent.append(el);return el;
 }
 function resetJournal(){
  returnToJournal=false;jSeq++;hide('jResults');hide('jPrivate');
  $('jEntries').replaceChildren();$('jSources').replaceChildren();
- for(const id of ['jStatus','jNet','jCounts','jTokens','jMissed','jWarn','jWins','jPage','jRange'])$(id).textContent='';
+ for(const id of ['jStatus','jNet','jCounts','jTokens','jDip','jMissed','jWarn','jWins','jPage','jRange'])$(id).textContent='';
 }
 function openJournal(){
  $('historyModal').showModal();$('historyModal').scrollTop=0;
@@ -351,6 +377,7 @@ function renderEntry(d){
  if(d.proposed)jAdd(row,'p','Original AI choice · '+d.proposed+' · '+d.originalReason);
  if(d.status)jAdd(row,'p',d.status+' · '+d.qty+' shares · '+(d.orderType==='stop'?'Stop '+money(d.stopPrice):d.orderType==='market'?'Market':'Limit '+money(d.limit)));
  else if(['buy','sell'].includes(d.side))jAdd(row,'p','No submission recorded');
+ if(d.dip)jAdd(row,'p',dipText(d.dip));
  if(d.avg){
   jAdd(row,'p',d.filled+' filled @ '+jMoney(d.avg)+' · '+jClock.format(d.fillTime)+' ET');
   if(d.side==='sell')jAdd(row,'p',d.pnl==null?'Entry basis unavailable':'Entry '+jMoney(d.basis)+' → Exit '+jMoney(d.avg)+' · '+jMoney(d.pnl),d.pnl>=0?'up':'down');
@@ -375,6 +402,7 @@ function showReport({summary:s,groups,rows,page,start,end}){
  for(const g of groups)jAdd($('jSources'),'p',g.source+' · '+g.fills+(g.fills===1?' order with fills':' orders with fills')+(g.exits?' · '+jMoney(g.net):''));
  $('jCounts').textContent=(s.buys||0)+' buy · '+(s.sells||0)+' sell · '+(s.holds||0)+' hold';
  $('jTokens').textContent='AI tokens · '+(s.inputs||0)+' in / '+(s.outputs||0)+' out · Est. '+jCost(s.cost||0);
+ $('jDip').textContent=s.worstDip==null?'No managed dip data for this period.':'Worst observed trade dip '+jMoney(s.worstDip)+' · Largest peak drop '+jMoney(s.maxDrawdown);
  $('jMissed').textContent=s.measured?'Alternative ahead after 30 min · '+(s.better||0)+' of '+s.measured+' holds before costs.':'No 30-minute hold comparisons available yet.';
  $('jWarn').textContent=[s.pending?s.pending+' orders awaiting confirmation':'',s.errors?s.errors+' evaluation errors':'',s.unknown?s.unknown+' unpriced evaluations':'',sum('missing')?sum('missing')+' sells missing basis':''].filter(Boolean).join(' · ');
  $('jEntries').replaceChildren();rows.forEach(renderEntry);
