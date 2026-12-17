@@ -160,7 +160,7 @@ async function submit(env,storage,s,ticket,auto=false){
   s.notice='Broker rejected order. No automatic retry.';await storage.put('desk',s);throw new DeskError(s.notice);
  }
  // A successful HTTP response with missing identity is still ambiguous.
- requireThat(uuid.test(order?.id),'Order response unverified. Reconcile before retrying.');
+ requireThat(uuid.test(order?.id)&&order.client_order_id===client_order_id&&order.symbol===symbol&&order.side===side&&Math.abs(+order.qty-qty)<1e-9,'Order response unverified. Reconcile before retrying.');
  logFill(storage.sql,a.id,order);
  if(auto&&side==='buy'&&s.auto?.manage)s.auto.buyId=order.id;
  s.pending=null;s.pendingOrder=null;await storage.put('desk',s);
