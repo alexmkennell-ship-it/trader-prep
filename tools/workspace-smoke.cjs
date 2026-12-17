@@ -17,7 +17,7 @@ const server=http.createServer((req,res)=>{
   for(const viewport of [{width:390,height:844},{width:1280,height:900}]){
    const context=await browser.newContext({viewport,serviceWorkers:'block'});
    const page=await context.newPage(),actions=[],errors=[];
-   let fixture='idle',acceptDialog=false,dialogs=0;
+   let fixture='idle',acceptDialog=false,dialogs=0,quotedSpec=null;
    page.on('pageerror',e=>errors.push(e.message));
    page.on('dialog',d=>{dialogs++;return acceptDialog?d.accept():d.dismiss()});
    await page.route('**/*',async route=>{
@@ -27,10 +27,13 @@ const server=http.createServer((req,res)=>{
     if(url==='https://trader-prep-autopilot.alexmkennell.workers.dev/desk'){
      const headers={'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type'};
      if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
-     const action=JSON.parse(req.postData()||'{}').action;actions.push(action);
-     if(!['status','decisions','labReplay','labForward'].includes(action))return route.fulfill({status:403,headers,json:{error:'Test disallows trading actions'}});
+     const request=JSON.parse(req.postData()||'{}'),action=request.action;actions.push(action);
+     if(!['status','decisions','labReplay','labForward','futuresStatus','futuresQuote','futuresReplay'].includes(action))return route.fulfill({status:403,headers,json:{error:'Test disallows trading actions'}});
      const now=Date.now();
      let body=action==='status'?{deskVersion:71,strategyVersion:1,recoveryVersion:1,monitorVersion:1,guardVersion:1,fractionalVersion:1,enabled:true,accountIdStatus:'matched',paperAccountId:'12345678-1234-1234-1234-123456789abc',accountAsOf:now,monitor:{at:now},market:{open:true,at:now,next:now+3600000},risk:{dailyBuyMax:250,dailyLossMax:25},riskUsed:0,lossUsed:0,equity:100000.49,cash:100000.49,power:200000.98,day:.46,positions:[],orders:[],journalRealized:{count:0,pnl:0}}:action==='decisions'?{start:'2026-12-17',end:'2026-12-18',summary:{n:0},groups:[],rows:[],page:0}:{warning:'No fixture results',labels:['Start'],books:[],gaps:0,updated:now};
+     if(action==='futuresStatus')body={futuresVersion:1,configured:true,estimatedReserved:0,downloads:0};
+     if(action==='futuresQuote'){quotedSpec={product:request.product,start:request.start,end:request.end};body={futuresVersion:1,quote:{id:'mock-quote',spec:quotedSpec,cost:.02,expires:now+120000},estimatedReserved:0,downloads:0}}
+     if(action==='futuresReplay'){assert.equal(request.confirm,true);assert.equal(request.id,'mock-quote');body={futuresVersion:1,spec:quotedSpec,estimate:.02,estimatedReserved:.02,downloads:1,missingEdges:0,result:{source:'databento',product:quotedSpec.product,instrumentId:12,capital:500,netPnl:10,endingEquity:510,maxDrawdown:5,trades:[{side:'long',reason:'target',pnl:10,entryTime:quotedSpec.start,exitBar:quotedSpec.end,entryPrice:7000,exitPrice:7002,maxAdverseDollars:5}],equity:[{value:500},{value:495},{value:510}],fees:2,winRate:1,syntheticMinutes:0,baselinePnl:0}}}
      if(action==='status'&&fixture!=='idle'){
       const position={symbol:'NVDA',side:'long',qty:.25,entry:100,last:100.4,pnl:.1};
       if(fixture==='active')Object.assign(body,{auto:{symbol:'NVDA',budget:25,until:now+1800000,holdUntil:now+1800000},positions:[position],protection:{bought:true,stop:'new',floor:99,entry:100,high:100.4,stamp:now,dip:{worst:.05,drawdown:.1}},monitor:{at:now,protection:{stop:'new',floor:99}}});
@@ -111,12 +114,22 @@ const server=http.createServer((req,res)=>{
    assert.doesNotMatch(await desk.locator('#notice').textContent(),/Previously absent order appeared/);
    await page.screenshot({path:'test-screenshots/late-'+viewport.width+'.png'});
    await refresh('idle');await desk.locator('#lateOrderInfo').waitFor({state:'hidden'});
+   await page.locator('[data-page="lab"]').click();await desk.locator('#lab').waitFor({state:'visible'});
+   await desk.locator('#futuresLabTab').click();await desk.locator('#futuresStatusText').filter({hasText:'Worker key configured'}).waitFor();
+   assert.equal(actions.includes('futuresQuote'),false);assert.equal(actions.includes('futuresReplay'),false);
+   await desk.locator('#futuresEstimate').click();await desk.locator('#futuresApproval').waitFor({state:'visible'});
+   acceptDialog=false;await desk.locator('#futuresDownload').click();assert.equal(actions.includes('futuresReplay'),false);
+   acceptDialog=true;await desk.locator('#futuresDownload').click();await desk.locator('#futuresResults').waitFor({state:'visible'});
+   assert.match(await desk.locator('#futuresNet').innerText(),/10\.00/);
+   assert.equal(actions.filter(a=>a==='futuresReplay').length,1);
+   await page.screenshot({path:'test-screenshots/futures-'+viewport.width+'.png'});
    await page.locator('[data-page="settings"]').click();await desk.locator('#settingsPage').waitFor({state:'visible'});
    await desk.locator('#practice').click();await desk.locator('#demoBanner').waitFor({state:'visible'});
    await page.locator('#paperOnly').filter({hasText:'DEMO'}).waitFor();
    await page.screenshot({path:'test-screenshots/demo-'+viewport.width+'.png'});
    assert.ok(actions.includes('status')&&actions.includes('decisions'));
-   assert.ok(actions.every(a=>['status','decisions','labReplay','labForward'].includes(a)));
+   await page.locator('[data-page="lab"]').click();await desk.locator('#futuresLabPage').waitFor({state:'visible'});assert.equal(await desk.locator('#futuresEstimate').isDisabled(),true);assert.equal(await desk.locator('#futuresResults').isVisible(),false);
+   assert.ok(actions.every(a=>['status','decisions','labReplay','labForward','futuresStatus','futuresQuote','futuresReplay'].includes(a)));
    assert.deepEqual(errors,[]);
    await context.close();console.log('Browser smoke passed: '+viewport.width+'px');
   }
