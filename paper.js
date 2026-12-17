@@ -52,8 +52,10 @@ const tradeAmount=()=>Number($('tradeAmount').value);
 const validAmount=()=>Number.isFinite(tradeAmount())&&tradeAmount()>=1&&tradeAmount()<=250&&Math.abs(tradeAmount()*100-Math.round(tradeAmount()*100))<1e-7;
 function controls(){
  const sim=!connected;
- const locked=(connected&&mode===2&&view?.guardVersion!==1)||busy||!view?.enabled||view?.warning||view?.auto||view?.pending||(connected&&view?.fractionalVersion!==1);
+ const locked=(connected&&(!view?.accountIdStatus||view.accountIdStatus!=='matched'||view?.deskVersion!==70||view?.partial))||(connected&&mode===2&&view?.guardVersion!==1)||busy||!view?.enabled||view?.warning||view?.auto||view?.pending||(connected&&view?.fractionalVersion!==1);
  $('symbol').readOnly=sim;
+ $('reconcilePending').hidden=sim||!view?.pending;
+ $('reconcilePending').disabled=busy||view?.deskVersion!==70;
  $('stockPicker').disabled=sim||busy||!!view?.auto||!!view?.pending;
  $('symbol').disabled=busy||!!view?.auto||!!view?.pending;
  $('trade').hidden=mode!==0;$('units').hidden=!sim||mode!==0;$('dollars').hidden=sim;$('sellAll').hidden=sim||mode!==0;$('action').hidden=mode===0;
@@ -85,7 +87,7 @@ $('copyAccountId').onclick=async()=>{
  try{await navigator.clipboard.writeText(id);$('copyAccountStatus').textContent='UUID copied.';}
  catch{field.focus();field.select();field.setSelectionRange(0,id.length);$('copyAccountStatus').textContent='UUID selected. Use your device’s Copy command.';}
 };
-const exitTerms='Request a 1% DAY stop after fill. At +1% trail by 0.5% without a profit cap. Exit at or below entry after the 30-minute window, on a $25 daily account loss, on stop rejection, or 5 minutes before close. Managed exits cancel the stop before a market sell. Gaps and slippage are possible. Verify fills. Stopping leaves outstanding orders in place.';
+const exitTerms='Request a 1% DAY stop after fill. At +1% trail by 0.5% without a profit cap. Exit at or below entry after the 30-minute window, on a $25 daily account loss, on stop rejection, or 5 minutes before close. Managed exits cancel the stop before a market sell. Gaps and slippage are possible. Verify fills. Stop entries keeps V70 managed positions under exit protection. Manual or legacy positions require review.';
 const ctClock=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
 function marketState(m,now){
  if(typeof m?.open!=='boolean'||!Number.isFinite(m.at)||!Number.isFinite(m.next)||Math.abs(now-m.at)>=45000||m.next<=now)return 'unknown';
@@ -100,13 +102,15 @@ function showStockClock(){
  if(next.textContent!==detail)next.textContent=detail;
  $('deskBuild').textContent='Paper v70'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
 }
-const ageText=t=>Number.isFinite(t)&&t>0?Math.max(0,Math.floor((Date.now()-t)/1000))+'s ago':'Unavailable';
+let monitorServerAt=0,monitorReceivedAt=0;
+const monitorNow=()=>monitorServerAt?monitorServerAt+Math.max(0,Date.now()-monitorReceivedAt):Date.now();
+const ageText=t=>Number.isFinite(t)&&t>0?Math.max(0,Math.floor((monitorNow()-t)/1000))+'s ago':'Unavailable';
 function updateMonitor(data=view){
  if(!connected){hide('monitorPanel');return}
  show('monitorPanel');
  const m=data?.monitor;
- $('engineHeartbeat').textContent=!m?'Engine telemetry unavailable':Date.now()-m.at>30000?'Heartbeat stale':'Worker responded '+ageText(m.at);
- $('engineTick').textContent='Last scheduled engine tick: '+ageText(m?.lastEngineTick);
+ $('engineHeartbeat').textContent=!m?'Engine telemetry unavailable':monitorNow()-m.at>30000?'Heartbeat stale':'Worker responded '+ageText(m.at);
+ $('engineTick').textContent='Last tick received: '+ageText(m?.lastEngineTick);
  $('guardCheck').textContent='Last completed protection check: '+ageText(m?.lastGuardCheck);
  $('quoteAge').textContent='Last observed protected-position quote: '+ageText(m?.lastQuote)+(m?.stream?' · IEX stream':'');
  $('accountAge').textContent='Account snapshot: '+ageText(data?.accountAsOf)+(data?.partial?' · Cached while engine busy':'')+(data?.warning?' · Verify in Alpaca':'');
@@ -137,7 +141,7 @@ function showGuard(data){
  }
  heading.textContent=p.symbol+' · Outside Autopilot';
  detail.textContent='TraderPrep sees '+p.qty+' shares at '+money(p.entry)+'. Check existing orders in Alpaca. Managing these shares requires confirmation during regular hours, no open orders and a single long position with a cost of $250 or less.';
- if(data.enabled&&!data.warning&&!data.pending&&data.accountIdStatus==='matched'&&data.positions.length===1&&p.side==='long'&&+p.entry*+p.qty<=250.0000001){
+ if(data.deskVersion===70&&data.enabled&&!data.warning&&!data.pending&&data.accountIdStatus==='matched'&&data.positions.length===1&&p.side==='long'&&+p.entry*+p.qty<=250.0000001){
   show('adopt');
   $('adopt').onclick=()=>{
    if(busy||view!==data)return;
@@ -154,7 +158,7 @@ function draw(data){
  $('cash').textContent='Cash '+money(data.cash);$('power').textContent='Buying power '+money(data.power);
  $('state').textContent=data.auto?'Active · '+data.auto.symbol+(data.auto.budget?' · '+money(data.auto.budget):'')+(data.protection?.bought?' · Exit only':data.auto.managing?' · Exit only · 0.5% trail':' · Entries until '+new Date(data.auto.until).toLocaleTimeString()):'Autopilot off';
  $('notice').textContent=[data.warning,!data.enabled&&data.accountIdStatus!=='mismatch'?'Locked. The Worker needs STOCKS mode and PAPER_EXECUTE set to YES.':'',data.pending?'Order unconfirmed. Check Alpaca before submitting again.':'',data.notice].filter(Boolean).join(' ');
- $('foot').textContent=connected?'Stop prevents new automated orders. It leaves submitted orders and positions in place. Closing this page clears your passcode.':'Practice uses an invented price path. Reloading resets this account. No orders reach Alpaca.';
+ $('foot').textContent=connected?'Stop entries prevents new automated buys. With engine V70, managed positions and outstanding entries remain under exit supervision. Manual or legacy positions require separate review. Closing this page clears your passcode.':'Practice uses an invented price path. Reloading resets this account. No orders reach Alpaca.';
  $('positions').textContent=data.positions?.length?'':data.warning?'Unavailable':'No open positions';
  for(const p of data.positions||[])item('positions',p.qty+' × '+p.symbol,money(p.pnl)+' open','Entry '+money(p.entry)+' · Last '+money(p.last)+(+p.entry>0&&+p.qty>0&&Number.isFinite(+p.pnl)?' · '+(100*+p.pnl/(+p.entry*+p.qty)).toFixed(2)+'%':''));
  $('orders').textContent=data.orders?.length?'':data.warning?'Unavailable':'No orders yet';
@@ -170,15 +174,14 @@ function draw(data){
 async function refresh(v=version){
  const result=connected?await api('status'):demo();
  if(v!==version)return;
+ if(Number.isFinite(result.monitor?.at)){monitorServerAt=result.monitor.at;monitorReceivedAt=Date.now()}
  if(result.partial){
   last=Date.now();
   if(!ready||!view){say('Engine busy. Tap Connect again for the full account snapshot.');return}
   view={...view,monitor:result.monitor,partial:true,warning:result.warning};
   updateMonitor(view);$('notice').textContent=result.warning;controls();return;
  }
- if(result.warning&&view?.accountAsOf&&result.accountIdStatus!=='mismatch'&&result.paperAccountId===view.paperAccountId){
-  result.accountAsOf=view.accountAsOf;
- }
+ if(result.warning&&!result.accountAsOf){result.accountAsOf=null;}
  if(!result.warning&&$('message').textContent==='Refresh failed. Values may be stale.')say('');
  ready=true;last=Date.now();hide('login');show('desk');draw(result);if(connected&&returnToJournal){returnToJournal=false;openJournal()}if(connected&&returnToLab){returnToLab=false;openLab()}
 }
@@ -213,7 +216,7 @@ async function perform(action,params={}){
 }
 function change(remote){
  if(busy||view?.auto){say('Stop Autopilot or wait for the current request first.');return}
- resetJournal();returnToLab=false;version++;ready=false;connected=remote;token='';view=null;showStockClock();updateMonitor(null);showAccountInfo(null);clearTicket();say('');local.auto=null;
+ resetJournal();returnToLab=false;version++;ready=false;connected=remote;token='';view=null;monitorServerAt=0;monitorReceivedAt=0;showStockClock();updateMonitor(null);showAccountInfo(null);clearTicket();say('');local.auto=null;
  $('practice').setAttribute('aria-pressed',!remote);$('connect').setAttribute('aria-pressed',remote);
  $('stockPicker').value=remote?'':'DEMO';$('symbol').value=remote?'':'DEMO';hide('customTicker');$('pass').value='';
  if(remote){hide('desk');show('login');$('pass').focus()}else refresh();
@@ -252,7 +255,8 @@ $('confirm').onclick=()=>{
 $('symbol').oninput=()=>{clearTicket();controls()};
 $('tradeAmount').oninput=()=>{clearTicket();controls()};
 $('qty').oninput=$('discard').onclick=clearTicket;
-$('stop').onclick=()=>perform('stop');
+$('stop').onclick=()=>{if(connected&&view?.deskVersion!==70){if(!confirm('Older engine: Stop may leave an unprotected position. Verify directly in Alpaca. Continue?'))return}perform('stop')};
+$('reconcilePending').onclick=()=>perform('reconcile');
 let last=0;
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){showStockClock();if(connected)last=0}});
 setInterval(()=>{
