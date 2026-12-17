@@ -452,7 +452,9 @@ function renderEntry(d){
  else if(['buy','sell'].includes(d.side))jAdd(row,'p','No submission recorded');
  if(d.dip)jAdd(row,'p',dipText(d.dip));
  if(d.strategyInput)jAdd(row,'p','AI input · '+d.strategyInput.barsAvailable+' completed bars · Spread '+d.strategyInput.spreadBps+' bps · SPY return '+(d.strategyInput.spyReturnPct==null?'unavailable':d.strategyInput.spyReturnPct+'%'));
- if(d.executionCosts){const c=d.executionCosts;jAdd(row,'p','Estimated execution cost vs quote: '+jMoney(c.fillVsMid)+' · half-spread '+jMoney(c.halfSpread)+' · fill vs touch '+jMoney(c.fillVsQuotedTouch)+(c.indicative?' · indicative quote':'')+' (excludes fees; includes price movement)');}
+ if(Number.isFinite(d.stopFillDifference))jAdd(row,'p','Stop-price difference: '+jMoney(d.stopFillDifference)+' · positive = adverse (not fees)');
+ if(d.relatedDecision)jAdd(row,'p','AI opportunity skipped before submission');
+ if(d.executionCosts){const c=d.executionCosts;jAdd(row,'p','Estimated execution cost vs quote: '+jMoney(c.fillVsMid)+' · half-spread '+jMoney(c.halfSpread)+' · fill vs touch '+jMoney(c.fillVsQuotedTouch)+(c.indicative?' · indicative IEX quote':'')+' (excludes fees; includes price movement)');}
  if(d.avg){
   jAdd(row,'p',d.filled+' filled @ '+jMoney(d.avg)+' · '+jClock.format(d.fillTime)+' ET');
   if(d.side==='sell')jAdd(row,'p',d.pnl==null?'Entry basis unavailable':'Entry '+jMoney(d.basis)+' → Exit '+jMoney(d.avg)+' · '+jMoney(d.pnl),d.pnl>=0?'up':'down');
