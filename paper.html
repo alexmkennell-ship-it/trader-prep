@@ -13,10 +13,10 @@
 <header class="standalone-header"><a href="./index.html">‹ Markets</a><strong>TraderPrep</strong><span>PAPER ONLY</span></header>
 <main>
 <div class="row page-heading"><div><small class="eyebrow">TRADING WORKSPACE</small><h1 id="pageTitle">Autopilot</h1></div><button id="refresh">↻ Refresh</button></div>
-<div class="row" id="standaloneLinks"><button id="historyOpen">Journal</button><button id="labOpen">Strategy Lab</button><button id="settingsOpen">Settings</button></div>
+<div class="row" id="standaloneLinks"><button id="historyOpen">Journal</button><button id="labOpen">Strategy Lab</button><button id="settingsOpen">Settings</button><button id="backAutopilot">Autopilot</button></div>
 <p id="demoBanner" hidden role="status">DEMO · Fictional prices and funds. No Alpaca orders or AI requests.</p>
 <div class="row" id="paperClock"><div role="status"><strong id="stockState">Practice</strong><div id="stockNext"></div></div><small id="deskBuild">UI v72 · Paper v71</small></div>
-<p id="message" role="status"></p>
+<p id="message" role="status"></p><button id="accountShortcut" hidden>Verify account in Settings</button>
 <div id="globalSafety" hidden><div class="row bar"><span id="state">Autopilot off</span><button id="stop">■ Stop entries</button></div>
 <p id="notice"></p><button id="reconcilePending" hidden>Reconcile pending order</button><p id="recoveryInfo" hidden></p><p id="lateOrderInfo" hidden role="alert"></p><button id="confirmAbsent" hidden>Confirm broker-verified absence</button><button id="releaseFlat" hidden>Release verified flat session</button><button id="retryExit" hidden>Authorize one exit retry</button></div>
 <div id="lab" class="workspace-page" hidden aria-labelledby="labTitle">
@@ -52,7 +52,7 @@
 <div id="jResults" hidden>
 <section id="jHero"><div class="row"><strong>Realized P&amp;L</strong><small id="jRange"></small></div>
 <div id="jNet"></div><div id="jWins"></div><div id="jSources"></div></section>
-<section id="jStats"><h2 id="jCounts"></h2><p id="jTokens"></p><p id="jDip"></p><p id="jMissed"></p><p id="jWarn"></p></section>
+<section id="jStats"><h2 id="jCounts"></h2><p id="jFillCounts"></p><p id="jTokens"></p><p id="jDip"></p><p id="jMissed"></p><p id="jWarn"></p></section>
 <details><summary>How to read the report</summary>
 <p>Worst dip measures the largest loss below the original cost. Peak drop measures the largest decline from a previous high, including gains given back. These figures can overlap. Each trade may appear on several orders. Report totals show the largest individual dips.</p>
 <p>Managed trades use observed bids and sell fills, including proceeds from partial sales, before fees. Tracking starts when monitoring begins. Earlier moves and gaps between observations can be missed. Final realized results appear on sell fills.</p>
@@ -81,7 +81,7 @@
 <button id="unlock" class="primary">Connect</button>
 </section>
 
-<div id="desk">
+<div id="desk" hidden>
 <section id="balance">
 <div class="row"><span id="label"></span><small id="asof"></small></div>
 <div class="row"><strong id="equity"></strong><span id="day"></span></div>
@@ -102,7 +102,7 @@
 <div>
 <section class="trade-card">
 <h2>Trade configuration</h2>
-<div id="modes" class="row"><button aria-pressed="true">Manual</button><button aria-pressed="false">AI Assist</button><button aria-pressed="false">Autopilot</button></div>
+<div id="modes" class="row"><button aria-pressed="false">Manual</button><button aria-pressed="false">AI Assist</button><button aria-pressed="true">Autopilot</button></div>
 <p id="help"></p>
 <div class="row fields">
 <div class="symbol-field"><label for="stockPicker">Stock / ETF</label><select id="stockPicker"><option value="" disabled>Choose a stock or ETF</option><option value="DEMO" hidden selected>DEMO — Practice only</option>
