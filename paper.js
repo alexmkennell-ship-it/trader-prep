@@ -6,7 +6,31 @@ const say=s=>$('message').textContent=s;
 const hide=id=>$(id).hidden=true;
 const show=id=>$(id).hidden=false;
 const fmt=(el,v)=>{el.textContent=money(v);el.className=v<0?'down':'up'};
-let connected=false,token='',mode=0,ticket,view,version=0,busy=false,ready=false;
+let connected=false,token='',mode=2,ticket,view,version=0,busy=false,ready=false;
+let currentPage='autopilot';
+const pages={autopilot:['autopilotPage','Autopilot'],journal:['historyModal','Journal'],lab:['lab','Strategy Lab'],settings:['settingsPage','Settings']};
+const embedded=window.parent!==window;
+if(embedded)document.body.classList.add('embedded');
+function navigate(page){if(!Object.hasOwn(pages,page))return;if(embedded)parent.postMessage({type:'traderprep:navigate',page},location.origin);else showPage(page)}
+function showPage(page){
+ if(!Object.hasOwn(pages,page))return;
+ if(page!==currentPage){clearTicket();labSeq++;jSeq++;selection=null;}
+ currentPage=page;for(const [key,[id]] of Object.entries(pages))$(id).hidden=key!==page;
+ $('pageTitle').textContent=pages[page][1];document.title=pages[page][1]+' · TraderPrep';
+ $('refresh').hidden=page!=='autopilot';
+ if(page==='lab')loadLab();else if(page==='journal')openJournal();
+ window.scrollTo(0,0);
+}
+function connectionUI(){
+ $('demoBanner').hidden=connected;
+ $('globalSafety').hidden=!ready;
+ $('connectionSummary').textContent=!connected?'Demo active · fictional funds':!ready?'Paper account · not connected':view?.accountIdStatus==='matched'?'Paper account connected · UUID verified':'Paper account · verification required';
+ $('disconnectAccount').hidden=!connected||!token;
+ $('disconnectAccount').disabled=busy||!!view?.auto||!!view?.pending;
+ $('practice').disabled=busy||!!view?.auto||!!view?.pending;
+ $('connect').disabled=busy||!!view?.auto||!!view?.pending;
+ $('accountShortcut').hidden=!connected||!ready||view?.accountIdStatus==='matched';
+}
 const local={cash:10000,qty:0,entry:0,orders:[],price:50,step:0,auto:null};
 function demo(){
  const d=local;
@@ -52,6 +76,7 @@ const tradeAmount=()=>Number($('tradeAmount').value);
 const validAmount=()=>Number.isFinite(tradeAmount())&&tradeAmount()>=1&&tradeAmount()<=250&&Math.abs(tradeAmount()*100-Math.round(tradeAmount()*100))<1e-7;
 function controls(){
  const sim=!connected;
+ connectionUI();
  const locked=(connected&&(!view?.accountIdStatus||view.accountIdStatus!=='matched'||view?.deskVersion!==71||view?.strategyVersion!==1||view?.recoveryVersion!==1||view?.partial))||(connected&&mode===2&&view?.guardVersion!==1)||busy||!view?.enabled||view?.warning||view?.auto||view?.pending||(connected&&view?.fractionalVersion!==1);
  $('symbol').readOnly=sim;
  const recovery=view?.recovery,canRecover=connected&&view?.recoveryVersion===1&&view.accountIdStatus==='matched'&&!view.partial&&!busy;
@@ -106,12 +131,12 @@ function marketState(m,now){
 }
 function showStockClock(){
  const m=view?.market,state=marketState(m,Date.now()),label=$('stockState'),next=$('stockNext');
- const title=!connected?'Practice · Simulated prices':!ready?'Alpaca · Connect for market hours':state==='unknown'?'Alpaca stocks · Status unavailable':state==='open'?'Alpaca stocks · Open':'Alpaca stocks · Closed';
+ const title=!connected?'Demo · Simulated prices':!ready?'Alpaca · Connect for market hours':state==='unknown'?'Alpaca stocks · Status unavailable':state==='open'?'Alpaca stocks · Open':'Alpaca stocks · Closed';
  if(label.textContent!==title)label.textContent=title;
  label.dataset.state=state;
  const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
  if(next.textContent!==detail)next.textContent=detail;
- $('deskBuild').textContent='Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+ $('deskBuild').textContent='UI v72 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
 }
 let monitorServerAt=0,monitorReceivedAt=0;
 const monitorNow=()=>monitorServerAt?monitorServerAt+Math.max(0,Date.now()-monitorReceivedAt):Date.now();
@@ -194,7 +219,7 @@ async function refresh(v=version){
  }
  if(result.warning&&!result.accountAsOf){result.accountAsOf=null;}
  if(!result.warning&&$('message').textContent==='Refresh failed. Values may be stale.')say('');
- ready=true;last=Date.now();hide('login');show('desk');draw(result);if(connected&&returnToJournal){returnToJournal=false;openJournal()}if(connected&&returnToLab){returnToLab=false;openLab()}
+ ready=true;last=Date.now();hide('login');show('desk');draw(result);if(connected&&returnToJournal){returnToJournal=false;navigate('journal')}if(connected&&returnToLab){returnToLab=false;navigate('lab')}
 }
 async function perform(action,params={}){
  if(busy&&action!=='stop')return;
@@ -226,13 +251,19 @@ async function perform(action,params={}){
  finally{if(v===version){busy=false;controls()}}
 }
 function change(remote){
- if(busy||view?.auto){say('Stop Autopilot or wait for the current request first.');return}
+ if(busy||view?.auto||view?.pending){say('Resolve the active session or pending order before switching accounts.');return false}
  resetJournal();returnToLab=false;version++;ready=false;connected=remote;token='';view=null;monitorServerAt=0;monitorReceivedAt=0;showStockClock();updateMonitor(null);showAccountInfo(null);clearTicket();say('');local.auto=null;
  $('practice').setAttribute('aria-pressed',!remote);$('connect').setAttribute('aria-pressed',remote);
  $('stockPicker').value=remote?'':'DEMO';$('symbol').value=remote?'':'DEMO';hide('customTicker');$('pass').value='';
- if(remote){hide('desk');show('login');$('pass').focus()}else refresh();
+ if(remote){hide('desk');show('login')}else refresh();
+ connectionUI();return true;
 }
-$('practice').onclick=()=>change(false);$('connect').onclick=()=>change(true);
+$('practice').onclick=()=>{if(!connected){navigate('autopilot');return}if(confirm('Enable offline Demo? This clears your paper connection from this page. No broker order will be sent.')){if(change(false))navigate('autopilot')}};
+$('connect').onclick=()=>{if(connected&&ready){navigate('autopilot');return}if(change(true))navigate('autopilot')};
+$('disconnectAccount').onclick=()=>{if(confirm('Disconnect this page from the paper account? This does not cancel broker orders or stop server-side management.'))change(true)};
+$('settingsOpen').onclick=()=>navigate('settings');
+$('accountShortcut').onclick=()=>navigate('settings');
+$('backAutopilot').onclick=()=>navigate('autopilot');
 $('unlock').onclick=()=>{if(busy)return;const value=$('pass').value.trim();$('pass').value='';
  if(value.length<32||/^(PK|AK|sk-)/.test(value)){say('Use a separate 32+ character desk passcode. Never use an API key here.');return}
  token=value;perform('refresh')};
@@ -402,19 +433,17 @@ async function loadLab(){
   drawLab(data);
  }catch(e){if(seq===labSeq)$('labStatus').textContent=e.message}
 }
-function openLab(){$('lab').showModal();$('lab').scrollTop=0;loadLab()}
+function openLab(){navigate('lab')}
 $('labOpen').onclick=openLab;
-$('labClose').onclick=()=>$('lab').close();
-$('lab').onclose=()=>{labSeq++;selection=null};
+$('labClose').onclick=()=>navigate('autopilot');
 $('labConnect').onclick=()=>{
- $('lab').close();
- if(!connected)change(true);
- if(connected){returnToLab=true;$('pass').focus()}
+ if(!connected&&!change(true))return;
+ if(connected){returnToLab=true;returnToJournal=false;navigate('autopilot')}
 };
 $('replay').onclick=()=>{selection=null;labMode='labReplay';loadLab()};
 $('forward').onclick=()=>{selection=null;labMode='labForward';loadLab()};
 $('labReload').onclick=loadLab;
-setInterval(()=>{if($('lab').open&&connected&&ready&&labMode==='labForward'&&!document.hidden)loadLab()},300000);
+setInterval(()=>{if(currentPage==='lab'&&connected&&ready&&labMode==='labForward'&&!document.hidden)loadLab()},300000);
 let returnToJournal=false,jSeq=0,jKind='day',jPage=0;
 const jClock=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit'});
 const jCost=n=>n==null?'Cost unavailable':'$'+n.toFixed(7);
@@ -431,7 +460,6 @@ function resetJournal(){
  for(const id of ['jStatus','jNet','jCounts','jTokens','jDip','jMissed','jWarn','jWins','jPage','jRange'])$(id).textContent='';
 }
 function openJournal(){
- $('historyModal').showModal();$('historyModal').scrollTop=0;
  const auth=connected&&ready&&!!token;
  $('jGate').hidden=auth;$('jPrivate').hidden=!auth;
  if(auth){
@@ -477,7 +505,8 @@ function showReport({summary:s,groups,rows,page,start,end}){
  $('jWins').textContent=exits?wins+' of '+exits+' sells profitable · '+Math.round(100*wins/exits)+'%':'No realized results yet';
  $('jSources').replaceChildren();
  for(const g of groups)jAdd($('jSources'),'p',g.source+' · '+g.fills+(g.fills===1?' order with fills':' orders with fills')+(g.exits?' · '+jMoney(g.net):''));
- $('jCounts').textContent=(s.buys||0)+' buy · '+(s.sells||0)+' sell · '+(s.holds||0)+' hold';
+ $('jCounts').textContent=(s.buys||0)+' buy decisions · '+(s.sells||0)+' sell decisions · '+(s.holds||0)+' holds';
+ $('jFillCounts').textContent=Number.isInteger(s.buySubmissions)?s.buySubmissions+' buy submission records · '+s.sellSubmissions+' sell submission records · '+s.buyFilled+' buy orders with fills · '+s.sellFilled+' sell orders with fills (by decision date)':sum('fills')+' confirmed orders with fills in this reporting period. Decision counts include skipped opportunities.';
  $('jTokens').textContent='AI tokens · '+(s.inputs||0)+' in / '+(s.outputs||0)+' out · Est. '+jCost(s.cost||0);
  $('jDip').textContent=s.worstDip==null?'No managed dip data for this period.':'Worst observed trade dip '+jMoney(s.worstDip)+' · Largest peak drop '+jMoney(s.maxDrawdown);
  $('jMissed').textContent=s.measured?'Alternative ahead after 30 min · '+(s.better||0)+' of '+s.measured+' holds before costs.':'No 30-minute hold comparisons available yet.';
@@ -498,17 +527,19 @@ async function loadReport(page=0){
   $('jStatus').textContent='';showReport(data);
  }catch(e){if(seq===jSeq)$('jStatus').textContent=e.message}
 }
-$('historyOpen').onclick=openJournal;
-$('historyClose').onclick=()=>$('historyModal').close();
-$('historyModal').onclose=()=>{jSeq++};
+$('historyOpen').onclick=()=>navigate('journal');
+$('historyClose').onclick=()=>navigate('autopilot');
 $('jSign').onclick=()=>{
- $('historyModal').close();
- if(!connected)change(true);
- if(connected){returnToLab=false;returnToJournal=true;$('pass').focus()}
+ if(!connected&&!change(true))return;
+ if(connected){returnToLab=false;returnToJournal=true;navigate('autopilot')}
 };
 for(const kind of ['day','week','month'])$('j'+kind).onclick=()=>{jKind=kind;loadReport()};
 $('jDate').onchange=()=>loadReport();
 $('jRefresh').onclick=()=>loadReport(jPage);
-$('jPrev').onclick=()=>{loadReport(jPage-1);$('historyModal').scrollTop=0};
-$('jNext').onclick=()=>{loadReport(jPage+1);$('historyModal').scrollTop=0};
-change(false);
+$('jPrev').onclick=()=>{loadReport(jPage-1);window.scrollTo(0,0)};
+$('jNext').onclick=()=>{loadReport(jPage+1);window.scrollTo(0,0)};
+change(true);
+for(const [i,b] of Array.from($('modes').children).entries())b.setAttribute('aria-pressed',i===mode);
+window.addEventListener('message',e=>{if(embedded&&e.source===parent&&e.origin===location.origin&&e.data?.type==='traderprep:page'&&Object.hasOwn(pages,e.data.page))showPage(e.data.page)});
+if(embedded)parent.postMessage({type:'traderprep:ready'},location.origin);
+else showPage('autopilot');
