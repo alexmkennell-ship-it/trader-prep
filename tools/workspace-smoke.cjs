@@ -17,8 +17,9 @@ const server=http.createServer((req,res)=>{
   for(const viewport of [{width:390,height:844},{width:1280,height:900}]){
    const context=await browser.newContext({viewport,serviceWorkers:'block'});
    const page=await context.newPage(),actions=[],errors=[];
+   let fixture='idle',acceptDialog=false,dialogs=0;
    page.on('pageerror',e=>errors.push(e.message));
-   page.on('dialog',d=>d.dismiss());
+   page.on('dialog',d=>{dialogs++;return acceptDialog?d.accept():d.dismiss()});
    await page.route('**/*',async route=>{
     const req=route.request(),url=req.url();
     if(url.startsWith(origin+'/'))return route.continue();
@@ -28,7 +29,13 @@ const server=http.createServer((req,res)=>{
      const action=JSON.parse(req.postData()||'{}').action;actions.push(action);
      if(!['status','decisions','labReplay','labForward'].includes(action))return route.fulfill({status:403,headers,json:{error:'Test disallows trading actions'}});
      const now=Date.now();
-     const body=action==='status'?{deskVersion:71,strategyVersion:1,recoveryVersion:1,monitorVersion:1,guardVersion:1,fractionalVersion:1,enabled:true,accountIdStatus:'matched',paperAccountId:'12345678-1234-1234-1234-123456789abc',accountAsOf:now,monitor:{at:now},market:{open:true,at:now,next:now+3600000},risk:{dailyBuyMax:250,dailyLossMax:25},riskUsed:0,lossUsed:0,equity:100000.49,cash:100000.49,power:200000.98,day:.46,positions:[],orders:[],journalRealized:{count:0,pnl:0}}:action==='decisions'?{start:'2026-12-17',end:'2026-12-18',summary:{n:0},groups:[],rows:[],page:0}:{warning:'No fixture results',labels:['Start'],books:[],gaps:0,updated:now};
+     let body=action==='status'?{deskVersion:71,strategyVersion:1,recoveryVersion:1,monitorVersion:1,guardVersion:1,fractionalVersion:1,enabled:true,accountIdStatus:'matched',paperAccountId:'12345678-1234-1234-1234-123456789abc',accountAsOf:now,monitor:{at:now},market:{open:true,at:now,next:now+3600000},risk:{dailyBuyMax:250,dailyLossMax:25},riskUsed:0,lossUsed:0,equity:100000.49,cash:100000.49,power:200000.98,day:.46,positions:[],orders:[],journalRealized:{count:0,pnl:0}}:action==='decisions'?{start:'2026-12-17',end:'2026-12-18',summary:{n:0},groups:[],rows:[],page:0}:{warning:'No fixture results',labels:['Start'],books:[],gaps:0,updated:now};
+     if(action==='status'&&fixture!=='idle'){
+      const position={symbol:'NVDA',side:'long',qty:.25,entry:100,last:100.4,pnl:.1};
+      if(fixture==='active')Object.assign(body,{auto:{symbol:'NVDA',budget:25,until:now+1800000,holdUntil:now+1800000},positions:[position],protection:{bought:true,stop:'new',floor:99,entry:100,high:100.4,stamp:now,dip:{worst:.05,drawdown:.1}},monitor:{at:now,protection:{stop:'new',floor:99}}});
+      if(fixture==='recovery')Object.assign(body,{pending:'tpd-example',recovery:{ref:'tpd-example',checks:3},warning:'Order unconfirmed'});
+      if(fixture==='late')Object.assign(body,{positions:[position],lateWatchCount:1,lateAlert:['tpd-example'],warning:'URGENT · Previously absent order appeared. Check Alpaca; new entries locked.'});
+     }
      return route.fulfill({status:200,headers,json:body});
     }
     return route.abort();
@@ -36,10 +43,12 @@ const server=http.createServer((req,res)=>{
    await page.goto(origin+'/#paper',{waitUntil:'domcontentloaded'});
    const desk=page.frameLocator('#deskFrame');
    await desk.locator('#login').waitFor({state:'visible'});
+   assert.equal(await desk.locator('#refresh').isVisible(),false);
    await desk.locator('#pass').fill('mock-desk-passcode-for-browser-smoke-test-only');
    await desk.locator('#unlock').click();
    await desk.locator('#balance').waitFor({state:'visible'});
-   assert.match(await desk.locator('#deskBuild').innerText(),/UI v72.*Engine v71/);
+   assert.match(await desk.locator('#deskBuild').textContent(),/UI v72.*Engine v71/);
+   assert.equal(await desk.locator('#deskBuild').isVisible(),false);
    assert.equal(await desk.locator('#demoBanner').isVisible(),false);
    await page.locator('[data-page="journal"]').click();
    await desk.locator('#historyModal').waitFor({state:'visible'});
@@ -56,9 +65,39 @@ const server=http.createServer((req,res)=>{
    assert.ok(await page.frames().find(f=>f.parentFrame()).evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
    fs.mkdirSync('test-screenshots',{recursive:true});await page.screenshot({path:'test-screenshots/autopilot-'+viewport.width+'.png'});
    await page.locator('[data-page="markets"]').click();
-   await page.locator('#deskFrame').waitFor({state:'detached'});
+   await page.locator('#deskFrame').waitFor({state:'hidden'});
+   assert.equal(await page.locator('#deskFrame').count(),1);
    await page.locator('.market-page-heading').waitFor({state:'visible'});
    await page.screenshot({path:'test-screenshots/markets-'+viewport.width+'.png'});
+   await page.locator('[data-page="autopilot"]').click();await desk.locator('#balance').waitFor({state:'visible'});
+   assert.equal(await desk.locator('#login').isVisible(),false);
+   const refresh=async state=>{fixture=state;const response=page.waitForResponse(r=>r.url().endsWith('/desk')&&r.request().method()==='POST'&&JSON.parse(r.request().postData()).action==='status');await desk.locator('#refresh').click();await response;await desk.locator('#refresh').waitFor({state:'visible'});};
+   await refresh('active');await desk.locator('#guardTitle').filter({hasText:'DAY stop on file'}).waitFor();
+   assert.match(await desk.locator('#positions').innerText(),/NVDA/);
+   assert.doesNotMatch(await desk.locator('#guardText').innerText(),/Cost —|Low value —/);
+   assert.ok((await desk.locator('#stop').boundingBox()).height>=44);
+   assert.ok((await desk.locator('#guardTitle').boundingBox()).y<viewport.height-80);
+   await page.screenshot({path:'test-screenshots/active-'+viewport.width+'.png'});
+   await page.locator('[data-page="settings"]').click();await desk.locator('#settingsPage').waitFor({state:'visible'});
+   assert.equal(await desk.locator('#practice').isDisabled(),true);assert.equal(await desk.locator('#disconnectAccount').isDisabled(),true);
+   await page.locator('[data-page="markets"]').click();await page.waitForFunction(()=>location.hash==='#settings');
+   acceptDialog=true;await page.locator('[data-page="markets"]').click();await page.locator('#deskReturn').waitFor({state:'visible'});
+   await page.locator('#deskReturn').click();await desk.locator('#guardTitle').waitFor({state:'visible'});assert.equal(await desk.locator('#login').isVisible(),false);
+   await refresh('recovery');await desk.locator('#confirmAbsent').waitFor({state:'visible'});
+   await page.locator('[data-page="journal"]').click();await desk.locator('#historyModal').waitFor({state:'visible'});
+   assert.equal(await desk.locator('#stop').isVisible(),true);assert.equal(await desk.locator('#confirmAbsent').isVisible(),false);
+   await desk.locator('#recoveryPanel summary').click();assert.equal(await desk.locator('#confirmAbsent').isVisible(),true);
+   await page.screenshot({path:'test-screenshots/recovery-'+viewport.width+'.png'});
+   await page.locator('[data-page="autopilot"]').click();await desk.locator('#balance').waitFor({state:'visible'});
+   await refresh('late');await desk.locator('#lateOrderInfo').waitFor({state:'visible'});
+   assert.match(await desk.locator('#lateOrderInfo').innerText(),/URGENT/);
+   assert.doesNotMatch(await desk.locator('#notice').textContent(),/Previously absent order appeared/);
+   await page.screenshot({path:'test-screenshots/late-'+viewport.width+'.png'});
+   await refresh('idle');await desk.locator('#lateOrderInfo').waitFor({state:'hidden'});
+   await page.locator('[data-page="settings"]').click();await desk.locator('#settingsPage').waitFor({state:'visible'});
+   await desk.locator('#practice').click();await desk.locator('#demoBanner').waitFor({state:'visible'});
+   await page.locator('#paperOnly').filter({hasText:'DEMO'}).waitFor();
+   await page.screenshot({path:'test-screenshots/demo-'+viewport.width+'.png'});
    assert.ok(actions.includes('status')&&actions.includes('decisions'));
    assert.ok(actions.every(a=>['status','decisions','labReplay','labForward'].includes(a)));
    assert.deepEqual(errors,[]);
