@@ -1335,3 +1335,16 @@ body[data-workspace=market-settings] .market-page-heading{display:none}
  body[data-workspace=desk] .topbar{left:var(--tp-rail-width)}
 }
 @media(max-width:380px){.topbar .brand .logo{display:none}.topbar{padding-inline:10px}.topbar .brand h1{font-size:16px}#paperOnly{font-size:9px}.navicons .iconbtn{width:32px!important;height:32px!important}#workspaceNav a{font-size:9px}.wrap{padding-inline:10px}}
+
+/* Keep the desk mounted across navigation, without exposing hidden controls. */
+#deskFrame[hidden]{display:none!important}
+#nav-settings{display:none!important}
+.topbar .brand{min-width:0;flex:1}
+.topbar .brand h1{white-space:nowrap;overflow:visible;text-overflow:clip}
+.topbar .navicons{flex-shrink:0}
+#paperOnly{margin-left:10px}
+#paperOnly[data-mode=demo]{color:var(--tp-amber)}
+#deskReturn{display:block;position:fixed;z-index:91;bottom:calc(var(--tp-nav-height) + env(safe-area-inset-bottom,0px) + 8px);left:10px;right:10px;max-width:520px;margin:auto;padding:12px;border:1px solid #735a35;border-radius:12px;background:#382d20;color:var(--tp-amber);font-size:13px;text-decoration:none}
+#deskReturn[hidden],body[data-workspace=desk] #deskReturn{display:none!important}
+@media(max-width:520px){.topbar{padding-inline:9px;gap:6px}.topbar .brand .logo{display:none}.topbar .brand h1{font-size:17px}.topbar .navicons{gap:4px}.navicons .iconbtn{width:32px!important;height:36px!important}#paperOnly{margin-left:0;font-size:9px;letter-spacing:.5px}}
+@media(min-width:950px){#deskReturn{left:calc(var(--tp-rail-width) + 12px);right:12px;bottom:12px}}
