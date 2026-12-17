@@ -52,10 +52,17 @@ const tradeAmount=()=>Number($('tradeAmount').value);
 const validAmount=()=>Number.isFinite(tradeAmount())&&tradeAmount()>=1&&tradeAmount()<=250&&Math.abs(tradeAmount()*100-Math.round(tradeAmount()*100))<1e-7;
 function controls(){
  const sim=!connected;
- const locked=(connected&&(!view?.accountIdStatus||view.accountIdStatus!=='matched'||view?.deskVersion!==70||view?.partial))||(connected&&mode===2&&view?.guardVersion!==1)||busy||!view?.enabled||view?.warning||view?.auto||view?.pending||(connected&&view?.fractionalVersion!==1);
+ const locked=(connected&&(!view?.accountIdStatus||view.accountIdStatus!=='matched'||view?.deskVersion!==70||view?.recoveryVersion!==1||view?.partial))||(connected&&mode===2&&view?.guardVersion!==1)||busy||!view?.enabled||view?.warning||view?.auto||view?.pending||(connected&&view?.fractionalVersion!==1);
  $('symbol').readOnly=sim;
- $('reconcilePending').hidden=sim||!view?.pending;
- $('reconcilePending').disabled=busy||view?.deskVersion!==70;
+ const recovery=view?.recovery,canRecover=connected&&view?.recoveryVersion===1&&view.accountIdStatus==='matched'&&!view.partial&&!busy;
+ $('reconcilePending').hidden=sim||!(view?.pending||recovery);
+ $('reconcilePending').disabled=!canRecover;
+ $('recoveryInfo').hidden=sim||!recovery;
+ $('recoveryInfo').textContent=recovery?'Unverified order '+recovery.ref+' · '+Math.min(3,recovery.checks||0)+'/3 spaced absence checks. A missing record is not proof that no order exists. Contact Alpaca support.':'';
+ $('confirmAbsent').hidden=sim||!recovery;
+ $('confirmAbsent').disabled=!canRecover||(recovery?.checks||0)<3;
+ $('releaseFlat').hidden=sim||!view?.auto||!!recovery||!!view?.pending||!Array.isArray(view?.positions)||view.positions.length!==0;
+ $('releaseFlat').disabled=!canRecover;
  $('stockPicker').disabled=sim||busy||!!view?.auto||!!view?.pending;
  $('symbol').disabled=busy||!!view?.auto||!!view?.pending;
  $('trade').hidden=mode!==0;$('units').hidden=!sim||mode!==0;$('dollars').hidden=sim;$('sellAll').hidden=sim||mode!==0;$('action').hidden=mode===0;
@@ -257,6 +264,16 @@ $('tradeAmount').oninput=()=>{clearTicket();controls()};
 $('qty').oninput=$('discard').onclick=clearTicket;
 $('stop').onclick=()=>{if(connected&&view?.deskVersion!==70){if(!confirm('Older engine: Stop may leave an unprotected position. Verify directly in Alpaca. Continue?'))return}perform('stop')};
 $('reconcilePending').onclick=()=>perform('reconcile');
+$('confirmAbsent').onclick=()=>{
+ const ref=view?.recovery?.ref,account=view?.paperAccountId;
+ if(!ref||!account||(view.recovery.checks||0)<3||view.partial)return;
+ if(confirm('Only continue if Alpaca support or its trading team confirmed that this exact order was never created: '+ref+'. Existing shares may require an immediate managed exit. Never use this button solely because an order is missing from the dashboard. Confirm broker finding?'))
+  perform('reconcile',{brokerConfirmedAbsent:true,confirm:true,account,ref});
+};
+$('releaseFlat').onclick=()=>{
+ if(view?.paperAccountId&&!view.partial&&confirm('Release the managed session only if all positions and orders have been resolved? The server will verify the paper account is flat, all tracked orders are terminal, and no submission is uncertain. No order will be sent.'))
+  perform('releaseFlat',{confirm:true,account:view.paperAccountId});
+};
 let last=0;
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){showStockClock();if(connected)last=0}});
 setInterval(()=>{
