@@ -127,7 +127,7 @@ export async function protect(g,io){
  if(g.stopRef){
   stop=await lookup(g.stopRef,'sell',g.stopIntent);
   if(stop.waiting)return 'URGENT · Stop submission unverified. Contact Alpaca; no duplicate sell.';
-  if(stop.absent){g.stopRef=null;g.stopQty=null;g.stopIntent=null;g.stopState='absent';stop=null;g.exit||='Protective stop not submitted';await save()}
+  if(stop.absent){const prepared=g.stopIntent?.phase==='prepared';g.stopRef=null;g.stopQty=null;g.stopIntent=null;g.stopState='absent';stop=null;if(!prepared)g.exit||='Protective stop not submitted';await save()}
   if(stop){
   verify(+stop.qty===(g.stopQty??g.qty)&&['stop','market'].includes(stop.type));
   remaining=+(remaining-Number(stop.filled_qty)).toFixed(9);
@@ -152,7 +152,7 @@ export async function protect(g,io){
   }
  }
  if(remaining===0){
-  if(p&&+p.qty>0)return 'Sell filled · verifying position is flat';
+  if(positions.length||open.length){g.unverified=true;return 'URGENT · Sell filled but account or orders are not flat. Verify in Alpaca.';}
   return finish('Exit fill confirmed · position closed.');
  }
  verify(remaining>0&&positions.length===1&&p?.side==='long'&&Math.abs(+p.qty-remaining)<1e-9&&
