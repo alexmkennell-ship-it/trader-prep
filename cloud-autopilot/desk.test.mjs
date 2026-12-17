@@ -362,7 +362,7 @@ test('restart before dispatching a prepared stop recovers without broker confirm
  const state=JSON.parse(JSON.stringify(await obj.deskReady));state.auto.stopIntent.phase='prepared';data.orders=data.orders.filter(o=>o.side==='buy');
  const restored={env:obj.env,ctx:{storage:{...obj.ctx.storage,async get(){return state}}}};
  await handle(restored,null,true);
- assert.deepEqual(calls.map(x=>x.type),['limit','stop','market']);
+ assert.deepEqual(calls.map(x=>x.type),['limit','stop','stop']);
  assert.notEqual(calls[1].client_order_id,calls[2].client_order_id);
 });
 test('missing market exit does not repeat until confirmed, then sends remaining quantity',async()=>{
@@ -408,4 +408,43 @@ test('uncertain stop that never reached broker needs confirmation before replace
  const status=await send('status');assert.equal(status.recovery.checks,3);assert.equal(calls.length,2);
  await send('reconcile',{brokerConfirmedAbsent:true,confirm:true,account:env.ALPACA_PAPER_ACCOUNT_ID,ref:status.recovery.ref});
  assert.equal(calls.length,3);assert.equal(calls[2].type,'market');assert.notEqual(calls[2].client_order_id,calls[1].client_order_id);
+});
+
+test('late buy after confirmed absence is detected and blocks new entries after restart',async()=>{
+ const {send,data,obj,env,calls}=setup();data.fail=true;
+ await send('start',{confirm:true});await send('tick');data.fail=false;
+ const state=await obj.deskReady;state.pendingOrder.at=Date.now()-120000;
+ for(let i=0;i<3;i++){state.pendingOrder.lastMissingAt=Date.now()-16000;await send('reconcile')}
+ const ref=state.pending;
+ await send('reconcile',{brokerConfirmedAbsent:true,confirm:true,account:env.ALPACA_PAPER_ACCOUNT_ID,ref});
+ assert.equal(state.lateWatch.length,1);assert.equal(state.auto,null);
+ data.orders=[{...calls[0],id:crypto.randomUUID(),status:'filled',filled_qty:calls[0].qty,filled_avg_price:'42'}];
+ data.positions=[{symbol:'ABC',side:'long',qty:calls[0].qty,avg_entry_price:'42',current_price:'42'}];
+ const saved=JSON.parse(JSON.stringify(state)),restored={env,ctx:{storage:{...obj.ctx.storage,async get(){return saved}}}};
+ await handle(restored,null,true);
+ const status=await(await handle(restored,{json:async()=>({action:'status'})})).json();
+ assert.deepEqual(status.lateAlert,[ref]);assert.match(status.warning,/appeared/);
+ assert.equal(calls.length,1);
+});
+test('late stop on a flat account is flagged, not silently ignored',async()=>{
+ const {send,data,obj,calls,env}=setup();data.fill=true;
+ const original=global.fetch;let failStop=true;
+ global.fetch=async(url,opt)=>{if(opt.method==='POST'&&JSON.parse(opt.body).type==='stop'&&failStop){calls.push(JSON.parse(opt.body));throw Error('timeout')}return original(url,opt)};
+ await send('start',{confirm:true});await send('tick');failStop=false;
+ const state=await obj.deskReady,g=state.auto;g.stopIntent.at=Date.now()-120000;
+ for(let i=0;i<3;i++){g.stopIntent.lastMissingAt=Date.now()-16000;await send('reconcile')}
+ const ref=g.stopRef;
+ await send('reconcile',{brokerConfirmedAbsent:true,confirm:true,account:env.ALPACA_PAPER_ACCOUNT_ID,ref});
+ const exit=data.orders.find(o=>o.type==='market');Object.assign(exit,{status:'filled',filled_qty:exit.qty,filled_avg_price:'42'});data.positions=[];
+ data.orders.push({...calls[1],id:crypto.randomUUID(),status:'new',filled_qty:'0'});
+ await send('tick');const status=await send('status');
+ assert.deepEqual(status.lateAlert,[ref]);assert.ok(status.auto);assert.equal(calls.length,3);
+ assert.ok((await send('releaseFlat',{account:env.ALPACA_PAPER_ACCOUNT_ID,confirm:true})).error);
+});
+test('unrelated open order explains why missing evidence cannot advance',async()=>{
+ const {send,data,obj}=setup();const {ticket}=await send('review',{amount:25});data.fail=true;
+ await send('confirm',{id:ticket.id});data.fail=false;
+ (await obj.deskReady).pendingOrder.at=Date.now()-120000;
+ data.orders=[{id:crypto.randomUUID(),symbol:'XYZ',status:'new',client_order_id:'outside'}];
+ await send('reconcile');const status=await send('status');assert.equal(status.recovery.checks,0);assert.match(status.recovery.blocked,/open broker order/);
 });
