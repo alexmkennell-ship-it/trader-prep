@@ -98,7 +98,24 @@ function showStockClock(){
  label.dataset.state=state;
  const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
  if(next.textContent!==detail)next.textContent=detail;
- $('deskBuild').textContent='Paper v69'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+ $('deskBuild').textContent='Paper v70'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+}
+const ageText=t=>Number.isFinite(t)&&t>0?Math.max(0,Math.floor((Date.now()-t)/1000))+'s ago':'Unavailable';
+function updateMonitor(data=view){
+ if(!connected){hide('monitorPanel');return}
+ show('monitorPanel');
+ const m=data?.monitor;
+ $('engineHeartbeat').textContent=!m?'Engine telemetry unavailable':Date.now()-m.at>30000?'Heartbeat stale':'Worker responded '+ageText(m.at);
+ $('engineTick').textContent='Last scheduled engine tick: '+ageText(m?.lastEngineTick);
+ $('guardCheck').textContent='Last completed protection check: '+ageText(m?.lastGuardCheck);
+ $('quoteAge').textContent='Last observed protected-position quote: '+ageText(m?.lastQuote)+(m?.stream?' · IEX stream':'');
+ $('accountAge').textContent='Account snapshot: '+ageText(data?.accountAsOf)+(data?.partial?' · Cached while engine busy':'')+(data?.warning?' · Verify in Alpaca':'');
+ const g=m?.protection;
+ $('guardMonitor').textContent=g?'Stop: '+(g.stop||'unconfirmed')+' · Floor '+(g.floor==null?'—':money(g.floor))+' · Trail '+(g.trail==null?'not armed':money(g.trail))+(g.dip?' · Worst loss '+money(g.dip.worst)+' · Peak drop '+money(g.dip.drawdown):''):'No active protection telemetry.';
+ const p=data?.positions;
+ const valid=Array.isArray(p)&&p.every(x=>x.pnl!=null&&Number.isFinite(+x.pnl));
+ $('openPnl').textContent='Open P&L: '+(valid?money(p.reduce((sum,x)=>sum+Number(x.pnl),0)):'Unavailable');
+ $('realizedPnl').textContent='Today’s journal-tracked realized gross P&L: '+(data?.journalRealized?money(data.journalRealized.pnl)+' · '+data.journalRealized.count+' sell records':'Unavailable');
 }
 function showGuard(data){
  const g=data.protection,p=data.positions?.[0];
@@ -130,16 +147,16 @@ function showGuard(data){
  }
 }
 function draw(data){
- view=data;showStockClock();showAccountInfo(data);showGuard(data);
+ view=data;showStockClock();showAccountInfo(data);showGuard(data);updateMonitor(data);
  $('label').textContent=connected?'Alpaca • Paper equity':'Practice • Fictional equity';
- $('asof').textContent=connected?stamp(Date.now()):'Session only';
+ $('asof').textContent=connected?(data.accountAsOf?stamp(data.accountAsOf):'Snapshot time unavailable'):'Session only';
  $('equity').textContent=money(data.equity);fmt($('day'),data.day);$('day').append(connected?' today':' session');
  $('cash').textContent='Cash '+money(data.cash);$('power').textContent='Buying power '+money(data.power);
  $('state').textContent=data.auto?'Active · '+data.auto.symbol+(data.auto.budget?' · '+money(data.auto.budget):'')+(data.protection?.bought?' · Exit only':data.auto.managing?' · Exit only · 0.5% trail':' · Entries until '+new Date(data.auto.until).toLocaleTimeString()):'Autopilot off';
  $('notice').textContent=[data.warning,!data.enabled&&data.accountIdStatus!=='mismatch'?'Locked. The Worker needs STOCKS mode and PAPER_EXECUTE set to YES.':'',data.pending?'Order unconfirmed. Check Alpaca before submitting again.':'',data.notice].filter(Boolean).join(' ');
  $('foot').textContent=connected?'Stop prevents new automated orders. It leaves submitted orders and positions in place. Closing this page clears your passcode.':'Practice uses an invented price path. Reloading resets this account. No orders reach Alpaca.';
  $('positions').textContent=data.positions?.length?'':data.warning?'Unavailable':'No open positions';
- for(const p of data.positions||[])item('positions',p.qty+' × '+p.symbol,money(p.pnl)+' open','Entry '+money(p.entry)+' · Last '+money(p.last));
+ for(const p of data.positions||[])item('positions',p.qty+' × '+p.symbol,money(p.pnl)+' open','Entry '+money(p.entry)+' · Last '+money(p.last)+(+p.entry>0&&+p.qty>0&&Number.isFinite(+p.pnl)?' · '+(100*+p.pnl/(+p.entry*+p.qty)).toFixed(2)+'%':''));
  $('orders').textContent=data.orders?.length?'':data.warning?'Unavailable':'No orders yet';
  for(const o of data.orders||[]){
   const reason=o.reason||data.notes?.find(n=>n.client_order_id===o.client_order_id)?.reason||'';
@@ -153,6 +170,16 @@ function draw(data){
 async function refresh(v=version){
  const result=connected?await api('status'):demo();
  if(v!==version)return;
+ if(result.partial){
+  last=Date.now();
+  if(!ready||!view){say('Engine busy. Tap Connect again for the full account snapshot.');return}
+  view={...view,monitor:result.monitor,partial:true,warning:result.warning};
+  updateMonitor(view);$('notice').textContent=result.warning;controls();return;
+ }
+ if(result.warning&&view?.accountAsOf&&result.accountIdStatus!=='mismatch'&&result.paperAccountId===view.paperAccountId){
+  result.accountAsOf=view.accountAsOf;
+ }
+ if(!result.warning&&$('message').textContent==='Refresh failed. Values may be stale.')say('');
  ready=true;last=Date.now();hide('login');show('desk');draw(result);if(connected&&returnToJournal){returnToJournal=false;openJournal()}if(connected&&returnToLab){returnToLab=false;openLab()}
 }
 async function perform(action,params={}){
@@ -186,7 +213,7 @@ async function perform(action,params={}){
 }
 function change(remote){
  if(busy||view?.auto){say('Stop Autopilot or wait for the current request first.');return}
- resetJournal();returnToLab=false;version++;ready=false;connected=remote;token='';view=null;showStockClock();showAccountInfo(null);clearTicket();say('');local.auto=null;
+ resetJournal();returnToLab=false;version++;ready=false;connected=remote;token='';view=null;showStockClock();updateMonitor(null);showAccountInfo(null);clearTicket();say('');local.auto=null;
  $('practice').setAttribute('aria-pressed',!remote);$('connect').setAttribute('aria-pressed',remote);
  $('stockPicker').value=remote?'':'DEMO';$('symbol').value=remote?'':'DEMO';hide('customTicker');$('pass').value='';
  if(remote){hide('desk');show('login');$('pass').focus()}else refresh();
@@ -229,11 +256,11 @@ $('stop').onclick=()=>perform('stop');
 let last=0;
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){showStockClock();if(connected)last=0}});
 setInterval(()=>{
- if(connected)showStockClock();
+ if(connected){showStockClock();updateMonitor();}
  if(ticket&&ticket.until<=Date.now()){clearTicket();say('Review expired.')}
  if(!ready||busy||ticket)return;
  if(connected){
-  if(Date.now()-last>=(view?.market?.next<=Date.now()?3000:view?.protection?.bought?7500:20000)&&!document.hidden){last=Date.now();const v=version;refresh(v).catch(()=>{if(version===v)say('Refresh failed. Values may be stale.')})}
+  if(Date.now()-last>=(view?.market?.next<=Date.now()?3000:view?.protection?.bought?7500:20000)&&!document.hidden){last=Date.now();const v=version;refresh(v).catch(()=>{if(version===v){say('Refresh failed. Values may be stale.');if(view){view={...view,warning:'Refresh failed'};updateMonitor();controls()}}})}
   return;
  }
  local.price=+(50+Math.sin(++local.step*.73)*.64+Math.sin(local.step*.28)*.9).toFixed(2);
