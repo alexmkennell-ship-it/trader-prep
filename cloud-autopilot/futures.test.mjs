@@ -86,3 +86,13 @@ test('outdated clients and pre-upgrade approvals cannot trigger paid data',async
  assert.match((await futuresLab(obj,{action:'futuresReplay',id:'old-ticket',confirm:true})).error,/revision changed/);
  assert.equal(calls.length,0);
 });
+
+test('single-window tick settings are validated before estimate and frozen into approval',async t=>{
+ const {obj,calls}=setup(t);
+ const bad=await futuresLab(obj,{action:'futuresQuote',strategyRevision:4,...spec,tickSettings:{fixedStop:0}});
+ assert.match(bad.error,/tick limit/);assert.equal(calls.length,0);
+ const q=await futuresLab(obj,{action:'futuresQuote',strategyRevision:4,...spec,tickSettings:{fixedStop:20,fixedTarget:40}});
+ assert.equal(q.quote.tickSettings.fixedStop,20);
+ const result=await futuresLab(obj,{action:'futuresReplay',id:q.quote.id,confirm:true,tickSettings:{fixedStop:1,fixedTarget:1}});
+ assert.ok(result.comparison,result.error);assert.equal(result.tickSettings.fixedStop,20);assert.equal(result.tickSettings.fixedTarget,40);
+});
