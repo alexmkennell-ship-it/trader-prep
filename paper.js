@@ -63,6 +63,8 @@ function controls(){
  $('confirmAbsent').disabled=!canRecover||(recovery?.checks||0)<3;
  $('releaseFlat').hidden=sim||!view?.auto||!!recovery||!!view?.pending||!Array.isArray(view?.positions)||view.positions.length!==0;
  $('releaseFlat').disabled=!canRecover;
+ $('retryExit').hidden=sim||!view?.retryExitEligible;
+ $('retryExit').disabled=!canRecover;
  $('stockPicker').disabled=sim||busy||!!view?.auto||!!view?.pending;
  $('symbol').disabled=busy||!!view?.auto||!!view?.pending;
  $('trade').hidden=mode!==0;$('units').hidden=!sim||mode!==0;$('dollars').hidden=sim;$('sellAll').hidden=sim||mode!==0;$('action').hidden=mode===0;
@@ -269,6 +271,11 @@ $('confirmAbsent').onclick=()=>{
  if(!ref||!account||(view.recovery.checks||0)<3||view.partial)return;
  if(confirm('Only continue if Alpaca support or its trading team confirmed that this exact order was never created: '+ref+'. Existing shares may require an immediate managed exit. Never use this button solely because an order is missing from the dashboard. Confirm broker finding?'))
   perform('reconcile',{brokerConfirmedAbsent:true,confirm:true,account,ref});
+};
+$('retryExit').onclick=()=>{
+ const account=view?.paperAccountId,symbol=view?.auto?.symbol;
+ if(account&&symbol&&view.retryExitEligible&&!view.partial&&confirm('Authorize one additional paper market sell attempt for verified remaining '+symbol+' shares? Execution and price are not guaranteed.'))
+  perform('retryExit',{account,symbol,confirm:true});
 };
 $('releaseFlat').onclick=()=>{
  if(view?.paperAccountId&&!view.partial&&confirm('Release the managed session only if all positions and orders have been resolved? The server will verify the paper account is flat, all tracked orders are terminal, and no submission is uncertain. No order will be sent.'))
