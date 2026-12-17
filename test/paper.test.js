@@ -77,10 +77,17 @@ test('existing-position protection stays available for a fresh late-alert snapsh
  const js=fs.readFileSync('paper.js','utf8'),source=js.slice(js.indexOf('function showGuard'),js.indexOf('function draw(data)'));
  const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,{hidden:false,textContent:'',onclick:null});return nodes.get(id)};
  const showGuard=Function('$','show','hide','money','connected',source+';return showGuard')($,id=>$(id).hidden=false,id=>$(id).hidden=true,n=>'$'+Number(n).toFixed(2),true);
- const data={deskVersion:70,recoveryVersion:1,guardVersion:1,enabled:true,accountAsOf:Date.now(),accountIdStatus:'matched',positions:[{symbol:'ABC',qty:.5,entry:42,side:'long'}],warning:'Late order found',lateAlert:['tpd-1']};
+ const data={deskVersion:71,strategyVersion:1,recoveryVersion:1,guardVersion:1,enabled:true,accountAsOf:Date.now(),accountIdStatus:'matched',positions:[{symbol:'ABC',qty:.5,entry:42,side:'long'}],warning:'Late order found',lateAlert:['tpd-1']};
  showGuard(data);assert.equal($('adopt').hidden,false);
  showGuard({...data,accountAsOf:null});assert.equal($('adopt').hidden,true);
  showGuard({...data,partial:true});assert.equal($('adopt').hidden,true);
  showGuard({...data,accountIdStatus:'mismatch'});assert.equal($('adopt').hidden,true);
  showGuard({...data,pending:'unknown'});assert.equal($('adopt').hidden,true);
+});
+
+test('V71 shows post-fill review and estimated execution costs without changing protection recovery',()=>{
+ const js=fs.readFileSync('paper.js','utf8'),html=fs.readFileSync('paper.html','utf8');
+ assert.match(js,/strategyVersion:1,amount:tradeAmount\(\)/);
+ assert.match(js,/No-gain review/);assert.match(js,/Estimated execution cost vs quote/);
+ assert.match(html,/Paper v71/);assert.match(html,/20 bps/);
 });
