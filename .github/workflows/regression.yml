@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main, autopilot-paper-lab]
   push:
-    branches: [main, autopilot-paper-lab, paper-v70-monitor-backend, paper-v70-monitor-ui, paper-v71-strategy-backend, paper-v71-strategy-ui, paper-v72-unified-ui, paper-v72-cache-hotfix]
+    branches: [main, autopilot-paper-lab, paper-v70-monitor-backend, paper-v70-monitor-ui, paper-v71-strategy-backend, paper-v71-strategy-ui, paper-v72-unified-ui, paper-v72-cache-hotfix, paper-v72-center-timeframe]
 permissions:
   contents: read
 jobs:
