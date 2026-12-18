@@ -224,3 +224,28 @@ test('bulk export returns all current, legacy and unfinished derived reports wit
  assert.doesNotMatch(JSON.stringify(exported),/"bars"|"pnls"|"existing-approval"/);assert.equal(calls,0);assert.deepEqual([...data],before);
  const empty=await futuresLab(fixture().obj,{action:'futuresRunsExport'});assert.equal(empty.studyCount,0);assert.deepEqual(empty.studies,[]);
 });
+
+test('50-study capacity preserves existing results, refuses the 51st and exports every saved study without provider calls',async t=>{
+ const {obj,storage,data}=fixture();const old=global.fetch;t.after(()=>global.fetch=old);let calls=0;global.fetch=async()=>{calls++;throw Error('Provider must not be called')};
+ // Simulated existing completed 30-day studies at the old capacity.
+ const template={...campaignPlan({...plan,count:30,capital:1000},now),modelRevision,created:now};
+ for(let i=0;i<30;i++){template.sessions[i].state='reserved';completeSession(template,i,syntheticFutures(),.001,0)}
+ const originalIds=[];
+ for(let i=0;i<12;i++){const id=crypto.randomUUID();originalIds.push(id);await storage.put('futuresRun:'+id,{...template,id})}
+ await storage.put('futuresRunIndex',originalIds);
+ const original=await Promise.all(originalIds.map(id=>storage.get('futuresRun:'+id)));
+ const created=[];
+ for(let i=12;i<50;i++){
+  const result=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:5,...plan});
+  assert.ok(result.run,result.error);assert.equal(result.maxSavedStudies,50);created.push(result.run.id);
+ }
+ const list=await futuresLab(obj,{action:'futuresRuns'});assert.equal(list.maxSavedStudies,50);assert.equal(list.runs.length,50);
+ assert.deepEqual(list.runs.map(r=>r.id),[...created.reverse(),...originalIds]);
+ const before=structuredClone([...data]);
+ const refused=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:5,...plan});
+ assert.match(refused.error,/limit reached \(50\)/);assert.deepEqual([...data],before);
+ const exported=await futuresLab(obj,{action:'futuresRunsExport'});assert.equal(exported.studyCount,50);
+ assert.deepEqual(exported.studies.map(r=>r.id),list.runs.map(r=>r.id));
+ for(const r of original){assert.deepEqual(await storage.get('futuresRun:'+r.id),r);assert.deepEqual(exported.studies.find(s=>s.id===r.id),reportRun(r))}
+ assert.deepEqual([...data],before);assert.equal(calls,0);
+});

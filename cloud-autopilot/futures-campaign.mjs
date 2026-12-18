@@ -2,7 +2,7 @@ import {futuresReplay,compareFutures} from './futures-replay.mjs';
 import {strategies,legacyStrategies,revision2Strategies,strategyRevision,normalizeTickSettings,legacyTickSettings} from './futures-rules.mjs';
 export const campaignVersion=1,modelRevision='v75-model1-r'+strategyRevision;
 export const campaignActions=['futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresRunSkip','futuresRunDelete'];
-const DAY=86400000,MAX_RUNS=12;
+const DAY=86400000,MAX_RUNS=50;
 const check=(ok,msg)=>{if(!ok)throw Error(msg)};
 const dateFormat=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',hour:'2-digit',hourCycle:'h23'});
 const dayStamp=t=>new Date(t).toISOString().slice(0,10);
@@ -41,14 +41,14 @@ export async function campaignManage(storage,body){
   // reports without changing the studies, reserving data, or reaching any provider.
   for(const id of ids){const r=await storage.get(key(id));if(r)runs.push(bulk?reportRun(r):runLabel(r))}
   if(bulk)return {campaignVersion,exportVersion:1,exportedAt:new Date().toISOString(),studyCount:runs.length,studies:runs};
-  return {campaignVersion,runs};
+  return {campaignVersion,maxSavedStudies:MAX_RUNS,runs};
  }
  if(body.action==='futuresRunCreate'){
   const oldIds=await storage.get(indexKey)||[],ids=[];for(const id of oldIds)if(await storage.get(key(id)))ids.push(id);
-  check(ids.length<MAX_RUNS,'Saved run limit reached (12). Existing runs are retained.');
+  check(ids.length<MAX_RUNS,'Saved run limit reached ('+MAX_RUNS+'). Existing runs are retained.');
   const plan=campaignPlan(body),r={...plan,id:crypto.randomUUID(),modelRevision,created:Date.now()};
   // Write index first so a storage failure never silently evicts prior results.
-  await storage.put(indexKey,[r.id,...ids]);await saveRun(storage,r);return {campaignVersion,run:reportRun(r)};
+  await storage.put(indexKey,[r.id,...ids]);await saveRun(storage,r);return {campaignVersion,maxSavedStudies:MAX_RUNS,run:reportRun(r)};
  }
  const r=await loadRun(storage,body.runId);
  if(body.action==='futuresRunGet')return {campaignVersion,run:reportRun(r)};
