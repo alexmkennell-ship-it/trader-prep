@@ -31,7 +31,7 @@ const server=http.createServer((req,res)=>{
      if(!['status','decisions','labReplay','labForward','futuresStatus','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresRunSkip'].includes(action))return route.fulfill({status:403,headers,json:{error:'Test disallows trading actions'}});
      const now=Date.now();
      let body=action==='status'?{deskVersion:71,strategyVersion:1,recoveryVersion:1,monitorVersion:1,guardVersion:1,fractionalVersion:1,enabled:true,accountIdStatus:'matched',paperAccountId:'12345678-1234-1234-1234-123456789abc',accountAsOf:now,monitor:{at:now},market:{open:true,at:now,next:now+3600000},risk:{dailyBuyMax:250,dailyLossMax:25},riskUsed:0,lossUsed:0,equity:100000.49,cash:100000.49,power:200000.98,day:.46,positions:[],orders:[],journalRealized:{count:0,pnl:0}}:action==='decisions'?{start:'2026-12-17',end:'2026-12-18',summary:{n:0},groups:[],rows:[],page:0}:{warning:'No fixture results',labels:['Start'],books:[],gaps:0,updated:now};
-     if(action==='futuresStatus')body={futuresVersion:1,comparisonVersion:1,campaignVersion:1,strategyRevision:5,configured:true,estimatedReserved:0,downloads:0,limits:{maxDownloadsPerDay:100,maxEstimatedPerDay:.50,maxEstimatedPerRun:.10}};
+     if(action==='futuresStatus')body={futuresVersion:1,comparisonVersion:1,campaignVersion:1,strategyRevision:5,configured:true,estimatedReserved:0,downloads:0,limits:{maxDownloadsPerDay:250,maxEstimatedPerDay:.50,maxEstimatedPerRun:.10}};
      if(action==='futuresQuote'){assert.equal(request.tickSettings.fixedStop,12);assert.equal(request.tickSettings.fixedTarget,24);studyQuote=false;quotedSpec={product:request.product,start:request.start,end:request.end};body={futuresVersion:1,comparisonVersion:1,quote:{id:'mock-quote',spec:quotedSpec,tickSettings:request.tickSettings,cost:.02,expires:now+120000},estimatedReserved:0,downloads:0}}
      if(action==='futuresReplay'&&!studyQuote){assert.equal(request.confirm,true);assert.equal(request.id,'mock-quote');body={futuresVersion:1,comparisonVersion:1,spec:quotedSpec,estimate:.02,estimatedReserved:.02,downloads:1,missingEdges:0,result:{source:'databento',product:quotedSpec.product,instrumentId:12,capital:500,netPnl:10,endingEquity:510,maxDrawdown:5,trades:[{side:'long',reason:'target',pnl:10,entryTime:quotedSpec.start,exitBar:quotedSpec.end,entryPrice:7000,exitPrice:7002,maxAdverseDollars:5}],equity:[{value:500},{value:495},{value:510}],fees:2,winRate:1,syntheticMinutes:0,baselinePnl:0}}}
      if(action==='futuresReplay'&&!studyQuote){body.comparison={comparisonVersion:1,portfolios:['sma','ema','vwap','vwapBounce','vwapBounceRelaxed','crt','momentum','adaptive'].map((id,i)=>({...body.result,id,name:id.toUpperCase(),description:'Mock rule',netPnl:10-i,endingEquity:510-i}))}}
@@ -59,9 +59,9 @@ const server=http.createServer((req,res)=>{
    await desk.locator('#pass').fill('mock-desk-passcode-for-browser-smoke-test-only');
    await desk.locator('#unlock').click();
    await desk.locator('#balance').waitFor({state:'visible'});
-   assert.match(await desk.locator('#deskBuild').textContent(),/UI v75\.7.*Engine v71/);
+   assert.match(await desk.locator('#deskBuild').textContent(),/UI v75\.8.*Engine v71/);
    assert.equal(await desk.locator('#deskBuild').isVisible(),false);
-   assert.equal(await page.locator('#appVersion').innerText(),'v75.7');
+   assert.equal(await page.locator('#appVersion').innerText(),'v75.8');
    assert.equal(await desk.locator('#demoBanner').isVisible(),false);
    await page.locator('[data-page="journal"]').click();
    await desk.locator('#historyModal').waitFor({state:'visible'});
@@ -131,7 +131,7 @@ const server=http.createServer((req,res)=>{
    await refresh('idle');await desk.locator('#lateOrderInfo').waitFor({state:'hidden'});
    await page.locator('[data-page="lab"]').click();await desk.locator('#lab').waitFor({state:'visible'});
    await desk.locator('#futuresLabTab').click();await desk.locator('#futuresStatusText').filter({hasText:'Worker key configured'}).waitFor();
-   assert.match(await desk.locator('#futuresBudget').textContent(),/0 \/ 100 downloads/);
+   assert.match(await desk.locator('#futuresBudget').textContent(),/0 \/ 250 downloads/);
    assert.equal(actions.includes('futuresQuote'),false);assert.equal(actions.includes('futuresReplay'),false);
    await desk.locator('#futuresEstimate').click();await desk.locator('#futuresApproval').waitFor({state:'visible'});
    acceptDialog=false;await desk.locator('#futuresDownload').click();assert.equal(actions.includes('futuresReplay'),false);
@@ -161,7 +161,7 @@ const server=http.createServer((req,res)=>{
    assert.equal(actions.filter(a=>a==='futuresReplay').length,1);
    acceptDialog=true;await desk.locator('#campaignDownload').click();
    await desk.locator('#campaignProgress').filter({hasText:'1 completed'}).waitFor();
-   assert.match(await desk.locator('#campaignBudget').textContent(),/2 \/ 100 downloads/);
+   assert.match(await desk.locator('#campaignBudget').textContent(),/2 \/ 250 downloads/);
    assert.equal(actions.filter(a=>a==='futuresReplay').length,2);
    assert.match(await desk.locator('#campaignNet').innerText(),/10\.00/);
    await desk.locator('#campaignValidation').click();
