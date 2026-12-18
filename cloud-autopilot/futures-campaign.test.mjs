@@ -34,7 +34,7 @@ test('carry balances, chronological split and drawdown across daily peaks',()=>{
  assert.equal(result.next,-1);assert.ok(!JSON.stringify(result).includes('"pnls"'));
 });
 test('cross-day drawdown and consecutive losses use actual realized sequence',()=>{
- const r={...campaignPlan(plan,now),modelRevision,id:'test'};
+ const r={...campaignPlan(plan,now),modelRevision:'v75-model1-r5',id:'test'};
  for(let i=0;i<2;i++){r.sessions[i].state='done';r.sessions[i].results=['sma','ema','vwap','vwapBounce','vwapBounceRelaxed','crt','momentum','adaptive'].map(id=>i===0?{id,start:500,end:520,pnl:20,min:495,max:540,drawdown:20,fees:4,pnls:[30,-10]}:{id,start:520,end:490,pnl:-30,min:480,max:525,drawdown:45,fees:4,pnls:[-15,-15]})}
  const p=reportRun(r).portfolios[0].overall;
  assert.equal(p.maxDrawdown,60);assert.equal(p.maxConsecutiveLosses,3);assert.equal(p.profitFactor,.75);assert.equal(p.expectancy,-2.5);assert.equal(p.netPnl,-10);
@@ -44,10 +44,10 @@ test('one paid session, explicit consent, persistent resume and fixed next day',
  global.fetch=async(url,opts)=>{calls.push(url);if(url.includes('metadata.get_cost'))return Response.json(.001);
   const start=new URLSearchParams(opts.body).get('start');
   return new Response(syntheticFutures().bars.map((b,i)=>JSON.stringify({hd:{ts_event:new Date(Date.parse(start)+i*60000).toISOString(),rtype:33,instrument_id:b.instrumentId},open:b.open,high:b.high,low:b.low,close:b.close,volume:b.volume})).join('\n'))};
- const c=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:5,...plan});assert.ok(c.run,c.error);assert.equal(calls.length,0);
+ const c=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:6,...plan});assert.ok(c.run,c.error);assert.equal(calls.length,0);
  const id=c.run.id,date=c.run.sessions[0].date;
- assert.ok((await futuresLab(obj,{action:'futuresRunQuote',strategyRevision:5,runId:id,date:c.run.sessions[1].date})).error);assert.equal(calls.length,0);
- const q=await futuresLab(obj,{action:'futuresRunQuote',strategyRevision:5,runId:id,date});assert.ok(q.quote,q.error);assert.equal(calls.length,1);
+ assert.ok((await futuresLab(obj,{action:'futuresRunQuote',strategyRevision:6,runId:id,date:c.run.sessions[1].date})).error);assert.equal(calls.length,0);
+ const q=await futuresLab(obj,{action:'futuresRunQuote',strategyRevision:6,runId:id,date});assert.ok(q.quote,q.error);assert.equal(calls.length,1);
  assert.ok((await futuresLab(obj,{action:'futuresReplay',id:q.quote.id})).error);
  const done=await futuresLab(obj,{action:'futuresReplay',id:q.quote.id,confirm:true});assert.ok(done.run,done.error);assert.equal(done.run.next,1);assert.equal(calls.length,3);
  assert.ok((await futuresLab(obj,{action:'futuresReplay',id:q.quote.id,confirm:true})).error);
@@ -61,11 +61,11 @@ test('one paid session, explicit consent, persistent resume and fixed next day',
 test('failed reserved session requires explicit retry and skip never downloads',async t=>{
  const {obj,storage}=fixture();const old=global.fetch;t.after(()=>global.fetch=old);let paid=0;
  global.fetch=async(url)=>{if(url.includes('metadata.get_cost'))return Response.json(.001);paid++;throw Error('lost connection')};
- const {run}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:5,...plan});const date=run.sessions[0].date;
- const q=await futuresLab(obj,{action:'futuresRunQuote',strategyRevision:5,runId:run.id,date});
+ const {run}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:6,...plan});const date=run.sessions[0].date;
+ const q=await futuresLab(obj,{action:'futuresRunQuote',strategyRevision:6,runId:run.id,date});
  assert.ok((await futuresLab(obj,{action:'futuresReplay',id:q.quote.id,confirm:true})).error);
  const restored=await futuresLab({...obj,ctx:{storage}},{action:'futuresRunGet',runId:run.id});assert.equal(restored.run.sessions[0].state,'failed');
- assert.ok((await futuresLab(obj,{action:'futuresRunQuote',strategyRevision:5,runId:run.id,date})).error);
+ assert.ok((await futuresLab(obj,{action:'futuresRunQuote',strategyRevision:6,runId:run.id,date})).error);
  assert.equal(paid,1);
  const skipped=await futuresLab(obj,{action:'futuresRunSkip',runId:run.id,date,confirm:true});assert.equal(skipped.run.next,1);
  const st=await futuresLab(obj,{action:'futuresStatus'});assert.equal(st.downloads,1);assert.equal(st.estimatedReserved,.001);
@@ -100,11 +100,11 @@ test('batch estimate never downloads; one confirmation per ordered offset, durab
  global.fetch=async(url,opts)=>{if(url.includes('metadata.get_cost')){free++;return Response.json(.001)}
   paid++;const start=new URLSearchParams(opts.body).get('start');
   return new Response(syntheticFutures().bars.map((b,i)=>JSON.stringify({hd:{ts_event:new Date(Date.parse(start)+i*60000).toISOString(),rtype:33,instrument_id:b.instrumentId},open:b.open,high:b.high,low:b.low,close:b.close,volume:b.volume})).join('\n'))};
- const {run}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:5,...plan,capital:1000});
- assert.equal(run.capital,1000);assert.equal(run.portfolios.length,8);
- const q=await futuresLab(obj,{action:'futuresBatchQuote',strategyRevision:5,runId:run.id});
+ const {run}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:6,...plan,capital:1000});
+ assert.equal(run.capital,1000);assert.equal(run.portfolios.length,10);
+ const q=await futuresLab(obj,{action:'futuresBatchQuote',strategyRevision:6,runId:run.id});
  assert.ok(q.batch,q.error);assert.equal(q.batch.items.length,5);assert.equal(free,5);assert.equal(paid,0);
- const req={action:'futuresBatchStep',strategyRevision:5,runId:run.id,id:q.batch.id,index:0,confirm:true};
+ const req={action:'futuresBatchStep',strategyRevision:6,runId:run.id,id:q.batch.id,index:0,confirm:true};
  assert.ok((await futuresLab(obj,{...req,confirm:false})).error);assert.ok((await futuresLab(obj,{...req,index:1})).error);assert.equal(paid,0);
  const done=await futuresLab(obj,req);assert.ok(done.run,done.error);assert.equal(done.batchNext,1);assert.equal(paid,1);assert.equal(done.run.portfolios[0].overall.start,1000);
  assert.ok((await futuresLab(obj,req)).error);assert.equal(paid,1);
@@ -115,9 +115,9 @@ test('batch estimate never downloads; one confirmation per ordered offset, durab
 test('batch price increase prevents paid download, failed session cannot reuse approval',async t=>{
  const {obj,storage}=fixture();const old=global.fetch;t.after(()=>global.fetch=old);let paid=0,cost=.001;
  global.fetch=async(url)=>{if(url.includes('metadata.get_cost'))return Response.json(cost);paid++;throw Error('lost connection')};
- const {run}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:5,...plan});
- const q=await futuresLab(obj,{action:'futuresBatchQuote',strategyRevision:5,runId:run.id});
- const req={action:'futuresBatchStep',strategyRevision:5,runId:run.id,id:q.batch.id,index:0,confirm:true};
+ const {run}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:6,...plan});
+ const q=await futuresLab(obj,{action:'futuresBatchQuote',strategyRevision:6,runId:run.id});
+ const req={action:'futuresBatchStep',strategyRevision:6,runId:run.id,id:q.batch.id,index:0,confirm:true};
  cost=.002;assert.ok((await futuresLab(obj,req)).error);assert.equal(paid,0);
  cost=.001;assert.ok((await futuresLab(obj,req)).error);assert.equal(paid,1);
  assert.ok((await futuresLab(obj,req)).error);assert.equal(paid,1);
@@ -151,18 +151,18 @@ test('paired batch: two immutable configurations, one download per date, shared 
  global.fetch=async(url,opts)=>{if(url.includes('metadata.get_cost')){free++;return Response.json(.001)}
   paid++;const start=new URLSearchParams(opts.body).get('start');
   return new Response(syntheticFutures().bars.map((b,i)=>JSON.stringify({hd:{ts_event:new Date(Date.parse(start)+i*60000).toISOString(),rtype:33,instrument_id:b.instrumentId},open:b.open,high:b.high,low:b.low,close:b.close,volume:b.volume})).join('\n'))};
- const {run:a}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:5,...plan,capital:1000});
- const {run:b}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:5,...plan,capital:1000,tickSettings:{atrMin:8,atrMax:24,atrMultiplier:1.5,maxTrades:1,maxDailyLoss:25}});
+ const {run:a}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:6,...plan,capital:1000});
+ const {run:b}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:6,...plan,capital:1000,tickSettings:{atrMin:8,atrMax:24,atrMultiplier:1.5,maxTrades:1,maxDailyLoss:25}});
  // Four remaining slots cannot pay for a five-session paired batch.
  const day=new Date().toISOString().slice(0,10);
  await storage.put('futuresBudget',{day,downloads:246,estimated:.10});
- const request={action:'futuresBatchQuote',strategyRevision:5,runId:a.id,pairedRunId:b.id};
+ const request={action:'futuresBatchQuote',strategyRevision:6,runId:a.id,pairedRunId:b.id};
  assert.match((await futuresLab(obj,request)).error,/remaining daily downloads/);assert.equal(free,0);assert.equal(paid,0);
  await storage.put('futuresBudget',{day,downloads:245,estimated:.10});
  const q=await futuresLab(obj,request);
  assert.ok(q.batch,q.error);assert.equal(q.batch.pairedRunId,b.id);assert.equal(q.batch.total,.005);assert.equal(paid,0);
  assert.equal(free,5);
- const req={action:'futuresBatchStep',strategyRevision:5,runId:a.id,id:q.batch.id,index:0,confirm:true};
+ const req={action:'futuresBatchStep',strategyRevision:6,runId:a.id,id:q.batch.id,index:0,confirm:true};
  assert.ok((await futuresLab(obj,{...req,confirm:false})).error);assert.equal(paid,0);
  for(let index=0;index<5;index++){
   const result=await futuresLab(obj,{...req,index,pairedRunId:'ignored',tickSettings:{maxTrades:10}});assert.ok(result.run,result.error);
@@ -179,12 +179,14 @@ test('paired batch: two immutable configurations, one download per date, shared 
 test('paired quote refuses mismatched or identical plan and refuses changed secondary before paid request',async t=>{
  const {obj,storage}=fixture(),old=global.fetch;t.after(()=>global.fetch=old);let calls=0;
  global.fetch=async()=>{calls++;return Response.json(.001)};
- const {run:a}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:5,...plan});
- const {run:b}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:5,...plan,tickSettings:{maxTrades:1}});
- const {run:c}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:5,...plan,capital:1000});
- const req={action:'futuresRunQuote',strategyRevision:5,runId:a.id,date:a.sessions[0].date};
+ const {run:a}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:6,...plan});
+ const {run:b}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:6,...plan,tickSettings:{maxTrades:1}});
+ const {run:c}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:6,...plan,capital:1000});
+ const {run:d}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:6,...plan,window:'midday',tickSettings:{maxTrades:1}});
+ const req={action:'futuresRunQuote',strategyRevision:6,runId:a.id,date:a.sessions[0].date};
  assert.ok((await futuresLab(obj,{...req,pairedRunId:a.id})).error);
- assert.ok((await futuresLab(obj,{...req,pairedRunId:c.id})).error);assert.equal(calls,0);
+ assert.ok((await futuresLab(obj,{...req,pairedRunId:c.id})).error);
+ assert.match((await futuresLab(obj,{...req,pairedRunId:d.id})).error,/identical contract, capital, dates/);assert.equal(calls,0);
  const q=await futuresLab(obj,{...req,pairedRunId:b.id});assert.ok(q.quote,q.error);assert.equal(q.quote.paired.runId,b.id);assert.equal(calls,1);
  await futuresLab(obj,{action:'futuresRunSkip',runId:b.id,date:b.sessions[0].date,confirm:true});
  assert.ok((await futuresLab(obj,{action:'futuresReplay',id:q.quote.id,confirm:true})).error);assert.equal(calls,1);
@@ -192,9 +194,9 @@ test('paired quote refuses mismatched or identical plan and refuses changed seco
 test('failed paired download marks both failed with one reservation; no automatic repeats',async t=>{
  const {obj}=fixture(),old=global.fetch;t.after(()=>global.fetch=old);let paid=0;
  global.fetch=async url=>{if(url.includes('metadata.get_cost'))return Response.json(.001);paid++;throw Error('offline')};
- const {run:a}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:5,...plan});
- const {run:b}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:5,...plan,tickSettings:{maxTrades:1}});
- const q=await futuresLab(obj,{action:'futuresRunQuote',strategyRevision:5,runId:a.id,pairedRunId:b.id,date:a.sessions[0].date});assert.ok(q.quote,q.error);
+ const {run:a}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:6,...plan});
+ const {run:b}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:6,...plan,tickSettings:{maxTrades:1}});
+ const q=await futuresLab(obj,{action:'futuresRunQuote',strategyRevision:6,runId:a.id,pairedRunId:b.id,date:a.sessions[0].date});assert.ok(q.quote,q.error);
  assert.ok((await futuresLab(obj,{action:'futuresReplay',id:q.quote.id,confirm:true})).error);
  for(const r of [a,b])assert.equal((await futuresLab(obj,{action:'futuresRunGet',runId:r.id})).run.sessions[0].state,'failed');
  assert.ok((await futuresLab(obj,{action:'futuresReplay',id:q.quote.id,confirm:true})).error);
@@ -215,8 +217,8 @@ test('campaign excursion and exit statistics reconcile; older records do not inv
 
 test('bulk export returns all current, legacy and unfinished derived reports with no spending or writes',async t=>{
  const {obj,storage,data}=fixture();const old=global.fetch;t.after(()=>global.fetch=old);let calls=0;global.fetch=async()=>{calls++;throw Error('Provider must not be called')};
- const {run:a}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:5,...plan,capital:1000});assert.ok(a);
- const {run:b}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:5,...plan,tickSettings:{atrMin:8,atrMax:24,atrMultiplier:1.5}});assert.ok(b);
+ const {run:a}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:6,...plan,capital:1000});assert.ok(a);
+ const {run:b}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:6,...plan,tickSettings:{atrMin:8,atrMax:24,atrMultiplier:1.5}});assert.ok(b);
  const saved=await storage.get('futuresRun:'+a.id);saved.sessions[0].state='reserved';completeSession(saved,0,syntheticFutures(),.001,0);await storage.put('futuresRun:'+a.id,saved);
  const legacy={...campaignPlan(plan,now),modelRevision:'v75-model1-r1',id:crypto.randomUUID()};delete legacy.tickSettings;legacy.sessions[0].state='excluded';await storage.put('futuresRun:'+legacy.id,legacy);
  await storage.put('futuresRunIndex',[b.id,a.id,legacy.id,crypto.randomUUID()]);
@@ -242,13 +244,13 @@ test('50-study capacity preserves existing results, refuses the 51st and exports
  const original=await Promise.all(originalIds.map(id=>storage.get('futuresRun:'+id)));
  const created=[];
  for(let i=12;i<50;i++){
-  const result=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:5,...plan});
+  const result=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:6,...plan});
   assert.ok(result.run,result.error);assert.equal(result.maxSavedStudies,50);created.push(result.run.id);
  }
  const list=await futuresLab(obj,{action:'futuresRuns'});assert.equal(list.maxSavedStudies,50);assert.equal(list.runs.length,50);
  assert.deepEqual(list.runs.map(r=>r.id),[...created.reverse(),...originalIds]);
  const before=structuredClone([...data]);
- const refused=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:5,...plan});
+ const refused=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:6,...plan});
  assert.match(refused.error,/limit reached \(50\)/);assert.deepEqual([...data],before);
  const exported=await futuresLab(obj,{action:'futuresRunsExport'});assert.equal(exported.studyCount,50);
  assert.deepEqual(exported.studies.map(r=>r.id),list.runs.map(r=>r.id));

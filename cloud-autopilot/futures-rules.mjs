@@ -1,5 +1,5 @@
 // Deterministic experimental futures strategies. All signals use only closed bars.
-export const strategyRevision=5;
+export const strategyRevision=6;
 export const legacyTickSettings=Object.freeze({fixedStop:12,fixedTarget:24,atrMin:8,atrMax:24,atrMultiplier:1.5,atrRewardRatio:2,crtMaxStop:24,crtMaxTarget:0,maxDailyLoss:50,maxTrades:3});
 export const defaultTickSettings=Object.freeze({...legacyTickSettings,atrMin:12,atrMax:32,atrMultiplier:2});
 export function normalizeTickSettings(value=defaultTickSettings){
@@ -12,7 +12,7 @@ export function normalizeTickSettings(value=defaultTickSettings){
  if(v.crtMaxTarget&&v.crtMaxTarget<1)throw Error('Invalid CRT target cap.');
  return v;
 }
-export const strategies=Object.freeze([
+export const revision5Strategies=Object.freeze([
  {id:'sma',name:'SMA crossover',description:'5/15 minute simple moving-average crossover (V73 baseline).'},
  {id:'ema',name:'EMA trend',description:'9/21 minute exponential moving-average crossover.'},
  {id:'vwap',name:'Window VWAP',description:'Cross the volume-weighted typical-price proxy anchored to the selected replay window, with 15-minute trend confirmation.'},
@@ -22,13 +22,56 @@ export const strategies=Object.freeze([
  {id:'momentum',name:'RSI momentum',description:'14-minute simple RSI crosses 55/45 with 15-minute SMA trend confirmation.'},
  {id:'adaptive',name:'ATR adaptive',description:'5/15 SMA crossover with 14-minute ATR-based stop and configurable min/max, multiplier and target ratio.'}
 ].map(Object.freeze));
+// Adaptive routing and the reserve variant share one signal path. The prior eight
+// strategies remain unmodified and independently simulated.
+export const strategies=Object.freeze([...revision5Strategies,
+ Object.freeze({id:'regime',name:'Regime selector',description:'Experimental closed-bar regime routing: directional trend → SMA + ATR; orderly pullback → strict VWAP bounce; otherwise no trade. Not an AI prediction.'}),
+ Object.freeze({id:'regimeReserve',name:'Regime selector + reserve',description:'Same selector, with only session-end equity above starting capital moved to a permanently protected simulated reserve.'})
+]);
 // Keep metadata only for previously saved studies; no new breakout simulations.
-export const revision2Strategies=Object.freeze(strategies.filter(x=>!['vwapBounceRelaxed','crt'].includes(x.id)));
+export const revision2Strategies=Object.freeze(revision5Strategies.filter(x=>!['vwapBounceRelaxed','crt'].includes(x.id)));
 export const legacyStrategies=Object.freeze(revision2Strategies.map(x=>x.id==='vwapBounce'?Object.freeze({id:'breakout',name:'Opening-range breakout',description:'Historical revision 1 breakout.'}):x));
+// Frozen, untrained research hypothesis. Features use the last 30 observed
+// close-to-close changes (31 bars) and their true ranges, never a later bar.
+export function classifyRegime(bars,i){
+ if(i<30||bars.slice(i-30,i+1).some(b=>b.synthetic))return {kind:'warmup'};
+ let travel=0,recentRange=0,priorRange=0;
+ for(let j=i-29;j<=i;j++){
+  const b=bars[j],prev=bars[j-1].close;
+  travel+=Math.abs(b.close-prev);
+  const tr=Math.max(b.high-b.low,Math.abs(b.high-prev),Math.abs(b.low-prev));
+  if(j>i-10)recentRange+=tr;else priorRange+=tr;
+ }
+ const delta=bars[i].close-bars[i-30].close;
+ const efficiency=travel?Math.abs(delta)/travel:0;
+ const ratio=priorRange?2*recentRange/priorRange:null;
+ const direction=Math.sign(delta);
+ const features={efficiency,volatilityRatio:ratio,direction};
+ if(ratio===null||ratio>=1.8||ratio<=.55)return {kind:'volatility',...features};
+ if(!direction||efficiency<.25)return {kind:'unclear',...features};
+ if(efficiency>=.55)return {kind:'trend',strategy:'adaptive',...features};
+ return {kind:'pullback',strategy:'vwapBounce',...features};
+}
+function selectorRule(bars,diagnostics,cfg){
+ const count=k=>{if(diagnostics)diagnostics[k]=(diagnostics[k]||0)+1};
+ const routes={adaptive:ruleFor('adaptive',bars,null,cfg),vwapBounce:ruleFor('vwapBounce',bars,null,cfg)};
+ return i=>{
+  count('selectorChecks');
+  const regime=classifyRegime(bars,i);
+  count({warmup:'selectorWarmup',volatility:'selectorVolatility',unclear:'selectorUnclear',trend:'selectorTrend',pullback:'selectorPullback'}[regime.kind]);
+  if(!regime.strategy)return null;
+  const signal=routes[regime.strategy](i);
+  if(!signal){count('selectorNoSignal');return null}
+  if(signal.side!==regime.direction){count('selectorOpposite');return null}
+  count(regime.strategy==='adaptive'?'selectorATRSignals':'selectorVWAPSignals');count('signals');
+  return {...signal,route:regime};
+ };
+}
 export function ruleFor(id,bars,diagnostics=null,tickSettings=defaultTickSettings){
  const cfg=normalizeTickSettings(tickSettings);
  const count=k=>{if(diagnostics)diagnostics[k]=(diagnostics[k]||0)+1};
  if(!strategies.some(x=>x.id===id))throw Error('Unsupported strategy');
+ if(id==='regime'||id==='regimeReserve')return selectorRule(bars,diagnostics,cfg);
  const sma=(i,n)=>bars.slice(i-n+1,i+1).reduce((s,b)=>s+b.close,0)/n;
  const contiguous=(i,n)=>i>=n-1&&!bars.slice(i-n+1,i+1).some(b=>b.synthetic);
  const ema=(i,n)=>{

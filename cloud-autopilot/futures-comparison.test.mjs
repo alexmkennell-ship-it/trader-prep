@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import {compareFutures,futuresReplay,syntheticFutures} from './futures-replay.mjs';
 import {ruleFor,strategies} from './futures-rules.mjs';
 import {requestSpec} from './futures.mjs';
-test('eight independent portfolios reconcile, respect the common assumptions and keep the original SMA result',()=>{
+test('ten independent portfolios reconcile, respect the common assumptions and keep the original SMA result',()=>{
  for(const product of ['MES','MNQ','MYM','M2K']){
   const x=syntheticFutures(product),copy=structuredClone(x),c=compareFutures(x);
-  assert.deepEqual(x,copy);assert.equal(c.portfolios.length,8);
+  assert.deepEqual(x,copy);assert.equal(c.portfolios.length,10);
   const baseline=futuresReplay(x);
   assert.equal(c.portfolios[0].netPnl,baseline.netPnl);
   for(const r of c.portfolios){
@@ -24,7 +24,7 @@ test('every alternative signal is causal and adaptive risk is bounded',()=>{
   const rule=ruleFor(id,bars);
   for(let i=0;i<bars.length;i++){
    const s=rule(i);assert.deepEqual(s,ruleFor(id,bars.slice(0,i+1))(i));
-   if(s){assert.ok([1,-1].includes(s.side));assert.ok(s.stopTicks>=(id==='crt'?1:8)&&s.stopTicks<=(id==='adaptive'?32:24));if(id==='crt')assert.ok(s.targetTicks>=s.stopTicks);else assert.equal(s.targetTicks,2*s.stopTicks)}
+   if(s){const source=s.route?.strategy??id;assert.ok([1,-1].includes(s.side));assert.ok(s.stopTicks>=(source==='crt'?1:8)&&s.stopTicks<=(source==='adaptive'?32:24));if(source==='crt')assert.ok(s.targetTicks>=s.stopTicks);else assert.equal(s.targetTicks,2*s.stopTicks)}
   }
  }
 });
@@ -67,7 +67,7 @@ test('CRT uses completed 15 minute reference and rejects double sweeps',()=>{
 });
 test('configurable capital is independent and margin blocking is explicit',()=>{
  const blocked=compareFutures(syntheticFutures(),250);
- assert.equal(blocked.portfolios.length,8);
+ assert.equal(blocked.portfolios.length,10);
  for(const p of blocked.portfolios){assert.equal(p.capital,250);assert.equal(p.trades.length,0);assert.equal(p.capitalBlockedAtStart,true)}
  const funded=compareFutures(syntheticFutures(),1000);
  for(const p of funded.portfolios)assert.equal(p.capital,1000);
@@ -78,7 +78,7 @@ test('custom ticks apply to fixed and adaptive exits; invalid ranges fail',()=>{
  const baseline=compareFutures(input);
  assert.deepEqual(compareFutures(input,500,{fixedStop:12,fixedTarget:24,atrMin:12,atrMax:32,atrMultiplier:2,atrRewardRatio:2,crtMaxStop:24,crtMaxTarget:0}),baseline);
  const custom=compareFutures(input,1000,{fixedStop:20,fixedTarget:40,atrMin:16,atrMax:16,atrRewardRatio:1.5});
- for(const p of custom.portfolios.filter(x=>x.id!=='crt'&&x.id!=='adaptive'))assert.ok(p.trades.every(t=>t.stopTicks===20&&t.targetTicks===40));
+ for(const p of custom.portfolios.filter(x=>!['crt','adaptive','regime','regimeReserve'].includes(x.id)))assert.ok(p.trades.every(t=>t.stopTicks===20&&t.targetTicks===40));
  const atr=custom.portfolios.find(p=>p.id==='adaptive');assert.ok(atr.trades.length>0);assert.ok(atr.trades.every(t=>t.stopTicks===16&&t.targetTicks===24));
  assert.throws(()=>compareFutures(input,500,{atrMin:25,atrMax:12}),/ATR settings/);
  assert.throws(()=>compareFutures(input,500,{fixedStop:0}),/tick limit/);
