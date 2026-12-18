@@ -33,19 +33,19 @@ const server=http.createServer((req,res)=>{
      const signalRoute={kind:'signalFirst',regime:'pullback',strategy:'vwapBounce',candidates:2,estimatedRisk:18.25,netRatio:1.47,entryRisk:18.25,entryNetRatio:1.47};
      const mockRoute={kind:'pullback',strategy:'vwapBounce',efficiency:.35,volatilityRatio:1.1,direction:1};
      let body=action==='status'?{deskVersion:71,strategyVersion:1,recoveryVersion:1,monitorVersion:1,guardVersion:1,fractionalVersion:1,enabled:true,accountIdStatus:'matched',paperAccountId:'12345678-1234-1234-1234-123456789abc',accountAsOf:now,monitor:{at:now},market:{open:true,at:now,next:now+3600000},risk:{dailyBuyMax:250,dailyLossMax:25},riskUsed:0,lossUsed:0,equity:100000.49,cash:100000.49,power:200000.98,day:.46,positions:[],orders:[],journalRealized:{count:0,pnl:0}}:action==='decisions'?{start:'2026-12-17',end:'2026-12-18',summary:{n:0},groups:[],rows:[],page:0}:{warning:'No fixture results',labels:['Start'],books:[],gaps:0,updated:now};
-     if(action==='futuresStatus')body={futuresVersion:1,comparisonVersion:1,campaignVersion:1,strategyRevision:7,configured:true,cache,estimatedReserved:0,downloads:0,limits:{maxDownloadsPerDay:250,maxEstimatedPerDay:.50,maxEstimatedPerRun:.10}};
+     if(action==='futuresStatus')body={futuresVersion:1,comparisonVersion:1,campaignVersion:1,strategyRevision:7,configured:true,cache,estimatedReserved:0,downloads:0,limits:{maxDownloadsPerDay:1000,maxEstimatedPerDay:1,maxEstimatedPerRun:.10,maxStudySessions:100,maxBatchSessions:30}};
      if(action==='futuresCacheConfigure'){assert.equal(request.confirm,true);cache={...cache,enabled:request.enabled,count:request.enabled?cache.count:0};body={campaignVersion:1,strategyRevision:7,cache}}
      if(action==='futuresQuote'){singleCached=cache.enabled&&cache.count>0;assert.equal(request.tickSettings.fixedStop,12);assert.equal(request.tickSettings.fixedTarget,24);studyQuote=false;quotedSpec={product:request.product,start:request.start,end:request.end};body={futuresVersion:1,comparisonVersion:1,quote:{id:'mock-quote',spec:quotedSpec,tickSettings:request.tickSettings,cached:singleCached,cost:singleCached?0:.02,expires:now+120000},estimatedReserved:0,downloads:0}}
      if(action==='futuresReplay'&&!studyQuote){if(cache.enabled&&!singleCached)cache.count++;assert.equal(request.confirm,true);assert.equal(request.id,'mock-quote');body={futuresVersion:1,comparisonVersion:1,spec:quotedSpec,estimate:singleCached?0:.02,estimatedReserved:singleCached ? .04 : .02,downloads:singleCached?2:1,cache,cached:singleCached,cacheStored:cache.enabled,missingEdges:0,result:{source:'databento',product:quotedSpec.product,instrumentId:12,capital:500,netPnl:10,endingEquity:510,maxDrawdown:5,trades:[{side:'long',reason:'target',pnl:10,entryTime:quotedSpec.start,exitBar:quotedSpec.end,entryPrice:7000,exitPrice:7002,maxAdverseDollars:5}],equity:[{value:500},{value:495},{value:510}],fees:2,winRate:1,syntheticMinutes:0,baselinePnl:0}}}
      if(action==='futuresReplay'&&!studyQuote){body.comparison={comparisonVersion:1,portfolios:['sma','ema','vwap','vwapBounce','vwapBounceRelaxed','crt','momentum','adaptive','regime','regimeReserve','signalFirst','signalFirstReserve'].map((id,i)=>({...body.result,id,name:id.toUpperCase(),description:'Mock rule',netPnl:10-i,endingEquity:510-i,...((id.startsWith('regime')||id.startsWith('signalFirst'))?{trades:body.result.trades.map(t=>({...t,route:id.startsWith('signalFirst')?signalRoute:mockRoute}))}:{}),...(id.endsWith('Reserve')?{workingCapital:Math.min(500,510-i),protectedReserve:Math.max(0,10-i)}:{})}))}}
      const stats=(pnl=0,done=false,id='')=>({start:500,end:500+pnl,netPnl:pnl,maxDrawdown:done?5:0,trades:done?1:0,winRate:done?1:null,profitFactor:null,noLosses:done,expectancy:done?pnl:null,maxConsecutiveLosses:0,returnPct:pnl/5,fees:done?2:0,daily:done?[{date:'2026-12-08',phase:'research',pnl,end:500+pnl,drawdown:5,trades:1,...((id.startsWith('regime')||id.startsWith('signalFirst'))?{routes:[{entryTime:'2026-12-08T17:31:00Z',side:'long',reason:'target',pnl,route:id.startsWith('signalFirst')?signalRoute:mockRoute}]}:{}),...(id.endsWith('Reserve')?{workingCapital:500,protectedReserve:pnl,reserveTransfer:pnl}:{})}]:[],...(id.endsWith('Reserve')?{workingCapital:500,protectedReserve:pnl,startingReserve:0}:{})});
-     if(action==='futuresRunCreate'){assert.equal(request.tickSettings.fixedStop,12);study={id:'mock-study-'+(studies.size+1),product:request.product,capital:request.capital,window:request.window,tickSettings:request.tickSettings,count:5,endDate:request.endDate,modelRevision:'v76-model1-r7',editable:true,next:0,sessions:['08','09','10','11','14'].map((d,i)=>({date:'2026-12-'+d,start:'2026-12-'+d+'T'+(request.window==='midday'?'17:00':'14:30')+':00.000Z',end:'2026-12-'+d+'T'+(request.window==='midday'?'19:00':'16:30')+':00.000Z',phase:i<3?'research':'validation',state:'pending'})),portfolios:['sma','ema','vwap','vwapBounce','vwapBounceRelaxed','crt','momentum','adaptive','regime','regimeReserve','signalFirst','signalFirstReserve'].map(id=>({id,name:id,overall:stats(0,false,id),research:stats(0,false,id),validation:stats(0,false,id)}))};studies.set(study.id,study);body={campaignVersion:1,run:study}}
+     if(action==='futuresRunCreate'){assert.equal(request.tickSettings.fixedStop,12);study={id:'mock-study-'+(studies.size+1),product:request.product,capital:request.capital,window:request.window,tickSettings:request.tickSettings,count:request.count,endDate:request.endDate,modelRevision:'v76-model1-r7',editable:true,next:0,sessions:(request.count===5?['2026-12-08','2026-12-09','2026-12-10','2026-12-11','2026-12-14']:Array.from({length:request.count},(_,i)=>new Date(Date.parse('2026-12-14')-(request.count-1-i)*86400000).toISOString().slice(0,10))).map((d,i)=>({date:d,start:d+'T'+(request.window==='midday'?'17:00':'14:30')+':00.000Z',end:d+'T'+(request.window==='midday'?'19:00':'16:30')+':00.000Z',phase:i<Math.floor(request.count*.7)?'research':'validation',state:'pending'})),portfolios:['sma','ema','vwap','vwapBounce','vwapBounceRelaxed','crt','momentum','adaptive','regime','regimeReserve','signalFirst','signalFirstReserve'].map(id=>({id,name:id,overall:stats(0,false,id),research:stats(0,false,id),validation:stats(0,false,id)}))};studies.set(study.id,study);body={campaignVersion:1,run:study}}
      if(action==='futuresRuns')body={campaignVersion:1,maxSavedStudies:50,runs:[...studies.values()].map(r=>({id:r.id,product:r.product,count:r.count,endDate:r.endDate,window:r.window,capital:r.capital,tickSettings:r.tickSettings,modelRevision:r.modelRevision,completed:r.next,excluded:0}))};
      if(action==='futuresRunGet'){study=studies.get(request.runId);body={campaignVersion:1,run:study}}
      if(action==='futuresRunsExport')body={campaignVersion:1,exportVersion:1,exportedAt:new Date(now).toISOString(),studyCount:studies.size,studies:[...studies.values()]};
      if(action==='futuresRunQuote'){studyQuote=true;study=studies.get(request.runId);pairedStudy=request.pairedRunId?studies.get(request.pairedRunId):null;const d=study.sessions[study.next];body={campaignVersion:1,quote:{id:'study-quote',tickSettings:study.tickSettings,campaign:{runId:study.id,date:d.date},...(pairedStudy?{paired:{runId:pairedStudy.id,date:d.date},pairedTickSettings:pairedStudy.tickSettings}:{}),spec:{product:study.product,start:d.start,end:d.end},cached:false,cost:.02,expires:now+120000},estimatedReserved:.02,downloads:1}}
      if(action==='futuresBatchQuote'){
-      const r=studies.get(request.runId),items=r.sessions.slice(r.next).map((s,i)=>({campaign:{date:s.date},spec:{product:r.product,start:s.start,end:s.end},cached:i===0,cost:i===0?0:.02}));
+      const r=studies.get(request.runId),items=r.sessions.slice(r.next,r.next+30).map((s,i)=>({campaign:{date:s.date,runId:r.id,index:r.next+i,state:s.state},spec:{product:r.product,start:s.start,end:s.end},cached:i===0,cost:i===0?0:.02}));
       body={campaignVersion:1,batch:{id:'mock-batch',strategyRevision:7,runId:r.id,tickSettings:r.tickSettings,items,total:items.reduce((n,x)=>n+x.cost,0),cachedCount:1,paidCount:items.length-1,offset:0,expires:now+120000},cache,estimatedReserved:.04,downloads:2}
      }
      if(action==='futuresReplay'&&studyQuote){assert.equal(request.id,'study-quote');assert.equal(request.confirm,true);for(const r of [study,pairedStudy].filter(Boolean)){r.sessions[0].state='done';r.next=1;r.portfolios.forEach(p=>{p.overall=stats(10,true,p.id);p.research=stats(10,true,p.id);if(p.id.endsWith('Reserve'))p.validation={...p.validation,start:510,end:510,workingCapital:500,protectedReserve:10,startingReserve:10}})}body={campaignVersion:1,run:study,...(pairedStudy?{pairedRun:pairedStudy}:{}),estimatedReserved:.04,downloads:2};studyQuote=false}
@@ -68,7 +68,7 @@ const server=http.createServer((req,res)=>{
    await desk.locator('#balance').waitFor({state:'visible'});
    assert.match(await desk.locator('#deskBuild').textContent(),/UI v76.*Engine v71/);
    assert.equal(await desk.locator('#deskBuild').isVisible(),false);
-   assert.equal(await page.locator('#appVersion').innerText(),'v76.1');
+   assert.equal(await page.locator('#appVersion').innerText(),'v76.2');
    assert.equal(await desk.locator('#demoBanner').isVisible(),false);
    await page.locator('[data-page="journal"]').click();
    await desk.locator('#historyModal').waitFor({state:'visible'});
@@ -138,7 +138,7 @@ const server=http.createServer((req,res)=>{
    await refresh('idle');await desk.locator('#lateOrderInfo').waitFor({state:'hidden'});
    await page.locator('[data-page="lab"]').click();await desk.locator('#lab').waitFor({state:'visible'});
    await desk.locator('#futuresLabTab').click();await desk.locator('#futuresStatusText').filter({hasText:'Worker key configured'}).waitFor();
-   assert.match(await desk.locator('#futuresBudget').textContent(),/0 \/ 250 downloads/);
+   assert.match(await desk.locator('#futuresBudget').textContent(),/0 \/ 1000 downloads/);
    assert.equal(actions.includes('futuresQuote'),false);assert.equal(actions.includes('futuresReplay'),false);
    acceptDialog=false;await desk.locator('#futuresCacheToggle').click();assert.equal(actions.includes('futuresCacheConfigure'),false);
    acceptDialog=true;await desk.locator('#futuresCacheToggle').click();await desk.locator('#futuresCacheStatus').filter({hasText:'Retention enabled'}).waitFor();
@@ -174,7 +174,7 @@ const server=http.createServer((req,res)=>{
    assert.equal(actions.filter(a=>a==='futuresReplay').length,1);
    acceptDialog=true;await desk.locator('#campaignDownload').click();
    await desk.locator('#campaignProgress').filter({hasText:'1 completed'}).waitFor();
-   assert.match(await desk.locator('#campaignBudget').textContent(),/2 \/ 250 downloads/);
+   assert.match(await desk.locator('#campaignBudget').textContent(),/2 \/ 1000 downloads/);
    assert.equal(actions.filter(a=>a==='futuresReplay').length,2);
    assert.match(await desk.locator('#campaignNet').innerText(),/10\.00/);
    await desk.locator('[data-campaign-strategy="regimeReserve"]').click();
@@ -220,7 +220,20 @@ const server=http.createServer((req,res)=>{
    await desk.locator('#futuresSingleTab').click();await desk.locator('#futuresEstimate').click();await desk.locator('#futuresQuoteText').filter({hasText:'zero new downloads'}).waitFor();
    assert.match(await desk.locator('#futuresDownload').innerText(),/cached data/);
    await desk.locator('#futuresDownload').click();await desk.locator('#futuresComparisonNote').filter({hasText:'cached data, no new download'}).waitFor();
-   assert.match(await desk.locator('#futuresBudget').innerText(),/2 \/ 250 downloads/);
+   assert.match(await desk.locator('#futuresBudget').innerText(),/2 \/ 1000 downloads/);
+   await desk.locator('#futuresCampaignTab').click();
+   await desk.locator('#campaignCount').selectOption('100');
+   await desk.locator('#campaignCreate').click();
+   await desk.locator('#campaignProgress').filter({hasText:'100 remaining'}).waitFor();
+   assert.match(await desk.locator('#campaignTitle').textContent(),/100 sessions/);
+   await desk.locator('#campaignBatchEstimate').click();
+   await desk.locator('#campaignBatchText').filter({hasText:'30 of 100 remaining sessions'}).waitFor();
+   assert.match(await desk.locator('#campaignBatchText').textContent(),/1 cached · 29 new downloads/);
+   assert.match(await desk.locator('#campaignBatchText').textContent(),/0.580000 USD/);
+   acceptDialog=false;await desk.locator('#campaignBatchDownload').click();
+   assert.equal(actions.includes('futuresBatchStep'),false);
+   acceptDialog=true;
+
    await desk.locator('#futuresCacheToggle').click();await desk.locator('#futuresCacheStatus').filter({hasText:'Retention disabled'}).waitFor();
 
    await page.locator('[data-page="settings"]').click();await desk.locator('#settingsPage').waitFor({state:'visible'});
