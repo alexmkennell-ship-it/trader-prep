@@ -1,5 +1,5 @@
 "use strict";
-import {ruleFor,strategies,strategyRevision,normalizeTickSettings} from "./futures-rules.mjs";
+import {ruleFor,strategies,strategyRevision,normalizeTickSettings,isReserveStrategy,isSignalFirstStrategy,candidateEconomics} from "./futures-rules.mjs";
 export function futuresReplay(input,settings={}) {
  const specs={MES:{tick:.25,multiplier:5},MNQ:{tick:.25,multiplier:2},MYM:{tick:1,multiplier:.5},M2K:{tick:.1,multiplier:5}};
  const {capital=500,margin=250,commission=1,slipTicks=1,stopTicks=12,targetTicks=24,maxDailyLoss=settings.tickSettings?.maxDailyLoss??50,maxTrades=settings.tickSettings?.maxTrades??3,fast=5,slow=15,strategyId="sma"}=settings;
@@ -26,7 +26,9 @@ export function futuresReplay(input,settings={}) {
  let cash=capital,peak=capital,trough=capital,drawdown=0,pos=null,pending=null,entryDisabled=false;
  const trades=[],equity=[],decisions=[],diagnostics={};
  const count=k=>diagnostics[k]=(diagnostics[k]||0)+1;
- const tickValue=tick*multiplier,rule=ruleFor(strategyId,bars,diagnostics,cfg);
+ const tickValue=tick*multiplier,rule=ruleFor(strategyId,bars,diagnostics,cfg),signalFirst=isSignalFirstStrategy(strategyId);
+ const context=()=>({tickValue,commission,slipTicks,remainingRisk:Math.min(cash,Math.max(0,maxDailyLoss+cash-capital))});
+ const audit=(signal,reason)=>{if(signalFirst&&signal?.route)count('candidate_'+signal.route.strategy+'_'+reason)};
  const mark=ticks=>cash+(pos?(ticks-pos.entry)*pos.side*tickValue-commission:0);
  const observe=value=>{trough=Math.min(trough,value);peak=Math.max(peak,value);drawdown=Math.max(drawdown,peak-value);if(capital-value>=maxDailyLoss||value<0)entryDisabled=true;};
  function close(b,ticks,reason){
@@ -40,15 +42,22 @@ export function futuresReplay(input,settings={}) {
  const mean=(i,n)=>bars.slice(i-n+1,i+1).reduce((s,b)=>s+b.close,0)/n;
  for(let i=0;i<bars.length;i++){
   const b=bars[i],last=i===bars.length-1;
-  if(b.synthetic){pending=null;equity.push({time:b.time,value:mark(b.close),synthetic:true});continue;}
+  if(b.synthetic){audit(pending,'entryGap');pending=null;equity.push({time:b.time,value:mark(b.close),synthetic:true});continue;}
   observe(mark(b.open));
   if(pending&&!pos&&!entryDisabled&&!last&&trades.length<maxTrades&&cash<margin+commission)count('capitalBlockedSignals');
   if(pending?.stopLevel!==undefined){
    const fill=b.open+pending.side*slipTicks,risk=pending.side*(fill-pending.stopLevel),reward=pending.side*(pending.targetLevel-fill);
-   if(risk<1||risk>cfg.crtMaxStop||reward<risk||(cfg.crtMaxTarget>0&&reward>cfg.crtMaxTarget)){count('entryRiskRejected');pending=null}
+   if(risk<1||risk>cfg.crtMaxStop||reward<risk||(cfg.crtMaxTarget>0&&reward>cfg.crtMaxTarget)){count('entryRiskRejected');audit(pending,'entryStructure');pending=null}
    else pending={...pending,stopTicks:risk,targetTicks:reward};
   }
+  if(signalFirst&&pending){
+   const econ=candidateEconomics(pending,context());
+   if(econ.reason){audit(pending,econ.reason==='cost'?'entryCost':'entryBudget');pending=null}
+   else if(pos||entryDisabled||last||trades.length>=maxTrades||cash<margin+commission){audit(pending,pos?'entryBusy':entryDisabled?'entryGate':last?'entryEnd':trades.length>=maxTrades?'entryTradeCap':'entryMargin');pending=null}
+   else pending={...pending,route:{...pending.route,entryRisk:econ.risk,entryReward:econ.reward,entryNetRatio:econ.ratio}};
+  }
   if(pending&&!pos&&!entryDisabled&&!last&&trades.length<maxTrades&&cash>=margin+commission){
+   audit(pending,'filled');
    pos={side:pending.side,entry:b.open+pending.side*slipTicks,time:b.time,adverse:0,favorable:0,stopTicks:pending.stopTicks,targetTicks:pending.targetTicks,...(pending.route?{route:pending.route}:{})};cash-=commission;
    decisions.push({time:b.time,action:"entry",side:pending.side===1?"long":"short",...(pending.route?{route:pending.route}:{})});
   }
@@ -81,7 +90,7 @@ export function futuresReplay(input,settings={}) {
     const a=mean(i,fast)-mean(i,slow),p=mean(i-1,fast)-mean(i-1,slow);
     const side=p<=0&&a>0?1:p>=0&&a<0?-1:0;
     if(side){pending={side,stopTicks:cfg.fixedStop,targetTicks:cfg.fixedTarget};count('signals')}
-   }else pending=rule(i);
+   }else pending=rule(i,context());
    if(pending)decisions.push({time:b.time,action:"signal after close",side:pending.side===1?"long":"short",...(pending.route?{route:pending.route}:{})});
   }
  }
@@ -105,8 +114,8 @@ export function compareFutures(input,capital=500,tickSettings){
   const {decisions,...result}=futuresReplay(input,{strategyId:meta.id,capital,tickSettings});
   // A reserve sweep takes place only after all positions close. It cannot
   // change this session's trades; campaigns carry working and reserved cash separately.
-  const protectedReserve=meta.id==='regimeReserve'?Math.max(0,result.endingEquity-capital):0;
-  return {...meta,...result,...(meta.id==='regimeReserve'?{protectedReserve,workingCapital:result.endingEquity-protectedReserve}: {})};
+  const protectedReserve=isReserveStrategy(meta.id)?Math.max(0,result.endingEquity-capital):0;
+  return {...meta,...result,...(isReserveStrategy(meta.id)?{protectedReserve,workingCapital:result.endingEquity-protectedReserve}: {})};
  });
  return {comparisonVersion:1,strategyRevision,portfolios};
 }

@@ -1,5 +1,5 @@
 import {futuresReplay,compareFutures} from './futures-replay.mjs';
-import {strategies,revision5Strategies,legacyStrategies,revision2Strategies,strategyRevision,normalizeTickSettings,legacyTickSettings} from './futures-rules.mjs';
+import {strategies,revision5Strategies,revision6Strategies,legacyStrategies,revision2Strategies,strategyRevision,normalizeTickSettings,legacyTickSettings,isReserveStrategy,isSelectorStrategy} from './futures-rules.mjs';
 export const campaignVersion=1,modelRevision='v76-model1-r'+strategyRevision;
 export const campaignActions=['futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresRunSkip','futuresRunDelete'];
 const DAY=86400000,MAX_RUNS=50;
@@ -8,7 +8,7 @@ const dateFormat=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',hou
 const dayStamp=t=>new Date(t).toISOString().slice(0,10);
 // All windows are within the existing conservative provider validation range.
 export const studyWindows=Object.freeze({open:[510,630],midday:[660,780],afternoon:[780,900]});
-const settingsFor=r=>normalizeTickSettings([modelRevision,'v75-model1-r5'].includes(r.modelRevision)?r.tickSettings:{...legacyTickSettings,...r.tickSettings});
+const settingsFor=r=>normalizeTickSettings([modelRevision,'v76-model1-r6','v75-model1-r5'].includes(r.modelRevision)?r.tickSettings:{...legacyTickSettings,...r.tickSettings});
 export function sweepReserve(working,protectedReserve,target){
  const transfer=Math.max(0,working-target);
  return {workingCapital:working-transfer,protectedReserve:protectedReserve+transfer,transfer};
@@ -79,7 +79,7 @@ export async function campaignManage(storage,body){
 }
 function metrics(days,id,start,startingReserve=0){
  let equity=start,peak=start,dd=0,positive=0,negative=0,n=0,wins=0,streak=0,maxStreak=0,fees=0;
- const isReserve=id==='regimeReserve',isSelector=isReserve||id==='regime';
+ const isReserve=isReserveStrategy(id),isSelector=isSelectorStrategy(id);
  let protectedReserve=startingReserve,workingCapital=start-startingReserve;
  const daily=[],diagnostics={},exitReasons={};let capitalBlockedSessions=0,losses=0,excursionCount=0,mfeSum=0,maeSum=0,maxMfe=0,maxMae=0;
  for(const d of days){
@@ -100,7 +100,7 @@ function metrics(days,id,start,startingReserve=0){
  return {start,end:equity,netPnl:equity-start,returnPct:start>0?100*(equity-start)/start:null,maxDrawdown:dd,trades:n,winRate:n?wins/n:null,profitFactor:negative?positive/negative:null,noLosses:negative===0&&positive>0,expectancy:n?(positive-negative)/n:null,maxConsecutiveLosses:maxStreak,fees,daily,diagnostics,averageWin:wins?positive/wins:null,averageLoss:losses?-negative/losses:null,exitReasons:excursionCount?exitReasons:null,excursions:excursionCount?{count:excursionCount,averageMfe:mfeSum/excursionCount,averageMae:maeSum/excursionCount,maxMfe,maxMae}:null,capitalBlockedSessions,capitalBlockedAtEnd:(isReserve?workingCapital:equity)<251,...(isReserve?{workingCapital,protectedReserve,startingReserve}: {})};
 }
 export function reportRun(r){
- const list=r.modelRevision==='v75-model1-r1'?legacyStrategies:r.modelRevision==='v75-model1-r2'?revision2Strategies:['v75-model1-r3','v75-model1-r4','v75-model1-r5'].includes(r.modelRevision)?revision5Strategies:r.modelRevision===modelRevision?strategies:null;
+ const list=r.modelRevision==='v75-model1-r1'?legacyStrategies:r.modelRevision==='v75-model1-r2'?revision2Strategies:['v75-model1-r3','v75-model1-r4','v75-model1-r5'].includes(r.modelRevision)?revision5Strategies:r.modelRevision==='v76-model1-r6'?revision6Strategies:r.modelRevision===modelRevision?strategies:null;
  check(list,'Unknown saved strategy revision.');
  const portfolios=list.map(meta=>{
   const research=metrics(r.sessions.filter(s=>s.phase==='research'),meta.id,r.capital??500);
@@ -117,7 +117,7 @@ export function completeSession(r,i,input,estimate,missingEdges){
  const prior=reportRun(r);
  const results=strategies.map(meta=>{
   const previous=prior.portfolios.find(x=>x.id===meta.id).overall;
-  const capital=previous.end,isReserve=meta.id==='regimeReserve',isSelector=isReserve||meta.id==='regime';
+  const capital=previous.end,isReserve=isReserveStrategy(meta.id),isSelector=isSelectorStrategy(meta.id);
   const reserveStart=isReserve?previous.protectedReserve:0,workingStart=capital-reserveStart;
   const x=workingStart===(r.capital??500)?baseline.portfolios.find(x=>x.id===meta.id):workingStart>0?futuresReplay(input,{strategyId:meta.id,capital:workingStart,tickSettings:r.tickSettings}):null;
   const workingClose=x?.endingEquity??workingStart;
