@@ -150,7 +150,7 @@ function showStockClock(){
  label.dataset.state=state;
  const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
  if(next.textContent!==detail)next.textContent=detail;
- $('deskBuild').textContent='UI v75.6 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+ $('deskBuild').textContent='UI v75.7 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
 }
 let monitorServerAt=0,monitorReceivedAt=0;
 const monitorNow=()=>monitorServerAt?monitorServerAt+Math.max(0,Date.now()-monitorReceivedAt):Date.now();
@@ -612,7 +612,7 @@ const defaultDay=defaultDate.toISOString().slice(0,10);
 const summerOffset=Number(new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',hour:'numeric',hourCycle:'h23'}).format(new Date(defaultDay+'T12:00:00Z')))===7?13:14;
 $('futuresStart').value=defaultDay+'T'+summerOffset+':30';$('futuresEnd').value=defaultDay+'T'+(summerOffset+2)+':30';updateFuturesTimes();
 // Multi-session research uses the same single-use paid approval path.
-let campaignMode=false,campaignAvailable=false,campaignRun=null,campaignQuote=null,campaignPhase='overall',campaignSelected='sma',campaignList=[];
+let campaignMode=false,campaignAvailable=false,campaignRun=null,campaignQuote=null,campaignPhase='overall',campaignSelected='sma',campaignList=[],campaignMaxSaved=12;
 const campaignIds=['sma','ema','vwap','vwapBounce','vwapBounceRelaxed','crt','momentum','adaptive'];
 const revision2CampaignIds=campaignIds.filter(id=>!['vwapBounceRelaxed','crt'].includes(id));
 const legacyCampaignIds=revision2CampaignIds.map(id=>id==='vwapBounce'?'breakout':id);
@@ -657,7 +657,7 @@ function campaignControls(){
 function clearCampaignQuote(){batchQuote=null;hide('campaignBatchApproval');campaignQuote=null;hide('campaignApproval');$('campaignQuoteText').textContent='';campaignControls()}
 function resetCampaign(){
  batchStop=true;batchRunning=false;batchQuote=null;hide('campaignBatchApproval');
- campaignAvailable=false;campaignRun=null;campaignList=[];campaignPhase='overall';campaignSelected='sma';clearCampaignQuote();
+ campaignAvailable=false;campaignRun=null;campaignList=[];campaignMaxSaved=12;campaignPhase='overall';campaignSelected='sma';clearCampaignQuote();
  hide('campaignRun');hide('campaignResults');
  $('campaignSaved').replaceChildren(new Option('Select a saved study',''));$('campaignReference').replaceChildren(new Option('Choose reference study',''));$('campaignPair').replaceChildren(new Option('None — one study',''));
  for(const id of ['campaignRanking','campaignDaily','campaignCalendar','campaignComparison','campaignCurve'])$(id).replaceChildren();
@@ -676,7 +676,7 @@ function updateCampaignLists(){
   saved.append(new Option(label,r.id));if(r.id!==campaignRun?.id)ref.append(new Option(label,r.id));
  }
  if(campaignList.some(r=>r.id===(campaignRun?.id||old)))saved.value=campaignRun?.id||old;
- $('campaignListNote').textContent=campaignList.length+' / 12 saved studies · no raw market data retained.';
+ $('campaignListNote').textContent=campaignList.length+' / '+campaignMaxSaved+' saved studies · no raw market data retained.';
  pairedStudyOptions();campaignControls();
 }
 function rememberCampaign(r){
@@ -689,14 +689,14 @@ async function campaignRequest(action,params,apply,messageId='campaignMessage'){
  $(messageId).textContent='Working…';
  try{const d=await api(action,{...params,strategyRevision:5});if(seq!==futuresSeq)return false;
   if(d.campaignVersion!==1)throw Error('V75 backend update required.');
-  apply(d);$(messageId).textContent='';return true;
+  if(Number.isSafeInteger(d.maxSavedStudies)&&d.maxSavedStudies>0)campaignMaxSaved=d.maxSavedStudies;
+  $(messageId).textContent='';apply(d);return true;
  }catch(e){if(seq===futuresSeq)$(messageId).textContent=e.message;return false}
  finally{if(seq===futuresSeq){futuresBusy=false;futuresControls()}}
 }
 async function listCampaigns(){
  if(!campaignAvailable){if(!futuresBusy&&connected&&ready&&token)futuresStatus();return}
  await campaignRequest('futuresRuns',{},d=>{if(!Array.isArray(d.runs))throw Error('Invalid saved studies.');campaignList=d.runs;updateCampaignLists()},'campaignListNote');
- if(connected&&ready&&campaignAvailable&&!futuresBusy)$('campaignListNote').textContent=campaignList.length+' / 12 saved studies · no raw market data retained.';
 }
 function validCampaign(r){
  return r&&typeof r.id==='string'&&Array.isArray(r.sessions)&&[5,10,20,30].includes(r.count)&&r.sessions.length===r.count&&Array.isArray(r.portfolios)&&['v75-model1-r1','v75-model1-r2','v75-model1-r3','v75-model1-r4','v75-model1-r5'].includes(r.modelRevision)&&r.portfolios.length===(['v75-model1-r3','v75-model1-r4','v75-model1-r5'].includes(r.modelRevision)?8:6)&&(r.modelRevision==='v75-model1-r1'?legacyCampaignIds:r.modelRevision==='v75-model1-r2'?revision2CampaignIds:campaignIds).every(id=>r.portfolios.filter(p=>p.id===id).length===1)&&r.portfolios.every(p=>['overall','research','validation'].every(k=>p[k]&&Array.isArray(p[k].daily)&&[p[k].netPnl,p[k].end,p[k].start,p[k].maxDrawdown].every(Number.isFinite)));
