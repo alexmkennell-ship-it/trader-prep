@@ -21,7 +21,7 @@ export const revision8CampaignStrategies=Object.freeze([...strategies,
 export const campaignStrategies=Object.freeze([...revision8CampaignStrategies,Object.freeze({id:limitStrategyId,name:'Strict VWAP · limit entry'})]);
 export const limitExperiment=Object.freeze({id:limitStrategyId,benchmark:'noTrade',product:'MES',window:'midday',count:100,endDate:'2026-06-12',capital:1000,tickSettings:defaultTickSettings,minValidationTrades:20,sePenalty:2,offsetTicks:1,tradeThroughTicks:1,expiryMinutes:1,costLevels:Object.freeze([4.5,6.5,8.5])});
 export const forwardStudyVersion=1;
-export const forwardOpenPolicy=Object.freeze({id:'expectancyConservative',candidates:Object.freeze(['vwapBounce','adaptive']),...expectancyPolicies.expectancyConservative,product:'MES',window:'open',capital:1000,count:100,tickSettings:defaultTickSettings,minValidationTrades:20,minimumDataAgeHours:24});
+export const forwardOpenPolicy=Object.freeze({id:'expectancyConservative',candidates:Object.freeze(['vwapBounce','adaptive']),...expectancyPolicies.expectancyConservative,product:'MES',window:'open',capital:1000,count:100,tickSettings:defaultTickSettings,minValidationTrades:20,minimumDataAgeHours:24,fixedEvaluation:Object.freeze({ids:Object.freeze(['vwapBounce','adaptive']),phase:'overall',basis:'carried',benchmark:'noTrade',minCompletedSessions:90,minTrades:20,sePenalty:2.5}),selectorEvaluation:Object.freeze({primary:false,phase:'validation',expected:'inconclusive'})});
 export const forwardOpenStrategies=Object.freeze([campaignStrategies.find(x=>x.id==='vwapBounce'),campaignStrategies.find(x=>x.id==='adaptive'),Object.freeze({id:'expectancyConservative',name:'Open selector · 2 SE'}),campaignStrategies.find(x=>x.id==='noTrade')]);
 export const isForwardOpen=r=>r?.mode==='forwardOpen'&&r.forwardStudyVersion===forwardStudyVersion;
 export const resetStrategies=Object.freeze(campaignStrategies.filter(x=>!isReserveStrategy(x.id)));
@@ -51,11 +51,11 @@ export function forwardOpenPlan(now=Date.now()){
   check(Date.parse(start)>now,'Forward registration must precede every session.');
   return {date,start,end,phase:i<split?'research':'validation',state:'pending'};
  });
- return {mode:'forwardOpen',forwardStudyVersion,registeredAt:now,product:p.product,count:p.count,endDate:dates.at(-1),capital:p.capital,window:p.window,tickSettings:p.tickSettings,split,sessions};
+ return {mode:'forwardOpen',forwardStudyVersion,registeredAt:now,registeredPolicy:p,product:p.product,count:p.count,endDate:dates.at(-1),capital:p.capital,window:p.window,tickSettings:p.tickSettings,split,sessions};
 }
 export function campaignPlan(body,now=Date.now()){
  if(body.mode==='forwardOpen'){
-  check(['product','endDate','count','capital','window','tickSettings'].every(k=>body[k]===undefined),'Forward study settings are fixed by the server.');
+  check(['product','endDate','count','capital','window','tickSettings','registeredPolicy','policy','fixedEvaluation','selectorEvaluation'].every(k=>body[k]===undefined),'Forward study settings are fixed by the server.');
   return forwardOpenPlan(now);
  }
  check(body.mode===undefined||body.mode==='historical','Unknown study mode.');
@@ -160,11 +160,17 @@ export function reportRun(r){
 // The registered decision uses the carried-balance portfolio, not the best
 // observed result. Cost stress is a same-fills arithmetic sensitivity, not a
 // re-simulation with a changed risk gate or an optimized transaction cost.
-export function evaluateLimitValidation(rows,minTrades=limitExperiment.minValidationTrades){
+function evaluateDailyRows(rows,minTrades,sePenalty,minSessions=2){
  const n=rows.length,trades=rows.reduce((a,x)=>a+x.trades,0),netPnl=rows.reduce((a,x)=>a+x.pnl,0),mean=n?netPnl/n:null;
- const se=n>1?Math.sqrt(rows.reduce((a,x)=>a+(x.pnl-mean)**2,0)/(n-1)/n):null,score=se===null?null:mean-limitExperiment.sePenalty*se;
- const outcome=trades<minTrades||score===null?'inconclusive':netPnl>0&&score>0?'passed':'failed';
+ const se=n>1?Math.sqrt(rows.reduce((a,x)=>a+(x.pnl-mean)**2,0)/(n-1)/n):null,score=se===null?null:mean-sePenalty*se;
+ const outcome=n<minSessions||trades<minTrades||score===null?'inconclusive':netPnl>0&&score>0?'passed':'failed';
  return {sessions:n,trades,netPnl,mean,se,score,outcome};
+}
+export function evaluateLimitValidation(rows,minTrades=limitExperiment.minValidationTrades){
+ return evaluateDailyRows(rows,minTrades,limitExperiment.sePenalty);
+}
+export function evaluateForwardFixed(rows,rule=forwardOpenPolicy.fixedEvaluation){
+ return evaluateDailyRows(rows,rule.minTrades,rule.sePenalty,rule.minCompletedSessions);
 }
 function limitExperimentReport(r,portfolios,dailyReset){
  const preset=settingsFor(r);
@@ -198,13 +204,13 @@ function resetMetrics(days,id){
 // Prospective policy is locked before the first session. Only results actually
 // completed (server timestamp) before today's open count, even when the operator
 // catches up late. No current-session bars, retroactive date choice or cross-study history.
-export function selectForwardOpen(sessions,index){
- const p=forwardOpenPolicy,cutoff=Date.parse(sessions[index].start);
+export function selectForwardOpen(sessions,index,p=forwardOpenPolicy){
+ const cutoff=Date.parse(sessions[index].start);
  const history=sessions.slice(0,index).filter(s=>s.state==='done'&&Number.isFinite(s.completedAt)&&s.completedAt<=cutoff).slice(-p.lookback);
  const n=history.length;
  const evidence=p.candidates.map(id=>{
   const rows=history.map(s=>{const x=s.shadow?.find(v=>v.id===id);check(x,'Missing prior forward daily reset result.');return x});
-  const {outcome,...v}=evaluateLimitValidation(rows,p.minTrades);
+  const {outcome,...v}=evaluateDailyRows(rows,p.minTrades,p.sePenalty);
   return {strategy:id,...v,eligible:n>=p.minSessions&&v.trades>=p.minTrades&&v.score!==null&&v.score>0};
  });
  const eligible=evidence.filter(c=>c.eligible).sort((a,b)=>b.score-a.score);
@@ -213,11 +219,21 @@ export function selectForwardOpen(sessions,index){
  return {...shared,...eligible[0],eligible:eligible.length,reason:'selected'};
 }
 function forwardOpenReport(r,portfolios){
- const x=portfolios.find(p=>p.id===forwardOpenPolicy.id).validation;
- const {outcome,...assessment}=evaluateLimitValidation(x.daily,forwardOpenPolicy.minValidationTrades);
+ const p=r.registeredPolicy;
+ check(p&&p.fixedEvaluation&&p.selectorEvaluation,'Missing registered forward evaluation policy.');
+ const x=portfolios.find(x=>x.id===p.id).validation;
+ const {outcome,...assessment}=evaluateDailyRows(x.daily,p.minValidationTrades,p.sePenalty);
  const completed=nextSession(r)<0;
- const decisions=r.sessions.filter(s=>s.state==='done').map(s=>s.walkForward[forwardOpenPolicy.id]);
- return {policy:forwardOpenPolicy,status:!completed?'pending':outcome,complete:completed,assessment,
+ const decisions=r.sessions.filter(s=>s.state==='done').map(s=>s.walkForward[p.id]);
+ // BOTH fixed rules are independently judged on every completed prospective
+ // session; the research/validation boundary remains a descriptive view.
+ const fixedAssessments=p.fixedEvaluation.ids.map(id=>{
+  const x=portfolios.find(q=>q.id===id).overall;
+  const {outcome,...assessment}=evaluateForwardFixed(x.daily,p.fixedEvaluation);
+  return {id,status:completed?outcome:'pending',assessment};
+ });
+ const benchmarkPnl=portfolios.find(x=>x.id===p.fixedEvaluation.benchmark).overall.netPnl;
+ return {policy:p,status:!completed?'pending':outcome,complete:completed,assessment,fixedAssessments,benchmarkPnl,
   selected:decisions.filter(d=>d.strategy).length,warmup:decisions.filter(d=>d.reason==='warmup').length,abstained:decisions.filter(d=>d.reason==='no positive evidence').length,
   excluded:r.sessions.filter(s=>s.state==='excluded').length};
 }
@@ -243,8 +259,8 @@ export function completeSession(r,i,input,estimate,missingEdges,now=Date.now()){
  check(r.modelRevision===modelRevision&&i===nextSession(r)&&r.sessions[i].state==='reserved','Saved run/session changed.');
  // Decide before observing any current-session replay or price.
  const forward=isForwardOpen(r);
- if(forward)check(r.registeredAt<Date.parse(r.sessions[i].start)&&now>=Date.parse(r.sessions[i].end)+DAY,'Forward session not eligible yet.');
- const walkForward=forward?{expectancyConservative:selectForwardOpen(r.sessions,i)}:Object.fromEntries(Object.keys(expectancyPolicies).map(id=>[id,selectExpectancy(r.sessions,i,id)]));
+ if(forward)check(!!r.registeredPolicy?.fixedEvaluation&&r.registeredAt<Date.parse(r.sessions[i].start)&&now>=Date.parse(r.sessions[i].end)+DAY,'Forward session not eligible yet.');
+ const walkForward=forward?{expectancyConservative:selectForwardOpen(r.sessions,i,r.registeredPolicy)}:Object.fromEntries(Object.keys(expectancyPolicies).map(id=>[id,selectExpectancy(r.sessions,i,id)]));
  // Validate the same input even when all portfolios have exhausted their balances.
  const resetCapital=r.capital??500;
  const baseline=forward?{portfolios:forwardOpenPolicy.candidates.map(strategyId=>({...futuresReplay(input,{strategyId,capital:resetCapital,tickSettings:r.tickSettings}),id:strategyId}))}:compareFutures(input,resetCapital,r.tickSettings);
