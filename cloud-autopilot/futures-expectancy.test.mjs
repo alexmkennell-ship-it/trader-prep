@@ -59,7 +59,7 @@ test('daily-reset results reconcile with independent replays; original twelve ca
   assert.equal(idle.start,1000);assert.equal(idle.end,1000);assert.equal(idle.pnl,0);assert.equal(idle.fees,0);assert.deepEqual(idle.pnls,[]);
  }
  const report=reportRun(r);
- assert.equal(report.dailyReset.length,15);assert.equal(report.portfolios.length,18);
+ assert.equal(report.dailyReset.length,16);assert.equal(report.portfolios.length,19);
  for(const p of report.dailyReset){
   assert.equal(p.overall.sessions,65);assert.equal(p.overall.netPnl,p.overall.daily.reduce((a,x)=>a+x.pnl,0));
   assert.equal(p.overall.trades,p.overall.daily.reduce((a,x)=>a+x.trades,0));

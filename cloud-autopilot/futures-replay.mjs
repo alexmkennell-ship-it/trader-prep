@@ -1,11 +1,13 @@
 "use strict";
 import {ruleFor,strategies,strategyRevision,normalizeTickSettings,isReserveStrategy,isSignalFirstStrategy,candidateEconomics} from "./futures-rules.mjs";
+export const limitStrategyId="vwapBounceLimit";
 export function futuresReplay(input,settings={}) {
  const specs={MES:{tick:.25,multiplier:5},MNQ:{tick:.25,multiplier:2},MYM:{tick:1,multiplier:.5},M2K:{tick:.1,multiplier:5}};
  const {capital=500,margin=250,commission=1,slipTicks=1,stopTicks=12,targetTicks=24,maxDailyLoss=settings.tickSettings?.maxDailyLoss??50,maxTrades=settings.tickSettings?.maxTrades??3,fast=5,slow=15,strategyId="sma"}=settings;
  const cfg=normalizeTickSettings({...settings.tickSettings??{fixedStop:stopTicks,fixedTarget:targetTicks},maxDailyLoss,maxTrades});
  const spec=specs[input?.product];
- if(!strategies.some(x=>x.id===strategyId))throw Error("Unknown strategy");
+ const limitEntry=strategyId===limitStrategyId;
+ if(!limitEntry&&!strategies.some(x=>x.id===strategyId))throw Error("Unknown strategy");
  if(!spec||!["databento","synthetic"].includes(input?.source))throw Error("Select a supported product and source");
  if(![capital,margin,commission,slipTicks,stopTicks,targetTicks,maxDailyLoss,maxTrades,fast,slow].every(Number.isFinite)||capital<=0||margin<=0||commission<0||!Number.isInteger(slipTicks)||slipTicks<0||!Number.isInteger(stopTicks)||stopTicks<1||!Number.isInteger(targetTicks)||targetTicks<1||maxDailyLoss<=0||!Number.isInteger(maxTrades)||maxTrades<1||!Number.isInteger(fast)||!Number.isInteger(slow)||fast<1||slow<=fast||slow>100)throw Error("Invalid replay settings");
  const {tick,multiplier}=spec;
@@ -26,23 +28,23 @@ export function futuresReplay(input,settings={}) {
  let cash=capital,peak=capital,trough=capital,drawdown=0,pos=null,pending=null,entryDisabled=false;
  const trades=[],equity=[],decisions=[],diagnostics={};
  const count=k=>diagnostics[k]=(diagnostics[k]||0)+1;
- const tickValue=tick*multiplier,rule=ruleFor(strategyId,bars,diagnostics,cfg),signalFirst=isSignalFirstStrategy(strategyId);
+ const tickValue=tick*multiplier,rule=ruleFor(limitEntry?"vwapBounce":strategyId,bars,diagnostics,cfg),signalFirst=isSignalFirstStrategy(strategyId);
  const context=()=>({tickValue,commission,slipTicks,remainingRisk:Math.min(cash,Math.max(0,maxDailyLoss+cash-capital))});
  const audit=(signal,reason)=>{if(signalFirst&&signal?.route)count('candidate_'+signal.route.strategy+'_'+reason)};
  const mark=ticks=>cash+(pos?(ticks-pos.entry)*pos.side*tickValue-commission:0);
  const observe=value=>{trough=Math.min(trough,value);peak=Math.max(peak,value);drawdown=Math.max(drawdown,peak-value);if(capital-value>=maxDailyLoss||value<0)entryDisabled=true;};
  function close(b,ticks,reason){
-  const p=pos,fill=ticks-p.side*slipTicks,pnl=(fill-p.entry)*p.side*tickValue-commission*2;
+  const p=pos,fill=ticks-p.side*slipTicks,pnl=(fill-p.entry)*p.side*tickValue-commission*2-(p.entryPenalty??0);
   cash+=(fill-p.entry)*p.side*tickValue-commission;
   p.adverse=Math.max(p.adverse,Math.max(0,-pnl));
   p.favorable=Math.max(p.favorable,Math.max(0,pnl));
-  trades.push({stopTicks:p.stopTicks,targetTicks:p.targetTicks,side:p.side===1?"long":"short",entryTime:p.time,exitBar:b.time,entryPrice:p.entry*tick,exitPrice:fill*tick,pnl,fees:commission*2,reason,maxAdverseDollars:p.adverse,maxFavorableDollars:p.favorable,...(p.route?{route:p.route}: {})});
+  trades.push({stopTicks:p.stopTicks,targetTicks:p.targetTicks,side:p.side===1?"long":"short",entryTime:p.time,exitBar:b.time,entryPrice:p.entry*tick,exitPrice:fill*tick,pnl,fees:commission*2,reason,maxAdverseDollars:p.adverse,maxFavorableDollars:p.favorable,...(limitEntry?{limitPrice:p.entry*tick,signalTime:p.signalTime,entryPenalty:p.entryPenalty}:{}),...(p.route?{route:p.route}: {})});
   pos=null;observe(cash);
  }
  const mean=(i,n)=>bars.slice(i-n+1,i+1).reduce((s,b)=>s+b.close,0)/n;
  for(let i=0;i<bars.length;i++){
   const b=bars[i],last=i===bars.length-1;
-  if(b.synthetic){audit(pending,'entryGap');pending=null;equity.push({time:b.time,value:mark(b.close),synthetic:true});continue;}
+  if(b.synthetic){audit(pending,'entryGap');if(limitEntry&&pending)count('limitExpiredGap');pending=null;equity.push({time:b.time,value:mark(b.close),synthetic:true});continue;}
   observe(mark(b.open));
   if(pending&&!pos&&!entryDisabled&&!last&&trades.length<maxTrades&&cash<margin+commission)count('capitalBlockedSignals');
   if(pending?.stopLevel!==undefined){
@@ -56,9 +58,20 @@ export function futuresReplay(input,settings={}) {
    else if(pos||entryDisabled||last||trades.length>=maxTrades||cash<margin+commission){audit(pending,pos?'entryBusy':entryDisabled?'entryGate':last?'entryEnd':trades.length>=maxTrades?'entryTradeCap':'entryMargin');pending=null}
    else pending={...pending,route:{...pending.route,entryRisk:econ.risk,entryReward:econ.reward,entryNetRatio:econ.ratio}};
   }
+  // A limit is posted after the preceding close and lives for this minute only.
+  // A mere touch is not a fill; a trade-through of at least one tick is required.
+  // No favorable opening price improvement. Retain the entry slippage as an
+  // explicit cost, not as a fictional execution worse than the limit.
+  const entryPenalty=limitEntry?slipTicks*tickValue:0;
+  if(limitEntry&&pending){
+   if(pos||entryDisabled||last||trades.length>=maxTrades||cash<margin+commission){count('limitRejectedRisk');pending=null}
+   else if(!(pending.side===1?b.low<=pending.limit-1:b.high>=pending.limit+1)){count('limitExpiredUntouched');pending=null}
+  }
+  let filledLimit=false;
   if(pending&&!pos&&!entryDisabled&&!last&&trades.length<maxTrades&&cash>=margin+commission){
    audit(pending,'filled');
-   pos={side:pending.side,entry:b.open+pending.side*slipTicks,time:b.time,adverse:0,favorable:0,stopTicks:pending.stopTicks,targetTicks:pending.targetTicks,...(pending.route?{route:pending.route}:{})};cash-=commission;
+   pos={side:pending.side,entry:limitEntry?pending.limit:b.open+pending.side*slipTicks,time:b.time,adverse:0,favorable:0,stopTicks:pending.stopTicks,targetTicks:pending.targetTicks,...(limitEntry?{entryPenalty,signalTime:pending.signalTime}:{}),...(pending.route?{route:pending.route}:{})};cash-=commission+entryPenalty;
+   if(limitEntry){filledLimit=true;count("limitFilled")}
    decisions.push({time:b.time,action:"entry",side:pending.side===1?"long":"short",...(pending.route?{route:pending.route}:{})});
   }
   pending=null;
@@ -72,15 +85,17 @@ export function futuresReplay(input,settings={}) {
    const stopHit=p.side===1?b.low<=stop:b.high>=stop;
    const targetHit=p.side===1?b.high>=target:b.low<=target;
    const adverseMark=gapStop?b.open:stopHit?stop:adverse;
-   p.adverse=Math.max(p.adverse,Math.max(0,-(adverseMark-p.entry)*p.side*tickValue+2*commission));
+   p.adverse=Math.max(p.adverse,Math.max(0,-(adverseMark-p.entry)*p.side*tickValue+2*commission+(p.entryPenalty??0)));
    observe(mark(adverseMark));
    // Conservative minute-bar MFE: do not credit the favorable extreme on
    // a stop-first bar (unknown ordering), or movement beyond a target.
-   const favorableMark=gapStop||stopHit?b.open:targetHit?target:p.side===1?b.high:b.low;
-   p.favorable=Math.max(p.favorable,Math.max(0,(favorableMark-p.entry)*p.side*tickValue-2*commission));
+   const favorableMark=filledLimit?p.entry:gapStop||stopHit?b.open:targetHit?target:p.side===1?b.high:b.low;
+   p.favorable=Math.max(p.favorable,Math.max(0,(favorableMark-p.entry)*p.side*tickValue-2*commission-(p.entryPenalty??0)));
+   if(filledLimit&&stopHit)count("limitStopOnFill");
+   if(filledLimit&&targetHit&&!stopHit)count("limitTargetDeferred");
    if(gapStop)close(b,b.open,"gap through stop");
    else if(stopHit)close(b,stop,targetHit?"stop first (ambiguous bar)":"stop");
-   else if(targetHit)close(b,target,"target");
+   else if(targetHit&&!filledLimit)close(b,target,"target");
    else if(entryDisabled)close(b,b.close,"loss threshold (bar close)");
    else if(last)close(b,b.close,"end of replay");
   }
@@ -91,10 +106,11 @@ export function futuresReplay(input,settings={}) {
     const side=p<=0&&a>0?1:p>=0&&a<0?-1:0;
     if(side){pending={side,stopTicks:cfg.fixedStop,targetTicks:cfg.fixedTarget};count('signals')}
    }else pending=rule(i,context());
+   if(limitEntry&&pending){pending={...pending,limit:b.close-pending.side,signalTime:b.time};count("limitOrders")}
    if(pending)decisions.push({time:b.time,action:"signal after close",side:pending.side===1?"long":"short",...(pending.route?{route:pending.route}:{})});
   }
  }
- return {strategyId,strategyRevision,source:input.source,syntheticMinutes:bars.filter(b=>b.synthetic).length,product:input.product,instrumentId:id,capital,assumedMargin:margin,endingEquity:cash,netPnl:cash-capital,fees:trades.reduce((s,t)=>s+t.fees,0),maxDrawdown:drawdown,minEquity:trough,maxEquity:peak,winRate:trades.length?trades.filter(t=>t.pnl>0).length/trades.length:null,entryDisabled,diagnostics,capitalBlockedAtStart:capital<margin+commission,capitalBlockedAtEnd:cash<margin+commission,trades,equity,decisions,baselinePnl:0,settings:{capital,margin,commission,slipTicks,stopTicks:cfg.fixedStop,targetTicks:cfg.fixedTarget,maxDailyLoss,maxTrades,fast,slow,tickSettings:cfg}};
+ return {strategyId,strategyRevision,source:input.source,syntheticMinutes:bars.filter(b=>b.synthetic).length,product:input.product,instrumentId:id,capital,assumedMargin:margin,endingEquity:cash,netPnl:cash-capital,fees:trades.reduce((s,t)=>s+t.fees,0),...(limitEntry?{modeledEntryPenalty:trades.reduce((s,t)=>s+t.entryPenalty,0)}:{}),maxDrawdown:drawdown,minEquity:trough,maxEquity:peak,winRate:trades.length?trades.filter(t=>t.pnl>0).length/trades.length:null,entryDisabled,diagnostics,capitalBlockedAtStart:capital<margin+commission,capitalBlockedAtEnd:cash<margin+commission,trades,equity,decisions,baselinePnl:0,settings:{capital,margin,commission,slipTicks,stopTicks:cfg.fixedStop,targetTicks:cfg.fixedTarget,maxDailyLoss,maxTrades,fast,slow,tickSettings:cfg}};
 }
 export function syntheticFutures(product="MES"){
  const ticks={MES:.25,MNQ:.25,MYM:1,M2K:.1};if(!ticks[product])throw Error("Unknown product");

@@ -1,5 +1,5 @@
-import {futuresReplay,compareFutures} from './futures-replay.mjs';
-import {strategies,revision5Strategies,revision6Strategies,legacyStrategies,revision2Strategies,strategyRevision,normalizeTickSettings,legacyTickSettings,isReserveStrategy,isSelectorStrategy,isExpectancyStrategy} from './futures-rules.mjs';
+import {futuresReplay,compareFutures,limitStrategyId} from './futures-replay.mjs';
+import {strategies,revision5Strategies,revision6Strategies,legacyStrategies,revision2Strategies,strategyRevision,normalizeTickSettings,legacyTickSettings,defaultTickSettings,isReserveStrategy,isSelectorStrategy,isExpectancyStrategy} from './futures-rules.mjs';
 export const campaignVersion=1,modelRevision='v76-model1-r'+strategyRevision;
 // Predeclared parallel hypotheses, never fitted to the current study.
 // All require at least 20 closed trades in the selected candidate's lookback.
@@ -10,7 +10,7 @@ export const expectancyPolicies=Object.freeze({
  expectancyLong:Object.freeze({lookback:60,minSessions:50,minTrades:20,sePenalty:2})
 });
 // Single-window replay retains the twelve existing rules; expectancy requires study history.
-export const campaignStrategies=Object.freeze([...strategies,
+export const revision8CampaignStrategies=Object.freeze([...strategies,
  Object.freeze({id:'expectancy',name:'Walk-forward · 1 SE'}),
  Object.freeze({id:'expectancyReserve',name:'Walk-forward · 1 SE + reserve'}),
  Object.freeze({id:'expectancyConservative',name:'Walk-forward · 2 SE'}),
@@ -18,6 +18,8 @@ export const campaignStrategies=Object.freeze([...strategies,
  Object.freeze({id:'expectancyLong',name:'Walk-forward · 60 days / 2 SE'}),
  Object.freeze({id:'noTrade',name:'No trade · benchmark'})
 ]);
+export const campaignStrategies=Object.freeze([...revision8CampaignStrategies,Object.freeze({id:limitStrategyId,name:'Strict VWAP · limit entry'})]);
+export const limitExperiment=Object.freeze({id:limitStrategyId,benchmark:'noTrade',product:'MES',window:'midday',count:100,endDate:'2026-06-12',capital:1000,tickSettings:defaultTickSettings,minValidationTrades:20,sePenalty:2,offsetTicks:1,tradeThroughTicks:1,expiryMinutes:1,costLevels:Object.freeze([4.5,6.5,8.5])});
 export const resetStrategies=Object.freeze(campaignStrategies.filter(x=>!isReserveStrategy(x.id)));
 const policyId=id=>id==='expectancyReserve'?'expectancy':id;
 
@@ -29,7 +31,7 @@ const dateFormat=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',hou
 const dayStamp=t=>new Date(t).toISOString().slice(0,10);
 // All windows are within the existing conservative provider validation range.
 export const studyWindows=Object.freeze({open:[510,630],midday:[660,780],afternoon:[780,900]});
-const settingsFor=r=>normalizeTickSettings([modelRevision,'v76-model1-r7','v76-model1-r6','v75-model1-r5'].includes(r.modelRevision)?r.tickSettings:{...legacyTickSettings,...r.tickSettings});
+const settingsFor=r=>normalizeTickSettings([modelRevision,'v76-model1-r8','v76-model1-r7','v76-model1-r6','v75-model1-r5'].includes(r.modelRevision)?r.tickSettings:{...legacyTickSettings,...r.tickSettings});
 export function sweepReserve(working,protectedReserve,target){
  const transfer=Math.max(0,working-target);
  return {workingCapital:working-transfer,protectedReserve:protectedReserve+transfer,transfer};
@@ -121,7 +123,7 @@ function metrics(days,id,start,startingReserve=0){
  return {start,end:equity,netPnl:equity-start,returnPct:start>0?100*(equity-start)/start:null,maxDrawdown:dd,trades:n,winRate:n?wins/n:null,profitFactor:negative?positive/negative:null,noLosses:negative===0&&positive>0,expectancy:n?(positive-negative)/n:null,maxConsecutiveLosses:maxStreak,fees,daily,diagnostics,averageWin:wins?positive/wins:null,averageLoss:losses?-negative/losses:null,exitReasons:excursionCount?exitReasons:null,excursions:excursionCount?{count:excursionCount,averageMfe:mfeSum/excursionCount,averageMae:maeSum/excursionCount,maxMfe,maxMae}:null,capitalBlockedSessions,capitalBlockedAtEnd:id!=='noTrade'&&(isReserve?workingCapital:equity)<251,...(isReserve?{workingCapital,protectedReserve,startingReserve}: {})};
 }
 export function reportRun(r){
- const list=r.modelRevision==='v75-model1-r1'?legacyStrategies:r.modelRevision==='v75-model1-r2'?revision2Strategies:['v75-model1-r3','v75-model1-r4','v75-model1-r5'].includes(r.modelRevision)?revision5Strategies:r.modelRevision==='v76-model1-r6'?revision6Strategies:r.modelRevision==='v76-model1-r7'?strategies:r.modelRevision===modelRevision?campaignStrategies:null;
+ const list=r.modelRevision==='v75-model1-r1'?legacyStrategies:r.modelRevision==='v75-model1-r2'?revision2Strategies:['v75-model1-r3','v75-model1-r4','v75-model1-r5'].includes(r.modelRevision)?revision5Strategies:r.modelRevision==='v76-model1-r6'?revision6Strategies:r.modelRevision==='v76-model1-r7'?strategies:r.modelRevision==='v76-model1-r8'?revision8CampaignStrategies:r.modelRevision===modelRevision?campaignStrategies:null;
  check(list,'Unknown saved strategy revision.');
  const portfolios=list.map(meta=>{
   const research=metrics(r.sessions.filter(s=>s.phase==='research'),meta.id,r.capital??500);
@@ -129,8 +131,28 @@ export function reportRun(r){
   return {id:meta.id,name:meta.id==='adaptive'?'SMA + ATR stops':meta.name,overall:metrics(r.sessions,meta.id,r.capital??500),research,validation};
  });
  const {sessions,...rest}=r;
- const dailyReset=r.modelRevision===modelRevision?resetStrategies.map(meta=>({id:meta.id,name:meta.id==='adaptive'?'SMA + ATR stops':meta.name,overall:resetMetrics(sessions,meta.id),research:resetMetrics(sessions.filter(s=>s.phase==='research'),meta.id),validation:resetMetrics(sessions.filter(s=>s.phase==='validation'),meta.id)})):undefined;
- return {...rest,window:r.window??'open',capital:r.capital??500,tickSettings:settingsFor(r),editable:r.modelRevision===modelRevision,sessions:sessions.map(({results,shadow,...s})=>s),portfolios,...(dailyReset?{dailyReset,expectancyPolicies}:{}),next:nextSession(r)};
+ const dailyReset=[modelRevision,'v76-model1-r8'].includes(r.modelRevision)?list.filter(x=>!isReserveStrategy(x.id)).map(meta=>({id:meta.id,name:meta.id==='adaptive'?'SMA + ATR stops':meta.name,overall:resetMetrics(sessions,meta.id),research:resetMetrics(sessions.filter(s=>s.phase==='research'),meta.id),validation:resetMetrics(sessions.filter(s=>s.phase==='validation'),meta.id)})):undefined;
+ return {...rest,window:r.window??'open',capital:r.capital??500,tickSettings:settingsFor(r),editable:r.modelRevision===modelRevision,sessions:sessions.map(({results,shadow,...s})=>s),portfolios,...(dailyReset?{dailyReset,expectancyPolicies}:{}),...(r.modelRevision===modelRevision?{limitExperiment:limitExperimentReport(r,portfolios,dailyReset)}:{}),next:nextSession(r)};
+}
+// The registered decision uses the carried-balance portfolio, not the best
+// observed result. Cost stress is a same-fills arithmetic sensitivity, not a
+// re-simulation with a changed risk gate or an optimized transaction cost.
+export function evaluateLimitValidation(rows,minTrades=limitExperiment.minValidationTrades){
+ const n=rows.length,trades=rows.reduce((a,x)=>a+x.trades,0),netPnl=rows.reduce((a,x)=>a+x.pnl,0),mean=n?netPnl/n:null;
+ const se=n>1?Math.sqrt(rows.reduce((a,x)=>a+(x.pnl-mean)**2,0)/(n-1)/n):null,score=se===null?null:mean-limitExperiment.sePenalty*se;
+ const outcome=trades<minTrades||score===null?'inconclusive':netPnl>0&&score>0?'passed':'failed';
+ return {sessions:n,trades,netPnl,mean,se,score,outcome};
+}
+function limitExperimentReport(r,portfolios,dailyReset){
+ const preset=settingsFor(r);
+ const planMatches=['product','window','count','endDate','capital'].every(k=>r[k]===limitExperiment[k])&&Object.entries(limitExperiment.tickSettings).every(([k,v])=>preset[k]===v);
+ const candidate=portfolios.find(p=>p.id===limitStrategyId).validation,benchmark=portfolios.find(p=>p.id==='noTrade').validation;
+ const baseline=portfolios.find(p=>p.id==='vwapBounce').validation;
+ const {outcome,...assessment}=evaluateLimitValidation(candidate.daily);
+ const baseCost=r.product==='MES'?4.5:3;
+ const sensitivity=[...new Set([baseCost,...limitExperiment.costLevels.filter(x=>x>baseCost)])].map(cost=>({cost,netPnl:candidate.netPnl-(cost-baseCost)*candidate.trades}));
+ const complete=nextSession(r)<0;
+ return {policy:limitExperiment,planMatches,complete,status:!planMatches?'exploratory':!complete?'pending':outcome,assessment,baselinePnl:baseline.netPnl,benchmarkPnl:benchmark.netPnl,dailyResetPnl:dailyReset.find(p=>p.id===limitStrategyId).validation.netPnl,baseCost,sensitivity,excludedValidation:r.sessions.filter(s=>s.phase==='validation'&&s.state==='excluded').length,orders:candidate.diagnostics.limitOrders??0,filled:candidate.diagnostics.limitFilled??0,expiredUntouched:candidate.diagnostics.limitExpiredUntouched??0,expiredGap:candidate.diagnostics.limitExpiredGap??0,rejectedRisk:candidate.diagnostics.limitRejectedRisk??0};
 }
 // Daily reset is an alternate research view, not an account equity curve.
 // Keep compact, auditable closed-trade summaries even when carried capital is blocked.
@@ -176,7 +198,8 @@ export function completeSession(r,i,input,estimate,missingEdges){
  const resetCapital=r.capital??500;
  const baseline=compareFutures(input,resetCapital,r.tickSettings);
  const previous=r.sessions.slice(0,i).findLast(s=>s.state==='done');
- const resetReplay=id=>baseline.portfolios.find(x=>x.id===id);
+ const limitReset=futuresReplay(input,{strategyId:limitStrategyId,capital:resetCapital,tickSettings:r.tickSettings});
+ const resetReplay=id=>id===limitStrategyId?limitReset:baseline.portfolios.find(x=>x.id===id);
  const decisionFor=id=>isExpectancyStrategy(id)?walkForward[policyId(id)]:null;
  const strategyFor=id=>id==='noTrade'?null:isExpectancyStrategy(id)?decisionFor(id).strategy:id;
  const shadow=resetStrategies.map(meta=>shadowSummary(meta.id,resetReplay(strategyFor(meta.id))));
