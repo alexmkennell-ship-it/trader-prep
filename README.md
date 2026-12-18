@@ -17,3 +17,8 @@ The service worker caches only application files. Quotes, headlines and active-v
 ## Development
 
 Run `node --test test/*.test.js` for session boundaries, delayed bars, sparse chart series and daily close alignment. Update the shell version in sw.js whenever a cached file changes. Deploy the HTML, CSS, manifest, icons and all four browser scripts over HTTPS.
+
+### V75.5 Futures Lab
+Preset A is the default for new studies (ATR 12–32, multiplier 2, 2:1 target). The previous browser preset is not silently carried into this revision. Use Settings to apply the original preset or customize limits.
+
+To compare presets without paying twice, create two studies with identical contract, dates and starting equity, changing only the settings between creations. Open a study, choose its matching paired study, then estimate and explicitly approve sessions or a batch. Each approved download advances both independent simulations. No raw market data is stored and past downloads cannot be recovered. Export JSON saves derived study reports only. Older studies remain readable with their original locked settings.

@@ -10,7 +10,7 @@
 <script defer src="paper.js"></script>
 </head>
 <body>
-<header class="standalone-header"><a href="./index.html">‹ Markets</a><strong>TraderPrep <small class="app-version">v75.4</small></strong><span id="standaloneMode">PAPER ONLY</span></header>
+<header class="standalone-header"><a href="./index.html">‹ Markets</a><strong>TraderPrep <small class="app-version">v75.5</small></strong><span id="standaloneMode">PAPER ONLY</span></header>
 <main>
 <div class="row page-heading"><div><small class="eyebrow">TRADING WORKSPACE</small><h1 id="pageTitle">Autopilot</h1></div><button id="refresh" hidden>↻ Refresh</button></div>
 <div class="row" id="standaloneLinks"><button id="historyOpen">Journal</button><button id="labOpen">Strategy Lab</button><button id="settingsOpen">Settings</button><button id="backAutopilot">Autopilot</button></div>
@@ -76,7 +76,7 @@
 <details><summary>Simulated trade history</summary><p id="futuresDiagnostics" class="futures-note"></p><div id="futuresLedger"></div></details>
 </section>
 <details><summary>Model assumptions &amp; data limits</summary>
-<p>Eight independent experimental strategies, each with one micro contract, $500 fictional starting capital, $250 hypothetical margin, $1 commission per side and one tick of modeled slippage per side. Defaults: six fixed-exit strategies use 12/24 ticks; SMA + ATR uses 8–24 tick stops and a 2:1 target. CRT uses structural exits and eligibility caps. Edit these in Settings; each run keeps its own configuration. At most three trades per strategy per window and a $50 modeled loss gate. Gaps and slippage can exceed that loss gate. These are not broker margin or fee quotes.</p>
+<p>Eight independent experimental strategies, each with one micro contract, $500 fictional starting capital, $250 hypothetical margin, $1 commission per side and one tick of modeled slippage per side. Defaults: six fixed-exit strategies use 12/24 ticks; SMA + ATR uses 12–32 tick stops at 2× ATR and a 2:1 target. CRT uses structural exits and eligibility caps. Edit these in Settings; each run keeps its own configuration. Default: at most three trades per strategy per window and a $50 modeled loss gate; both are editable. Gaps and slippage can exceed that loss gate. These are not broker margin or fee quotes.</p>
 <p>Small missing-minute gaps are marked and never create simulated fills or signals. Larger gaps and contract rolls are rejected. Minute bars cannot establish actual fill ordering, liquidity or queue position; ambiguous stop/target bars use stop first. No real liquidation or overnight margin model. A no-trade baseline is shown. Ranked results are in-sample only, not evidence of profitability. The AI stock strategy is not included because its actual quote and benchmark inputs are unavailable in this futures replay.</p>
 <p>Only an explicitly confirmed download uses metered data. Estimates are not actual bills. The lab reserves at most $0.10 per download and $0.50 per UTC day, subject to the daily download count shown above. An interrupted download may still be billed; check Databento usage before trying again.</p></details>
 </div>
@@ -106,7 +106,7 @@
 <div class="row"><h2 id="campaignTitle"></h2><span id="campaignRevision" class="lab-tag"></span></div>
 <p id="campaignProgress"></p>
 <div class="campaign-progress"><div id="campaignProgressBar"></div></div>
-<p id="campaignNext"></p>
+<p id="campaignNext"></p><label>Optional paired study<select id="campaignPair"><option value="">None — one study</option></select></label><p class="futures-note">Create two studies with the same contract, dates and capital but different settings before downloading. Approve one download per session to simulate both. No raw data retained.</p>
 <button id="campaignEstimate" class="primary" disabled>Estimate next session</button>
 <div id="campaignApproval" hidden><p id="campaignQuoteText"></p><button id="campaignDownload" class="primary" disabled>Confirm one session &amp; simulate</button></div>
 <button id="campaignBatchEstimate" disabled>Estimate all remaining sessions</button>
@@ -118,13 +118,13 @@
 <details><summary>Planned sessions &amp; exclusions</summary><div id="campaignCalendar"></div></details>
 </section>
 <section id="campaignResults" hidden>
-<h2>Study results</h2>
+<div class="row"><h2>Study results</h2><button id="campaignExport">Export JSON</button></div>
 <p id="campaignResultsNote"></p><p id="campaignTickSnapshot" class="futures-note"></p>
 <div class="row lab-kind"><button id="campaignOverall" aria-pressed="true">Overall</button><button id="campaignResearch" aria-pressed="false">Research</button><button id="campaignValidation" aria-pressed="false">Validation</button></div>
 <div id="campaignRanking"></div>
 <h3 id="campaignSelected"></h3>
 <div class="futures-metrics campaign-metrics"><div><small>Net P&amp;L</small><strong id="campaignNet"></strong></div><div><small>Ending equity</small><strong id="campaignEquity"></strong></div><div><small>Maximum drawdown</small><strong id="campaignDrawdown"></strong></div><div><small>Trades / win rate</small><strong id="campaignTrades"></strong></div><div><small>Profit factor</small><strong id="campaignFactor"></strong></div><div><small>Expectancy / trade</small><strong id="campaignExpectancy"></strong></div><div><small>Consecutive losses</small><strong id="campaignStreak"></strong></div><div><small>Return</small><strong id="campaignReturn"></strong></div></div>
-<svg id="campaignCurve" viewBox="0 0 340 128" role="img" aria-label="Daily closing equity, selected period"></svg>
+<div class="futures-metrics"><div><small>Average win</small><strong id="campaignAverageWin"></strong></div><div><small>Average loss</small><strong id="campaignAverageLoss"></strong></div><div><small>Favorable excursion</small><strong id="campaignMfe"></strong></div><div><small>Adverse excursion</small><strong id="campaignMae"></strong></div></div><p class="futures-note">Excursions in modeled dollars from minute bars, not actual intrabar paths. Older studies may lack excursion data.</p><p id="campaignExitReasons" class="futures-note"></p><svg id="campaignCurve" viewBox="0 0 340 128" role="img" aria-label="Daily closing equity, selected period"></svg>
 <p id="campaignPhaseNote"></p>
 <p id="campaignDiagnostics" class="futures-note"></p>
 <details open><summary>Daily performance</summary><div id="campaignDaily"></div></details>
@@ -132,7 +132,7 @@
 </section>
 <details><summary>Study assumptions &amp; limitations</summary>
 <p>Each strategy starts with the chosen fictional equity (default $500), carries its own balance across completed sessions, and uses the same one-contract, margin, fees, slippage and daily loss assumptions as single-window replay. No overnight positions. If equity falls below $251 (modeled margin plus entry commission), it cannot open new trades. Diagnostics count eligible signal checks, not every market minute. Validation uses the carried research balance and fixed rules; no optimization or AI decisions. Profit factor is gross winning P&amp;L divided by gross losing P&amp;L, expectancy is average net trade P&amp;L. Drawdown includes modeled intraday extremes across days; chart displays daily closing equity.</p>
-<p>Only derived metrics are saved privately on the Worker, up to 12 studies; you may explicitly delete saved studies. No raw Databento data is retained. A new study requires new approved data downloads. Revision comparisons are descriptive; matching dates and completed sessions matter. Earlier revisions retain their original strategy lineup, and unfinished older studies are read-only. Exclusions may bias results. Holidays are not automatically screened, and actual billing may differ from estimates.</p></details>
+<p>Only derived metrics are saved privately on the Worker, up to 12 studies; you may explicitly delete saved studies. No raw Databento data is retained. Two matching new studies can share each explicitly approved download; earlier downloads cannot be recovered. Revision comparisons are descriptive; matching dates and completed sessions matter. Earlier revisions retain their original strategy lineup, and unfinished older studies are read-only. Exclusions may bias results. Holidays are not automatically screened, and actual billing may differ from estimates.</p></details>
 </div>
 </div>
 </div>
@@ -160,15 +160,15 @@
 <section><h2>Account source</h2><p>Paper account is the default. Demo is an offline, fictional workspace.</p><div class="row" id="source"><button id="connect" aria-pressed="true">Alpaca Paper</button><button aria-pressed="false" id="practice">Enable Demo</button></div><p id="connectionSummary" role="status"></p><button id="disconnectAccount">Disconnect paper account</button></section>
 <section id="paperAccountInfo" hidden><h2>Account verification</h2><p id="accountMatch"></p><label for="paperAccountId">Account identifier</label><div class="row account-id-row"><input id="paperAccountId" type="text" readonly autocomplete="off" spellcheck="false"><button id="copyAccountId" type="button">Copy UUID</button></div><details><summary>Account configuration instructions</summary><p>Paste this into Cloudflare → trader-prep-autopilot → Settings → Variables and Secrets → ALPACA_PAPER_ACCOUNT_ID, then deploy and refresh.</p></details><p id="copyAccountStatus" role="status"></p></section>
 <section><h2>Market data</h2><p>Manage the optional data keys and proxy used by the Markets tools. Broker and AI secrets remain in Cloudflare.</p><a class="text-link" href="./#market-settings" target="_top">Market data settings</a></section>
-<section><h2>Futures Lab · tick settings</h2><p>Historical simulations only. Change the exit distances for new studies; saved studies keep their original settings. These controls do not affect stock Autopilot or broker orders.</p><div class="futures-fields"><label>Fixed stop (ticks)<input id="tick_fixedStop" type="number" min="1" max="200" step="1" value="12"></label>
+<section><h2>Futures Lab · simulation settings</h2><p>Historical simulations only. Preset A is the default. Change exit distances and modeled daily limits for new studies; saved studies keep their original settings. These controls do not affect stock Autopilot or broker orders.</p><div class="futures-fields"><label>Fixed stop (ticks)<input id="tick_fixedStop" type="number" min="1" max="200" step="1" value="12"></label>
 <label>Fixed target (ticks)<input id="tick_fixedTarget" type="number" min="1" max="400" step="1" value="24"></label>
-<label>ATR minimum stop (ticks)<input id="tick_atrMin" type="number" min="1" max="200" step="1" value="8"></label>
-<label>ATR maximum stop (ticks)<input id="tick_atrMax" type="number" min="1" max="200" step="1" value="24"></label>
-<label>ATR stop multiplier<input id="tick_atrMultiplier" type="number" min="0.25" max="4" step="0.25" value="1.5"></label>
+<label>ATR minimum stop (ticks)<input id="tick_atrMin" type="number" min="1" max="200" step="1" value="12"></label>
+<label>ATR maximum stop (ticks)<input id="tick_atrMax" type="number" min="1" max="200" step="1" value="32"></label>
+<label>ATR stop multiplier<input id="tick_atrMultiplier" type="number" min="0.25" max="4" step="0.25" value="2"></label>
 <label>ATR target / stop ratio<input id="tick_atrRewardRatio" type="number" min="0.5" max="4" step="0.25" value="2"></label>
 <label>CRT maximum risk (ticks)<input id="tick_crtMaxStop" type="number" min="1" max="200" step="1" value="24"></label>
-<label>CRT maximum target (0 = uncapped)<input id="tick_crtMaxTarget" type="number" min="0" max="400" step="1" value="0"></label></div><p class="futures-note">CRT skips setups outside its risk or target caps rather than moving its structural stop or target. The $50 modeled loss gate is unchanged; slippage and gaps can exceed a planned stop or loss limit.</p><div class="row"><button id="tickSettingsSave" class="primary">Save tick settings</button><button id="tickSettingsReset">Restore defaults</button></div><p id="tickSettingsSummary"></p><p id="tickSettingsStatus" role="status" aria-live="polite"></p></section>
-<section><h2>About</h2><p id="deskBuild">UI v75.4 · Paper v71</p><p> Supervised paper trading only. No live trading or futures execution. Databento historical replay is separate from the stock engine.</p></section>
+<label>CRT maximum target (0 = uncapped)<input id="tick_crtMaxTarget" type="number" min="0" max="400" step="1" value="0"></label><label>Daily modeled loss gate (USD)<input id="tick_maxDailyLoss" type="number" min="1" max="1000" step="1" value="50"></label><label>Maximum trades per session<input id="tick_maxTrades" type="number" min="1" max="10" step="1" value="3"></label></div><p class="futures-note">CRT skips setups outside its risk or target caps rather than moving its structural stop or target. The modeled loss gate can override a wide stop at the minute close; slippage and gaps can exceed the gate or planned stop.</p><div class="row"><button id="tickSettingsSave" class="primary">Save tick settings</button><button id="tickSettingsReset">Restore Preset A</button><button id="tickSettingsOriginal">Use original preset</button></div><p id="tickGateWarning" class="futures-note"></p><p id="tickSettingsSummary"></p><p id="tickSettingsStatus" role="status" aria-live="polite"></p></section>
+<section><h2>About</h2><p id="deskBuild">UI v75.5 · Paper v71</p><p> Supervised paper trading only. No live trading or futures execution. Databento historical replay is separate from the stock engine.</p></section>
 </div>
 <div id="autopilotPage" class="workspace-page">
 <section id="login" hidden>

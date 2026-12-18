@@ -74,7 +74,7 @@ test('workspace CSS ships with HTML and cannot be mixed with an older service wo
 });
 
 test('V73 version and futures lab controls exist; futures download is explicitly authorized',()=>{
- assert.match(html,/id="appVersion">v75\.4/);
+ assert.match(html,/id="appVersion">v75\.5/);
  assert.match(paper,/id="futuresLabPage" hidden/);
  assert.match(paper,/id="futuresDownload" class="primary" disabled/);
  const run=js.slice(js.indexOf('async function runFuturesReplay'),js.indexOf("$('stockLabTab').onclick"));
@@ -109,7 +109,7 @@ test('VWAP bounce replaces breakout for new runs and legacy studies remain reada
  assert.match(js,/const ids=\['sma','ema','vwap','vwapBounce','vwapBounceRelaxed','crt','momentum','adaptive'\]/);
  assert.match(js,/legacyCampaignIds/);
  assert.match(js,/writable=campaignRun\?\.editable===true/);
- assert.match(js,/strategyRevision:4/);
+ assert.match(js,/strategyRevision:5/);
 });
 
 test('batch requires explicit approval and stops after current request; capital and deletion are explicit',()=>{
@@ -126,4 +126,18 @@ test('tick editor snapshots settings for new studies and keeps approved quote se
  assert.match(js,/sameTickSettings\(q\.tickSettings,r\.tickSettings\)/);
  assert.match(js,/sameTickSettings\(a\.tickSettings/);
  assert.match(js,/localStorage\.setItem\(tickStorageKey/);
+});
+
+test('V75.5 migrates defaults without modifying old studies, supports pairing and derived exports',()=>{
+ assert.match(js,/atrMin:12,atrMax:32,atrMultiplier:2/);
+ assert.match(js,/tickSettings\.v2/);
+ assert.match(paper,/id="tick_maxDailyLoss"/);assert.match(paper,/id="tick_maxTrades"/);
+ for(const id of ['campaignPair','campaignExport','campaignExitReasons','campaignMfe','campaignMae','campaignAverageWin','campaignAverageLoss'])assert.ok(paper.includes('id="'+id+'"'));
+ assert.match(js,/pairedRunId/);assert.match(js,/q\.pairedTickSettings/);assert.match(js,/Identical shared downloads/);
+ assert.match(js,/JSON\.stringify\(\{exportVersion:1/);
+});
+
+test('legacy reports with no stored tick settings fall back to original preset',()=>{
+ assert.match(js,/r\.modelRevision==='v75-model1-r5'\?\(r\.tickSettings\?\?tickDefaults\):\{\.\.\.originalTickDefaults,\.\.\.r\.tickSettings\}/);
+ assert.match(js,/campaignRun=r;clearCampaignQuote\(\);rememberCampaign\(r\)/);
 });
