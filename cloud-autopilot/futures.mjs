@@ -7,6 +7,20 @@ export const limits=Object.freeze({maxEstimatedPerRun:.10,maxEstimatedPerDay:.50
 class LabError extends Error {}
 function tickConfig(value){try{return normalizeTickSettings(value)}catch(e){throw new LabError(e.message)}}
 const need=(condition,message)=>{if(!condition)throw new LabError(message)};
+const snapshot=(run,index)=>({runId:run.id,index,date:run.sessions[index].date,state:run.sessions[index].state});
+const samePlan=(a,b)=>a.id!==b.id&&a.modelRevision===modelRevision&&b.modelRevision===modelRevision&&a.product===b.product&&a.capital===b.capital&&a.sessions.length===b.sessions.length&&a.sessions.every((x,i)=>['date','start','end','phase','state'].every(k=>x[k]===b.sessions[i][k]));
+async function pairedRun(storage,primary,id){
+ if(id===undefined||id===null||id==='')return null;
+ let paired;try{paired=await loadRun(storage,id)}catch(e){throw new LabError(e.message)}
+ need(samePlan(primary,paired),'Paired studies must have identical contract, capital, dates, progress and current revision. Create two matching plans before downloads.');
+ need(JSON.stringify(tickConfig(primary.tickSettings))!==JSON.stringify(tickConfig(paired.tickSettings)),'Paired studies must use different settings.');
+ return paired;
+}
+async function savePair(storage,run,pair){
+ if(!pair)return saveRun(storage,run);
+ // A multi-key durable-object put is atomic; neither study advances alone.
+ await storage.put({['futuresRun:'+run.id]:run,['futuresRun:'+pair.id]:pair});
+}
 const day=()=>new Date().toISOString().slice(0,10);
 const queryTime=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\.000Z$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString()===s?Date.parse(s):NaN;
 // Conservative regular-window validation: avoid weekend, daily halt and overnight
@@ -84,12 +98,21 @@ export async function futuresLab(obj,body){
   if(state.day!==day()){state.day=day();state.estimated=0;state.downloads=0;state.ticket=null}
   if(body.action==='futuresStatus')return {futuresVersion:1,comparisonVersion:1,strategyRevision,campaignVersion,configured:!!env.DATABENTO_API_KEY,defaultTickSettings,limits,estimatedReserved:state.estimated,downloads:state.downloads};
   if(['futuresRunCreate','futuresRunQuote','futuresQuote','futuresBatchQuote','futuresBatchStep'].includes(body.action))need(body.strategyRevision===strategyRevision,'Refresh TraderPrep to the current strategy revision before creating or quoting a new run.');
+  if(body.action==='futuresRunSkip'&&body.pairedRunId){
+   let run;try{run=await loadRun(storage,body.runId)}catch(e){throw new LabError(e.message)}
+   const pair=await pairedRun(storage,run,body.pairedRunId),i=nextSession(run);
+   need(pair&&body.confirm===true&&i>=0&&run.sessions[i].date===body.date&&['pending','failed','reserved'].includes(run.sessions[i].state),'Explicitly confirm exclusion of the next session in both matching studies.');
+   for(const r of [run,pair]){r.sessions[i].state='excluded';r.sessions[i].reason='Operator marked unavailable in both paired studies; previous data cost may have been billed.'}
+   await savePair(storage,run,pair);
+   return {campaignVersion,run:reportRun(run),pairedRun:reportRun(pair)};
+  }
   if(campaignActions.includes(body.action)&&body.action!=='futuresRunQuote'){
    try{return await campaignManage(storage,body)}catch(e){throw new LabError(e.message)}
   }
   need(['futuresQuote','futuresRunQuote','futuresReplay','futuresBatchQuote','futuresBatchStep'].includes(body.action),'Unknown futures lab action.');
   if(body.action==='futuresBatchQuote'){
    let run;try{run=await loadRun(storage,body.runId)}catch(e){throw new LabError(e.message)}
+   const pair=await pairedRun(storage,run,body.pairedRunId);
    const first=nextSession(run);
    need(run.modelRevision===modelRevision&&first>=0,'Run complete or from earlier revision.');
    const entries=run.sessions.map((session,index)=>({session,index})).filter(x=>x.index>=first&&!['done','excluded'].includes(x.session.state));
@@ -103,32 +126,34 @@ export async function futuresLab(obj,body){
     const group=entries.slice(j,j+5).map(async ({session,index})=>{
      const spec=requestSpec({product:run.product,start:session.start,end:session.end}),cost=await estimate(env,spec);
      need(cost<=limits.maxEstimatedPerRun,'A session exceeds the per-download estimate cap.');
-     return {spec,cost,campaign:{runId:run.id,index,date:session.date,state:'pending'}};
+     return {spec,cost,campaign:snapshot(run,index),...(pair?{paired:snapshot(pair,index)}:{})};
     });
     const settled=await Promise.allSettled(group);for(const x of settled){if(x.status==='rejected')throw x.reason;items.push(x.value)}
    }
    const total=items.reduce((n,x)=>n+x.cost,0);
    need(state.day===day()&&state.estimated+total<=limits.maxEstimatedPerDay,'Batch exceeds remaining daily estimated spending or UTC day changed.');
-   const batch={id:crypto.randomUUID(),strategyRevision,runId:run.id,tickSettings:tickConfig(run.tickSettings),items,total,expires:Date.now()+15*60000,offset:0};
+   const batch={id:crypto.randomUUID(),strategyRevision,runId:run.id,tickSettings:tickConfig(run.tickSettings),...(pair?{pairedRunId:pair.id,pairedTickSettings:tickConfig(pair.tickSettings)}:{}),items,total,expires:Date.now()+15*60000,offset:0};
    state.ticket=batch;await storage.put('futuresBudget',state);
    return {campaignVersion,comparisonVersion:1,strategyRevision,batch,estimatedReserved:state.estimated,downloads:state.downloads,limits};
   }
   if(body.action==='futuresQuote'||body.action==='futuresRunQuote'){
-   let campaign=null,spec,tickSettings;
+   let campaign=null,spec,tickSettings,paired=null,pairedTickSettings;
    if(body.action==='futuresRunQuote'){
     let run;try{run=await loadRun(storage,body.runId)}catch(e){throw new LabError(e.message)}
     const i=nextSession(run),session=run.sessions[i];
     need(run.modelRevision===modelRevision&&session&&session.date===body.date&&['pending','failed','reserved'].includes(session.state),'Run changed, complete or from an earlier model revision.');
     need(session.state==='pending'||body.retry===true,'Previous download may have been billed. Explicitly acknowledge retry or mark unavailable.');
     spec=requestSpec({product:run.product,start:session.start,end:session.end});
-    campaign={runId:run.id,index:i,date:session.date,state:session.state};tickSettings=tickConfig(run.tickSettings);
+    campaign=snapshot(run,i);tickSettings=tickConfig(run.tickSettings);
+    const pair=await pairedRun(storage,run,body.pairedRunId);
+    if(pair){paired=snapshot(pair,i);pairedTickSettings=tickConfig(pair.tickSettings)}
    }else {spec=requestSpec(body);tickSettings=tickConfig(body.tickSettings);}
    need(Date.now()-(state.lastQuote||0)>=5000,'Wait five seconds before requesting another estimate.');
    state.lastQuote=Date.now();state.ticket=null;await storage.put('futuresBudget',state);
    need(state.downloads<limits.maxDownloadsPerDay,'Daily download limit reached. Resets at midnight UTC.');
    const cost=await estimate(env,spec);
    need(cost<=limits.maxEstimatedPerRun&&state.estimated+cost<=limits.maxEstimatedPerDay&&state.downloads<limits.maxDownloadsPerDay,'Estimate exceeds the lab spending or download limit.');
-   state.ticket={id:crypto.randomUUID(),strategyRevision,spec,tickSettings,cost,expires:Date.now()+limits.quoteLifetimeMs,...(campaign?{campaign}:{})};
+   state.ticket={id:crypto.randomUUID(),strategyRevision,spec,tickSettings,cost,expires:Date.now()+limits.quoteLifetimeMs,...(campaign?{campaign}:{}),...(paired?{paired,pairedTickSettings}:{})};
    await storage.put('futuresBudget',state);
    return {futuresVersion:1,comparisonVersion:1,strategyRevision,campaignVersion,quote:state.ticket,estimatedReserved:state.estimated,downloads:state.downloads,limits};
   }
@@ -136,31 +161,48 @@ export async function futuresLab(obj,body){
   if(batch){
    need(Array.isArray(batch.items)&&batch.runId===body.runId&&body.index===batch.offset,'Batch changed. Get a new estimate.');
   }else need(body.action==='futuresReplay'&&!ticket?.items,'Use the approved batch action or request a new estimate.');
-  const t=batch?{...batch.items[batch.offset],id:batch.id,expires:batch.expires,strategyRevision:batch.strategyRevision,tickSettings:batch.tickSettings}:ticket;
+  const t=batch?{...batch.items[batch.offset],id:batch.id,expires:batch.expires,strategyRevision:batch.strategyRevision,tickSettings:batch.tickSettings,pairedTickSettings:batch.pairedTickSettings}:ticket;
   need(body.confirm===true&&typeof body.id==='string'&&t?.id===body.id&&Date.now()<t.expires,'Get a fresh estimate and explicitly confirm the download.');
   need(t.strategyRevision===strategyRevision,'Strategy revision changed. Request a fresh estimate.');
   const tickSettings=tickConfig(t.tickSettings);
-  let run=null,index=-1;
+  let run=null,pair=null,index=-1;
   if(t.campaign){try{run=await loadRun(storage,t.campaign.runId)}catch(e){throw new LabError(e.message)}index=t.campaign.index;const session=run.sessions[index];need(run.modelRevision===modelRevision&&nextSession(run)===index&&session?.state===t.campaign.state&&session.date===t.campaign.date&&JSON.stringify(tickConfig(run.tickSettings))===JSON.stringify(tickSettings),'Saved run changed; request a new estimate.')}
+  if(t.paired){
+   need(run&&t.paired.index===index,'Paired approval changed. Request a fresh estimate.');
+   pair=await pairedRun(storage,run,t.paired.runId);
+   need(pair&&JSON.stringify(snapshot(pair,index))===JSON.stringify(t.paired)&&JSON.stringify(tickConfig(pair.tickSettings))===JSON.stringify(tickConfig(t.pairedTickSettings)),'Paired study changed. Request a fresh estimate.');
+  }
   const cost=await estimate(env,t.spec);
   need(Date.now()<t.expires&&state.day===day(),'Quote expired or UTC day changed. Request a new estimate.');
   need(cost<=t.cost&&cost<=limits.maxEstimatedPerRun&&state.estimated+t.cost<=limits.maxEstimatedPerDay&&state.downloads<limits.maxDownloadsPerDay,'Estimate changed or budget exhausted. Request a new estimate.');
   // Reserve original approved estimate and consume ID durably BEFORE paid request.
   state.estimated+=t.cost;state.downloads++;state.ticket=null;await storage.put('futuresBudget',state);
-  if(run){run.sessions[index].state='reserved';run.sessions[index].estimate=t.cost;run.sessions[index].reason='Download reserved; if interrupted, actual billing is unknown.';await saveRun(storage,run)}
+  if(run){
+   for(const r of [run,pair].filter(Boolean)){
+    r.sessions[index].state='reserved';r.sessions[index].estimate=r===pair?0:t.cost;r.sessions[index].reason='Download reserved; if interrupted, actual billing is unknown.';
+   }
+   await savePair(storage,run,pair);
+  }
   try{
   const raw=await provider(env,'timeseries.get_range',t.spec,{encoding:'json',compression:'none',pretty_px:'true',pretty_ts:'true',map_symbols:'false',limit:String(limits.maxMinutes+1)},true);
   const input=decodeBars(raw,t.spec);
-  if(run){try{completeSession(run,index,input,cost,input.missingEdges)}catch(e){throw new LabError('Data rejected by the campaign replay validator. The download may still be billed.')}
-   await saveRun(storage,run);
+  if(run){
+   // Simulate copies so any validation failure leaves both original reservations intact.
+   const completed=structuredClone(run),pairedCompleted=pair?structuredClone(pair):null;
+   try{
+    completeSession(completed,index,input,cost,input.missingEdges);
+    if(pairedCompleted){completeSession(pairedCompleted,index,input,0,input.missingEdges);pairedCompleted.sessions[index].sharedDownload=true;pairedCompleted.sessions[index].sharedWith=completed.id;completed.sessions[index].sharedDownload=true;completed.sessions[index].sharedWith=pairedCompleted.id}
+   }catch(e){throw new LabError('Data rejected by the campaign replay validator. The download may still be billed.')}
+   await savePair(storage,completed,pairedCompleted);
+   run=completed;pair=pairedCompleted;
    // Reissue only the next offset after a fully saved result; an interrupted request loses approval, never repeats a paid download.
    if(batch&&batch.offset+1<batch.items.length&&state.day===day()&&Date.now()<batch.expires){state.ticket={...batch,offset:batch.offset+1};await storage.put('futuresBudget',state)}
-   return {futuresVersion:1,comparisonVersion:1,strategyRevision,campaignVersion,run:reportRun(run),batchNext:state.ticket?.items?state.ticket.offset:null,estimatedReserved:state.estimated,downloads:state.downloads,limits};}
+   return {futuresVersion:1,comparisonVersion:1,strategyRevision,campaignVersion,run:reportRun(run),...(pair?{pairedRun:reportRun(pair)}:{}),batchNext:state.ticket?.items?state.ticket.offset:null,estimatedReserved:state.estimated,downloads:state.downloads,limits};}
   let comparison;try{comparison=compareFutures(input,500,tickSettings)}catch(e){throw new LabError('Data rejected by the replay validator. The download may still be billed.')}
   // No raw provider data stored or sent to the client. Private derived simulation only.
   const summary=comparison.portfolios[0];
   return {futuresVersion:1,comparisonVersion:1,strategyRevision,spec:t.spec,tickSettings,estimate:cost,estimatedReserved:state.estimated,downloads:state.downloads,missingEdges:input.missingEdges,result:summary,comparison,limits};
-  }catch(e){if(run&&run.sessions[index].state==='reserved'){run.sessions[index].state='failed';run.sessions[index].reason='Download or simulation failed; data cost may have been billed.';await saveRun(storage,run)}throw e}
+  }catch(e){if(run&&run.sessions[index].state==='reserved'){for(const r of [run,pair].filter(Boolean)){r.sessions[index].state='failed';r.sessions[index].reason='Download or simulation failed; data cost may have been billed.'}await savePair(storage,run,pair)}throw e}
  }catch(e){return {error:e instanceof LabError?e.message:'Futures Lab unavailable. Check Databento usage before retrying.'}}
  finally{obj.futuresBusy=false}
 }

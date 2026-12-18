@@ -1,11 +1,12 @@
 // Deterministic experimental futures strategies. All signals use only closed bars.
-export const strategyRevision=4;
-export const defaultTickSettings=Object.freeze({fixedStop:12,fixedTarget:24,atrMin:8,atrMax:24,atrMultiplier:1.5,atrRewardRatio:2,crtMaxStop:24,crtMaxTarget:0});
+export const strategyRevision=5;
+export const legacyTickSettings=Object.freeze({fixedStop:12,fixedTarget:24,atrMin:8,atrMax:24,atrMultiplier:1.5,atrRewardRatio:2,crtMaxStop:24,crtMaxTarget:0,maxDailyLoss:50,maxTrades:3});
+export const defaultTickSettings=Object.freeze({...legacyTickSettings,atrMin:12,atrMax:32,atrMultiplier:2});
 export function normalizeTickSettings(value=defaultTickSettings){
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!Object.hasOwn(defaultTickSettings,k)))throw Error('Invalid tick settings.');
  const v={...defaultTickSettings,...value};
- for(const [key,min,max] of [['fixedStop',1,200],['fixedTarget',1,400],['atrMin',1,200],['atrMax',1,200],['crtMaxStop',1,200],['crtMaxTarget',0,400]]){
-  if(!Number.isInteger(v[key])||v[key]<min||v[key]>max)throw Error('Invalid '+key+' tick limit.');
+ for(const [key,min,max] of [['fixedStop',1,200],['fixedTarget',1,400],['atrMin',1,200],['atrMax',1,200],['crtMaxStop',1,200],['crtMaxTarget',0,400],['maxDailyLoss',1,1000],['maxTrades',1,10]]){
+  if(!Number.isInteger(v[key])||v[key]<min||v[key]>max)throw Error('Invalid '+key+(['maxDailyLoss','maxTrades'].includes(key)?' limit.':' tick limit.'));
  }
  if(v.atrMin>v.atrMax||!Number.isFinite(v.atrMultiplier)||v.atrMultiplier<.25||v.atrMultiplier>4||!Number.isFinite(v.atrRewardRatio)||v.atrRewardRatio<.5||v.atrRewardRatio>4||v.atrMax*v.atrRewardRatio>400)throw Error('Invalid ATR settings (min <= max, multiplier 0.25–4, reward ratio 0.5–4, target at most 400 ticks).');
  if(v.crtMaxTarget&&v.crtMaxTarget<1)throw Error('Invalid CRT target cap.');
@@ -42,6 +43,7 @@ export function ruleFor(id,bars,diagnostics=null,tickSettings=defaultTickSetting
   if(!contiguous(i,16))return null;
   let side=0,stopTicks=cfg.fixedStop,targetTicks=cfg.fixedTarget;
   if(id==='sma'||id==='adaptive'){
+   count('evaluated');
    side=cross(sma(i-1,5)-sma(i-1,15),sma(i,5)-sma(i,15));
    if(id==='adaptive'){
     const atr=bars.slice(i-13,i+1).reduce((s,b,k)=>{const prev=bars[i-14+k].close;return s+Math.max(b.high-b.low,Math.abs(b.high-prev),Math.abs(b.low-prev))},0)/14;
@@ -82,6 +84,7 @@ export function ruleFor(id,bars,diagnostics=null,tickSettings=defaultTickSetting
    const prev=rsi(i-1),next=rsi(i);
    side=prev<=55&&next>55&&bars[i].close>sma(i,15)?1:prev>=45&&next<45&&bars[i].close<sma(i,15)?-1:0;
   }
+  if(side&&!['vwapBounce','vwapBounceRelaxed','crt'].includes(id))count('signals');
   return side?{side,stopTicks,targetTicks}:null;
  };
 }

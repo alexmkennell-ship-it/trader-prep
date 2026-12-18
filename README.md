@@ -21,3 +21,10 @@ Run `node --test test/*.test.js` for session boundaries, delayed bars, sparse ch
 ## Autopilot Lab (experimental)
 
 See [setup and safety notes](AUTOPILOT_SETUP.md) for the local paper-only runner and credential configuration. No secrets belong in the browser or repository.
+
+### V75.5 historical Futures Lab
+New studies default to Preset A (ATR 12–32 ticks, 2× ATR, 2:1 target). Fixed exits remain 12/24, CRT remains 24-tick risk cap / uncapped structural target, the daily modeled loss gate defaults to $50 and the trade cap to 3. Limits are frozen per study and per quote. Revision 1–4 studies remain read-only with original settings.
+
+Create two revision-5 studies with matching contract, starting equity, dates, and session states but different settings. Set `pairedRunId` on a session or batch quote to simulate both on each explicitly approved download; quote and revalidation bind both studies. Each paid request is reserved once. Both records are saved together; both retain independent equity and risk settings. Raw market bars are not retained, and previous downloads cannot be replayed. The paired skip command requires explicit confirmation and excludes the same date from both plans.
+
+Study reports include average winning and losing trade, exit reasons and estimated adverse/favorable excursions from minute bars. These are conservative modeled metrics, not true intrabar paths.
