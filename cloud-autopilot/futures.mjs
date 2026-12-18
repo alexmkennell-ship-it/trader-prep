@@ -3,7 +3,7 @@ import {compareFutures} from './futures-replay.mjs';
 import {strategyRevision,normalizeTickSettings,defaultTickSettings} from './futures-rules.mjs';
 import {campaignVersion,campaignActions,campaignManage,loadRun,saveRun,nextSession,reportRun,completeSession,modelRevision} from './futures-campaign.mjs';
 const products=['MES','MNQ','MYM','M2K'],minute=60000;
-export const limits=Object.freeze({maxEstimatedPerRun:.10,maxEstimatedPerDay:.50,maxDownloadsPerDay:100,maxMinutes:360,quoteLifetimeMs:120000});
+export const limits=Object.freeze({maxEstimatedPerRun:.10,maxEstimatedPerDay:.50,maxDownloadsPerDay:250,maxMinutes:360,quoteLifetimeMs:120000});
 class LabError extends Error {}
 function tickConfig(value){try{return normalizeTickSettings(value)}catch(e){throw new LabError(e.message)}}
 const need=(condition,message)=>{if(!condition)throw new LabError(message)};
