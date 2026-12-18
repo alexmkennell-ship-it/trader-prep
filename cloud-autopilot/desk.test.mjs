@@ -550,3 +550,16 @@ test('opening bell with fewer than five regular-session bars waits without calli
   assert.equal(ai,0);assert.equal(calls.length,0);
  }finally{mock.timers.setTime(Date.parse('2026-12-17T17:30:00Z'))}
 });
+
+
+test('bulk study export requires private desk authentication and routes to Futures Lab only',async t=>{
+ // Cloudflare adds this SubtleCrypto extension; use Node's constant-time equivalent in the test runtime.
+ const {timingSafeEqual}=await import('node:crypto');const previous=crypto.subtle.timingSafeEqual;
+ crypto.subtle.timingSafeEqual=(a,b)=>timingSafeEqual(Buffer.from(a),Buffer.from(b));t.after(()=>{if(previous)crypto.subtle.timingSafeEqual=previous;else delete crypto.subtle.timingSafeEqual});
+ const token='a-strong-test-token-not-a-real-secret-1234567890',origin='https://trader-prep.alexmkennell.workers.dev';
+ let calls=0;
+ const env={PAPER_DESK_TOKEN:token,AUTOPILOT:{getByName(name){assert.equal(name,'futures-lab-v1');return {async fetch(url,options){calls++;assert.equal(JSON.parse(options.body).action,'futuresRunsExport');return Response.json({studies:[]})}}}}};
+ const request=(authorization)=>new Request('https://test/desk',{method:'POST',headers:{origin,authorization,'content-type':'application/json'},body:JSON.stringify({action:'futuresRunsExport'})});
+ assert.equal((await route(request('Bearer '+token.replace('a-strong','b-strong')),env)).status,401);assert.equal(calls,0);
+ assert.equal((await route(request('Bearer '+token),env)).status,200);assert.equal(calls,1);
+});
