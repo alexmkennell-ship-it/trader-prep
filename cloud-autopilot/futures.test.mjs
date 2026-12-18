@@ -58,27 +58,27 @@ test('Cloudflare-compatible redirect handling never follows a provider redirect'
  assert.equal((await futuresLab(obj,{action:'futuresStatus'})).downloads,0);
 });
 
-test('250-download cap allows existing 100-download accounts to continue and retains reservations',async t=>{
+test('1000-download cap allows existing 250-download accounts to continue and retains reservations',async t=>{
  const {obj,calls}=setup(t);
  const today=new Date().toISOString().slice(0,10);
- await obj.ctx.storage.put('futuresBudget',{day:today,downloads:100,estimated:.0022});
+ await obj.ctx.storage.put('futuresBudget',{day:today,downloads:250,estimated:.0022});
  const q=await futuresLab(obj,{action:'futuresQuote',strategyRevision:7,...spec});
- assert.equal(q.limits.maxDownloadsPerDay,250);assert.equal(q.limits.maxEstimatedPerDay,.50);assert.equal(q.limits.maxEstimatedPerRun,.10);
+ assert.equal(q.limits.maxDownloadsPerDay,1000);assert.equal(q.limits.maxEstimatedPerDay,1);assert.equal(q.limits.maxEstimatedPerRun,.10);
  assert.ok(q.quote,q.error);
  assert.equal((await futuresLab(obj,{action:'futuresReplay',id:q.quote.id})).error.includes('confirm'),true);
  const r=await futuresLab(obj,{action:'futuresReplay',id:q.quote.id,confirm:true});
- assert.equal(r.downloads,101);assert.ok(Math.abs(r.estimatedReserved-.0222)<1e-9);assert.equal(calls.filter(c=>c.options.method==='POST').length,1);
- await obj.ctx.storage.put('futuresBudget',{day:today,downloads:249,estimated:.03});
+ assert.equal(r.downloads,251);assert.ok(Math.abs(r.estimatedReserved-.0222)<1e-9);assert.equal(calls.filter(c=>c.options.method==='POST').length,1);
+ await obj.ctx.storage.put('futuresBudget',{day:today,downloads:999,estimated:.03});
  const last=await futuresLab(obj,{action:'futuresQuote',strategyRevision:7,...spec});assert.ok(last.quote,last.error);
- const done=await futuresLab(obj,{action:'futuresReplay',id:last.quote.id,confirm:true});assert.equal(done.downloads,250);assert.equal(done.estimatedReserved,.05);
+ const done=await futuresLab(obj,{action:'futuresReplay',id:last.quote.id,confirm:true});assert.equal(done.downloads,1000);assert.equal(done.estimatedReserved,.05);
  // Remove quote rate-limit timer to check the hard download boundary independently.
  const reserved=await obj.ctx.storage.get('futuresBudget');delete reserved.lastQuote;await obj.ctx.storage.put('futuresBudget',reserved);
  const n=calls.length;assert.match((await futuresLab(obj,{action:'futuresQuote',strategyRevision:7,...spec})).error,/download limit/);assert.equal(calls.length,n);
- const retained=await futuresLab(obj,{action:'futuresStatus'});assert.equal(retained.downloads,250);assert.equal(retained.estimatedReserved,.05);
+ const retained=await futuresLab(obj,{action:'futuresStatus'});assert.equal(retained.downloads,1000);assert.equal(retained.estimatedReserved,.05);
 });
 test('daily dollar limit still applies with count capacity available',async t=>{
  const {obj,calls}=setup(t);
- await obj.ctx.storage.put('futuresBudget',{day:new Date().toISOString().slice(0,10),downloads:249,estimated:.49});
+ await obj.ctx.storage.put('futuresBudget',{day:new Date().toISOString().slice(0,10),downloads:999,estimated:.99});
  assert.ok((await futuresLab(obj,{action:'futuresQuote',strategyRevision:7,...spec})).error);
  assert.equal(calls.length,1);assert.equal(calls[0].options.method,'GET');
 });

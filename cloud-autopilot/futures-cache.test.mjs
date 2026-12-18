@@ -31,11 +31,11 @@ test('opt-in only; cache exact window, no provider call or budget use on hit eve
  assert.equal((await f.configure(true)).cache.enabled,true);
  const b=await f.create();q=await f.quote(b);r=await f.replay(q.quote.id);assert.ok(r.run,r.error);assert.equal(r.cacheStored,true);assert.equal(r.cache.count,1);
  const c=await f.create(),n=f.calls.length;
- const budget=await f.storage.get('futuresBudget');budget.estimated=.50;budget.downloads=250;await f.storage.put('futuresBudget',budget);
+ const budget=await f.storage.get('futuresBudget');budget.estimated=1;budget.downloads=1000;await f.storage.put('futuresBudget',budget);
  delete f.obj.env.DATABENTO_API_KEY;
  q=await f.quote(c);assert.ok(q.quote,q.error);assert.equal(q.quote.cached,true);assert.equal(q.quote.cost,0);assert.equal(f.calls.length,n);
  const denied=await f.req({action:'futuresReplay',id:q.quote.id});assert.ok(denied.error);
- const cached=await f.replay(q.quote.id);assert.ok(cached.run,cached.error);assert.equal(cached.downloads,250);assert.equal(cached.estimatedReserved,.50);assert.equal(f.calls.length,n);
+ const cached=await f.replay(q.quote.id);assert.ok(cached.run,cached.error);assert.equal(cached.downloads,1000);assert.equal(cached.estimatedReserved,1);assert.equal(f.calls.length,n);
  assert.deepEqual(cached.run.portfolios,r.run.portfolios);assert.equal(cached.run.sessions[0].dataId,r.run.sessions[0].dataId);assert.equal(cached.run.sessions[0].dataSource,'cache');
  assert.ok((await f.replay(q.quote.id)).error);assert.equal(f.calls.length,n);
  const exportData=await f.req({action:'futuresRunsExport'});assert.ok(!JSON.stringify(exportData).includes('"bars"'));
@@ -49,17 +49,17 @@ test('mixed batches reserve only paid misses; cache-only batch works after daily
  const f=fixture(t);await f.configure(true);
  const a=await f.create();const q=await f.quote(a);assert.ok((await f.replay(q.quote.id)).run);
  const b=await f.create(),pair=await f.create({tickSettings:{maxTrades:1}});
- const s=await f.storage.get('futuresBudget');s.downloads=246;await f.storage.put('futuresBudget',s);await f.clearTimer();
+ const s=await f.storage.get('futuresBudget');s.downloads=996;await f.storage.put('futuresBudget',s);await f.clearTimer();
  const mixed=await f.req({action:'futuresBatchQuote',runId:b.id,pairedRunId:pair.id});assert.ok(mixed.batch,mixed.error);assert.equal(mixed.batch.paidCount,4);assert.equal(mixed.batch.cachedCount,1);
  for(let i=0;i<5;i++){
   const done=await f.req({action:'futuresBatchStep',runId:b.id,id:mixed.batch.id,index:i,confirm:true});
   assert.ok(done.run,done.error);assert.equal(done.cached,i===0);assert.equal(done.run.sessions[i].dataId,done.pairedRun.sessions[i].dataId);
  }
- assert.equal((await f.req({action:'futuresStatus'})).downloads,250);
+ assert.equal((await f.req({action:'futuresStatus'})).downloads,1000);
  const c=await f.create();await f.clearTimer();const calls=f.calls.length;
  const batch=await f.req({action:'futuresBatchQuote',runId:c.id});assert.ok(batch.batch,batch.error);assert.equal(batch.batch.paidCount,0);assert.equal(batch.batch.cachedCount,5);
  for(let i=0;i<5;i++){const done=await f.req({action:'futuresBatchStep',runId:c.id,id:batch.batch.id,index:i,confirm:true});assert.ok(done.run,done.error)}
- assert.equal(f.calls.length,calls);assert.equal((await f.req({action:'futuresStatus'})).downloads,250);
+ assert.equal(f.calls.length,calls);assert.equal((await f.req({action:'futuresStatus'})).downloads,1000);
 });
 test('missing/corrupt cached snapshot fails closed rather than charging, full cache does not evict',async t=>{
  const f=fixture(t);await f.configure(true);

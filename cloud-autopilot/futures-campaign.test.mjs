@@ -16,7 +16,7 @@ test('fixed chronological plan, weekdays, DST and preassigned validation',()=>{
  assert.deepEqual(r.sessions.map(x=>x.phase),['research','research','research','validation','validation']);
  const dst=campaignPlan({...plan,endDate:'2026-11-03'},now);
  assert.equal(dst.sessions[0].start.slice(11,16),'13:30');assert.equal(dst.sessions.at(-1).start.slice(11,16),'14:30');
- assert.throws(()=>campaignPlan({...plan,count:31},now));assert.throws(()=>campaignPlan({...plan,endDate:'2026-12-17'},now));
+ assert.throws(()=>campaignPlan({...plan,count:101},now));assert.throws(()=>campaignPlan({...plan,endDate:'2026-12-17'},now));
 });
 test('carry balances, chronological split and drawdown across daily peaks',()=>{
  const r={...campaignPlan(plan,now),modelRevision,id:'test'};
@@ -155,10 +155,10 @@ test('paired batch: two immutable configurations, one download per date, shared 
  const {run:b}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:7,...plan,capital:1000,tickSettings:{atrMin:8,atrMax:24,atrMultiplier:1.5,maxTrades:1,maxDailyLoss:25}});
  // Four remaining slots cannot pay for a five-session paired batch.
  const day=new Date().toISOString().slice(0,10);
- await storage.put('futuresBudget',{day,downloads:246,estimated:.10});
+ await storage.put('futuresBudget',{day,downloads:996,estimated:.10});
  const request={action:'futuresBatchQuote',strategyRevision:7,runId:a.id,pairedRunId:b.id};
  assert.match((await futuresLab(obj,request)).error,/remaining daily downloads/);assert.equal(free,0);assert.equal(paid,0);
- await storage.put('futuresBudget',{day,downloads:245,estimated:.10});
+ await storage.put('futuresBudget',{day,downloads:995,estimated:.10});
  const q=await futuresLab(obj,request);
  assert.ok(q.batch,q.error);assert.equal(q.batch.pairedRunId,b.id);assert.equal(q.batch.total,.005);assert.equal(paid,0);
  assert.equal(free,5);
@@ -171,7 +171,7 @@ test('paired batch: two immutable configurations, one download per date, shared 
   assert.ok(result.pairedRun.portfolios.every(p=>p.overall.daily.every(d=>d.trades<=1)));
   assert.equal(paid,index+1);
  }
- assert.equal((await futuresLab(obj,{action:'futuresStatus'})).downloads,250);
+ assert.equal((await futuresLab(obj,{action:'futuresStatus'})).downloads,1000);
  assert.equal((await futuresLab(obj,{action:'futuresRunGet',runId:b.id})).run.next,-1);
  assert.ok(!JSON.stringify([...data]).includes('"bars"'));
  assert.ok((await futuresLab(obj,req)).error);assert.equal(paid,5);
@@ -256,4 +256,72 @@ test('50-study capacity preserves existing results, refuses the 51st and exports
  assert.deepEqual(exported.studies.map(r=>r.id),list.runs.map(r=>r.id));
  for(const r of original){assert.deepEqual(await storage.get('futuresRun:'+r.id),r);assert.deepEqual(exported.studies.find(s=>s.id===r.id),reportRun(r))}
  assert.deepEqual([...data],before);assert.equal(calls,0);
+});
+
+test('extended 50/75/100 session plans remain fixed and chronological across DST',()=>{
+ for(const count of [50,75,100]){
+  const r=campaignPlan({...plan,count},now);
+  assert.equal(r.sessions.length,count);
+  assert.equal(r.split,Math.floor(count*.7));
+  assert.equal(r.sessions.filter(s=>s.phase==='research').length,r.split);
+  assert.equal(r.sessions.filter(s=>s.phase==='validation').length,count-r.split);
+  assert.equal(new Set(r.sessions.map(s=>s.date)).size,count);
+  assert.ok(r.sessions.every((s,i)=>i===0||s.date>r.sessions[i-1].date));
+  assert.ok(r.sessions.every(s=>![0,6].includes(new Date(s.date+'T00:00:00Z').getUTCDay())));
+  assert.ok(r.sessions.some(s=>s.start.slice(11,16)==='13:30'));
+  assert.ok(r.sessions.some(s=>s.start.slice(11,16)==='14:30'));
+ }
+ for(const count of [31,99,101,1000,'100'])assert.throws(()=>campaignPlan({...plan,count},now),/Select/);
+});
+
+test('100-session study completes in four explicit approvals, reserves one download per session and exports 70/30 results',async t=>{
+ const {obj,storage}=fixture(),old=global.fetch;t.after(()=>global.fetch=old);
+ let free=0,paid=0;const data=syntheticFutures().bars;
+ global.fetch=async(url,opts)=>{
+  if(url.includes('metadata.get_cost')){free++;return Response.json(.001)}
+  paid++;const start=Date.parse(new URLSearchParams(opts.body).get('start'));
+  return new Response(data.map((b,i)=>JSON.stringify({hd:{ts_event:new Date(start+i*60000).toISOString(),rtype:33,instrument_id:b.instrumentId},open:b.open,high:b.high,low:b.low,close:b.close,volume:b.volume})).join('\n'));
+ };
+ const request=body=>futuresLab(obj,{strategyRevision:7,...body});
+ const {run}=await request({action:'futuresRunCreate',...plan,count:100,capital:1000});
+ assert.equal(run.modelRevision,'v76-model1-r7');
+ assert.equal(run.portfolios.length,12);
+ const day=new Date().toISOString().slice(0,10);
+ await storage.put('futuresBudget',{day,downloads:900,estimated:.1});
+ let saved=run;
+ for(const count of [30,30,30,10]){
+  const previous=paid;
+  const budget=await storage.get('futuresBudget');delete budget.lastQuote;await storage.put('futuresBudget',budget);
+  const q=await request({action:'futuresBatchQuote',runId:run.id});
+  assert.ok(q.batch,q.error);assert.equal(q.batch.items.length,count);
+  assert.equal(paid,previous);assert.equal(q.batch.items[0].campaign.index,previous);
+  assert.equal(q.batch.items.at(-1).campaign.index,previous+count-1);
+  assert.equal(q.batch.paidCount,count);assert.equal(q.batch.cachedCount,0);
+  const req={action:'futuresBatchStep',runId:run.id,id:q.batch.id,index:0,confirm:true};
+  assert.ok((await request({...req,confirm:false})).error);
+  assert.equal(paid,previous);
+  for(let index=0;index<count;index++){
+   const d=await request({...req,index});assert.ok(d.run,d.error);
+   assert.equal(d.batchNext,index===count-1?null:index+1);
+   assert.equal(d.downloads,900+previous+index+1);
+   assert.equal(d.run.sessions[previous+index].state,'done');
+   assert.equal(d.run.sessions[previous+index].cacheStored,false);
+   saved=d.run;
+  }
+  assert.ok((await request({...req,index:count})).error);
+  assert.equal(paid,previous+count);
+ }
+ assert.equal(saved.next,-1);assert.equal(paid,100);assert.equal(free,200);
+ const status=await request({action:'futuresStatus'});
+ assert.equal(status.downloads,1000);assert.ok(Math.abs(status.estimatedReserved-.2)<1e-9);
+ assert.equal(status.cache.enabled,false);assert.equal(status.cache.count,0);
+ const report=(await request({action:'futuresRunsExport'})).studies[0];
+ assert.equal(report.id,run.id);assert.equal(report.editable,true);
+ for(const p of report.portfolios){
+  assert.equal(p.overall.daily.length,100);
+  assert.equal(p.research.daily.length,70);assert.equal(p.validation.daily.length,30);
+  assert.equal(p.validation.start,p.research.end);
+  assert.ok(Math.abs(p.overall.netPnl-p.research.netPnl-p.validation.netPnl)<1e-7);
+ }
+ assert.ok(!JSON.stringify(report).includes('"bars"'));
 });
