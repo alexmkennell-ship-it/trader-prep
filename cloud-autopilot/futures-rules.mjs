@@ -1,5 +1,5 @@
 // Deterministic experimental futures strategies. All signals use only closed bars.
-export const strategyRevision=8;
+export const strategyRevision=9;
 export const legacyTickSettings=Object.freeze({fixedStop:12,fixedTarget:24,atrMin:8,atrMax:24,atrMultiplier:1.5,atrRewardRatio:2,crtMaxStop:24,crtMaxTarget:0,maxDailyLoss:50,maxTrades:3});
 export const defaultTickSettings=Object.freeze({...legacyTickSettings,atrMin:12,atrMax:32,atrMultiplier:2});
 export function normalizeTickSettings(value=defaultTickSettings){

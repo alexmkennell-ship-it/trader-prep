@@ -70,7 +70,7 @@ test('revision 6 keeps its ten exact reports read-only and new reserve carries w
  const r={...campaignPlan({product:'MES',count:5,endDate:'2026-12-14',capital:275},Date.parse('2026-12-17T23:00:00Z')),modelRevision,id:'test'};
  for(let i=0;i<5;i++){r.sessions[i].state='reserved';completeSession(r,i,sample(i+1),.001,0)}
  const current=reportRun(r),reserve=current.portfolios.find(x=>x.id==='signalFirstReserve');
- assert.equal(current.portfolios.length,18);
+ assert.equal(current.portfolios.length,19);
  assert.ok(reserve.overall.daily.every(d=>d.end===d.workingCapital+d.protectedReserve));
  assert.ok(reserve.overall.daily.every((d,i,a)=>!i||d.protectedReserve>=a[i-1].protectedReserve));
  assert.equal(reserve.validation.startingReserve,reserve.research.protectedReserve);
