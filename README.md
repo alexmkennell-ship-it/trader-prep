@@ -22,3 +22,6 @@ Run `node --test test/*.test.js` for session boundaries, delayed bars, sparse ch
 Preset A is the default for new studies (ATR 12–32, multiplier 2, 2:1 target). The previous browser preset is not silently carried into this revision. Use Settings to apply the original preset or customize limits.
 
 To compare presets without paying twice, create two studies with identical contract, dates and starting equity, changing only the settings between creations. Open a study, choose its matching paired study, then estimate and explicitly approve sessions or a batch. Each approved download advances both independent simulations. No raw market data is stored and past downloads cannot be recovered. Export JSON saves derived study reports only. Older studies remain readable with their original locked settings.
+
+### V75.6 bulk study export
+In Saved studies, choose **Export all studies (JSON)** to download one dated report with every saved study, including older and unfinished revisions. The private backend returns the same derived reports used by individual export. No new provider data is requested, and existing studies and approvals are unchanged. This is a research report export, not a restore backup or raw market-data archive.
