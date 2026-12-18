@@ -150,7 +150,7 @@ function showStockClock(){
  label.dataset.state=state;
  const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
  if(next.textContent!==detail)next.textContent=detail;
- $('deskBuild').textContent='UI v76.1 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+ $('deskBuild').textContent='UI v76.2 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
 }
 let monitorServerAt=0,monitorReceivedAt=0;
 const monitorNow=()=>monitorServerAt?monitorServerAt+Math.max(0,Date.now()-monitorReceivedAt):Date.now();
@@ -490,7 +490,7 @@ function saveTickSettings(reset=false){
   clearFuturesQuote();clearCampaignQuote();renderTickSettings();$('tickSettingsStatus').textContent=saved?'Saved on this browser. New studies and replays use these settings. Existing studies are unchanged.':'Applied for this session; browser storage unavailable. Existing studies are unchanged.';
  }catch(e){$('tickSettingsStatus').textContent=e.message}
 }
-let labKind='stocks',futuresSeq=0,futuresBusy=false,futuresConfigured=false,futuresQuote=null,futuresResult=null,futuresDailyLimit=null,futuresCache=null,futuresProviderReady=false;
+let labKind='stocks',futuresSeq=0,futuresBusy=false,futuresConfigured=false,futuresQuote=null,futuresResult=null,futuresDailyLimit=null,futuresDailyBudget=null,futuresCache=null,futuresProviderReady=false;
 const futuresFields=['futuresProduct','futuresStart','futuresEnd'];
 function futuresControls(){
  const auth=connected&&ready&&!!token;
@@ -504,7 +504,7 @@ function futuresControls(){
 }
 function clearFuturesQuote(){futuresQuote=null;hide('futuresApproval');$('futuresQuoteText').textContent='';futuresControls()}
 function resetFutures(){
- futuresSeq++;futuresBusy=false;futuresConfigured=false;futuresDailyLimit=null;futuresCache=null;futuresProviderReady=false;renderCache(null);resetCampaign();clearFuturesQuote();
+ futuresSeq++;futuresBusy=false;futuresConfigured=false;futuresDailyLimit=null;futuresDailyBudget=null;futuresCache=null;futuresProviderReady=false;renderCache(null);resetCampaign();clearFuturesQuote();
  hide('futuresResults');futuresResult=null;$('futuresRanking').replaceChildren();$('futuresLedger').replaceChildren();$('futuresCurve').replaceChildren();
  for(const id of ['futuresMessage','futuresStatusText','futuresBudget','futuresWindow','futuresNet','futuresDip','futuresEquity','futuresTrades','futuresCosts','futuresGaps','futuresBaseline','futuresResultSymbol'])$(id).textContent='';
 }
@@ -528,7 +528,8 @@ $('futuresCacheToggle').onclick=toggleFuturesCache;
 function futuresBudgetText(d){
  if(d.cache)renderCache(d.cache);
  if(Number.isInteger(d.limits?.maxDownloadsPerDay)&&d.limits.maxDownloadsPerDay>0)futuresDailyLimit=d.limits.maxDownloadsPerDay;
- const text='UTC daily reserved estimates: '+Number(d.estimatedReserved||0).toFixed(4)+' USD · '+(d.downloads||0)+' / '+(futuresDailyLimit??'—')+' downloads. Not actual charges.';
+ if(Number.isFinite(d.limits?.maxEstimatedPerDay)&&d.limits.maxEstimatedPerDay>0)futuresDailyBudget=d.limits.maxEstimatedPerDay;
+ const text='UTC daily reserved estimates: '+Number(d.estimatedReserved||0).toFixed(4)+' / '+(futuresDailyBudget?.toFixed(2)??'—')+' USD · '+(d.downloads||0)+' / '+(futuresDailyLimit??'—')+' downloads. Not actual charges.';
  $('futuresBudget').textContent=text;$('campaignBudget').textContent=text;
 }
 async function futuresStatus(){
@@ -537,7 +538,7 @@ async function futuresStatus(){
  const seq=++futuresSeq;futuresBusy=true;futuresConfigured=false;clearFuturesQuote();
  $('futuresStatusText').textContent='Checking historical lab…';
  try{const d=await api('futuresStatus');if(seq!==futuresSeq)return;
-  if(d.futuresVersion!==1||d.comparisonVersion!==1||d.strategyRevision!==7)throw Error('V76.1 futures backend update required.');
+  if(d.futuresVersion!==1||d.comparisonVersion!==1||d.strategyRevision!==7||d.limits?.maxStudySessions!==100||d.limits?.maxBatchSessions!==30)throw Error('V76.2 futures backend update required.');
   futuresProviderReady=d.configured===true;futuresConfigured=futuresProviderReady||d.cache?.enabled===true;campaignAvailable=d.campaignVersion===1;futuresBudgetText(d);
   $('futuresStatusText').textContent=d.configured===true?'Historical lab available · Worker key configured (provider access not yet tested).':d.cache?.enabled?'Private cache available; key missing for new downloads.':'Databento key missing in Cloudflare.';
  }catch(e){if(seq===futuresSeq)$('futuresStatusText').textContent=e.message}
@@ -639,6 +640,7 @@ let campaignMode=false,campaignAvailable=false,campaignRun=null,campaignQuote=nu
 const revision5CampaignIds=['sma','ema','vwap','vwapBounce','vwapBounceRelaxed','crt','momentum','adaptive'];
 const revision6CampaignIds=[...revision5CampaignIds,'regime','regimeReserve'];
 const campaignIds=[...revision6CampaignIds,'signalFirst','signalFirstReserve'];
+const studyCounts=[5,10,20,30,50,75,100],batchSize=30;
 const isReserve=id=>id==='regimeReserve'||id==='signalFirstReserve';
 const isSelector=id=>['regime','regimeReserve','signalFirst','signalFirstReserve'].includes(id);
 const windowNames={open:'US open · 8:30–10:30 AM CT',midday:'Midday · 11 AM–1 PM CT',afternoon:'Afternoon · 1–3 PM CT'};
@@ -678,7 +680,7 @@ function campaignControls(){
  $('campaignDownload').disabled=!available||!futuresConfigured||!campaignQuote;
  $('campaignCompare').disabled=!available||!campaignRun||!$('campaignReference').value;
  $('campaignDelete').disabled=!available||!$('campaignSaved').value;
- $('campaignBatchEstimate').disabled=!available||!futuresConfigured||!writable||!next||campaignRun.sessions.slice(campaignRun.next).some(s=>!['pending','done','excluded'].includes(s.state));
+ $('campaignBatchEstimate').disabled=!available||!futuresConfigured||!writable||!next||campaignRun.sessions.slice(campaignRun.next).filter(s=>!['done','excluded'].includes(s.state)).slice(0,batchSize).some(s=>s.state!=='pending');
  $('campaignBatchDownload').disabled=!available||!futuresConfigured||!batchQuote;
  $('campaignBatchStop').hidden=!batchRunning;
  for(const id of ['campaignProduct','campaignCount','campaignCapital','campaignEndDate','campaignWindow','campaignSaved','campaignReference','futuresSingleTab','futuresCampaignTab'])$(id).disabled=futuresBusy||batchRunning;
@@ -717,7 +719,7 @@ async function campaignRequest(action,params,apply,messageId='campaignMessage'){
  const seq=++futuresSeq;futuresBusy=true;campaignControls();
  $(messageId).textContent='Working…';
  try{const d=await api(action,{...params,strategyRevision:7});if(seq!==futuresSeq)return false;
-  if(d.campaignVersion!==1)throw Error('V76.1 backend update required.');
+  if(d.campaignVersion!==1)throw Error('V76.2 backend update required.');
   if(Number.isSafeInteger(d.maxSavedStudies)&&d.maxSavedStudies>0)campaignMaxSaved=d.maxSavedStudies;
   $(messageId).textContent='';apply(d);return true;
  }catch(e){if(seq===futuresSeq)$(messageId).textContent=e.message;return false}
@@ -728,7 +730,7 @@ async function listCampaigns(){
  await campaignRequest('futuresRuns',{},d=>{if(!Array.isArray(d.runs))throw Error('Invalid saved studies.');campaignList=d.runs;updateCampaignLists()},'campaignListNote');
 }
 function validCampaign(r){
- if(!r||typeof r.id!=='string'||!Array.isArray(r.sessions)||![5,10,20,30].includes(r.count)||r.sessions.length!==r.count||!Array.isArray(r.portfolios))return false;
+ if(!r||typeof r.id!=='string'||!Array.isArray(r.sessions)||!studyCounts.includes(r.count)||r.sessions.length!==r.count||!Array.isArray(r.portfolios))return false;
  const ids=r.modelRevision==='v75-model1-r1'?legacyCampaignIds:r.modelRevision==='v75-model1-r2'?revision2CampaignIds:['v75-model1-r3','v75-model1-r4','v75-model1-r5'].includes(r.modelRevision)?revision5CampaignIds:r.modelRevision==='v76-model1-r6'?revision6CampaignIds:r.modelRevision==='v76-model1-r7'?campaignIds:null;
  if(!ids||r.portfolios.length!==ids.length||!ids.every(id=>r.portfolios.filter(p=>p.id===id).length===1))return false;
  if(['v76-model1-r6','v76-model1-r7'].includes(r.modelRevision)&&!Object.hasOwn(windowNames,r.window))return false;
@@ -866,11 +868,11 @@ async function estimateBatch(){
  clearCampaignQuote();clearFuturesQuote();
  await campaignRequest('futuresBatchQuote',{runId:r.id,...(pairedRunId?{pairedRunId}:{})},d=>{
   const q=d.batch,remaining=r.sessions.slice(r.next).filter(s=>!['done','excluded'].includes(s.state));
-  if(!q||!q.tickSettings||!sameTickSettings(q.tickSettings,r.tickSettings)||q.runId!==r.id||q.strategyRevision!==7||typeof q.id!=='string'||q.offset!==0||!Number.isFinite(q.expires)||q.expires<=Date.now()||!Array.isArray(q.items)||q.items.length!==remaining.length||!q.items.length||!q.items.every((x,i)=>x.campaign?.date===remaining[i].date&&x.spec?.product===r.product&&x.spec?.start===remaining[i].start&&x.spec?.end===remaining[i].end&&Number.isFinite(x.cost)&&x.cost>=0&&x.cost<=.10)||!Number.isFinite(q.total)||Math.abs(q.total-q.items.reduce((n,x)=>n+x.cost,0))>1e-9||q.total>.50)throw Error('Invalid batch quote.');
+  if(!q||!q.tickSettings||!sameTickSettings(q.tickSettings,r.tickSettings)||q.runId!==r.id||q.strategyRevision!==7||typeof q.id!=='string'||q.offset!==0||!Number.isFinite(q.expires)||q.expires<=Date.now()||!Array.isArray(q.items)||q.items.length!==Math.min(batchSize,remaining.length)||!q.items.length||!q.items.every((x,i)=>x.campaign?.runId===r.id&&x.campaign?.index===r.sessions.indexOf(remaining[i])&&x.campaign?.date===remaining[i].date&&x.campaign?.state==='pending'&&x.spec?.product===r.product&&x.spec?.start===remaining[i].start&&x.spec?.end===remaining[i].end&&Number.isFinite(x.cost)&&x.cost>=0&&x.cost<=.10)||!Number.isFinite(q.total)||Math.abs(q.total-q.items.reduce((n,x)=>n+x.cost,0))>1e-9||q.total>1)throw Error('Invalid batch quote.');
   if((q.pairedRunId??'')!==pairedRunId||pairedRunId&&(!q.pairedTickSettings||!sameTickSettings(q.pairedTickSettings,campaignList.find(p=>p.id===pairedRunId)?.tickSettings)||!q.items.every(x=>x.paired?.runId===pairedRunId&&x.paired?.date===x.campaign.date)))throw Error('Unexpected paired batch approval.');
   const cachedCount=q.items.filter(x=>x.cached===true).length,paidCount=q.items.length-cachedCount;
   if(q.items.some(x=>typeof x.cached!=='boolean'||x.cached&&x.cost!==0)||(q.paidCount!==undefined&&q.paidCount!==paidCount)||(q.cachedCount!==undefined&&q.cachedCount!==cachedCount))throw Error('Invalid cache/download counts.');
-  batchQuote={...q,paidCount,cachedCount};futuresBudgetText(d);$('campaignBatchText').textContent=q.items.length+' remaining sessions · '+cachedCount+' cached · '+paidCount+' new downloads · '+q.items[0].campaign.date+' to '+q.items.at(-1).campaign.date+' · '+windowName(r.window)+' · total estimate '+q.total.toFixed(6)+' USD · expires '+new Date(q.expires).toLocaleTimeString()+'. Each price is checked again; actual charges may differ. '+tickText(q.tickSettings)+(q.pairedRunId?' · Paired study '+q.pairedRunId.slice(0,8)+': '+tickText(q.pairedTickSettings)+' · '+paidCount+' new downloads for both.':'');$('campaignBatchDownload').textContent=paidCount?'Approve '+paidCount+' downloads & simulate':'Replay all cached sessions · $0';show('campaignBatchApproval');
+  batchQuote={...q,paidCount,cachedCount};futuresBudgetText(d);$('campaignBatchText').textContent=q.items.length+' of '+remaining.length+' remaining sessions · '+cachedCount+' cached · '+paidCount+' new downloads · '+q.items[0].campaign.date+' to '+q.items.at(-1).campaign.date+' · '+windowName(r.window)+' · total estimate '+q.total.toFixed(6)+' USD · expires '+new Date(q.expires).toLocaleTimeString()+'. Each price is checked again; actual charges may differ. '+tickText(q.tickSettings)+(q.pairedRunId?' · Paired study '+q.pairedRunId.slice(0,8)+': '+tickText(q.pairedTickSettings)+' · '+paidCount+' new downloads for both.':'');$('campaignBatchDownload').textContent=paidCount?'Approve '+paidCount+' downloads & simulate':'Replay approved cached batch · $0';show('campaignBatchApproval');
  });
 }
 async function runBatch(){
@@ -889,7 +891,7 @@ async function runBatch(){
    if(d.campaignVersion!==1||d.run?.id!==r.id)throw Error('Unexpected batch response.');
    if(q.pairedRunId){if(d.pairedRun?.id!==q.pairedRunId)throw Error('Paired result missing. Refresh studies.');rememberPair(d.pairedRun)}
    renderCampaign(d.run);futuresBudgetText(d);
-   if(index===q.items.length-1){message='Batch complete. All approved sessions saved.';break}
+   if(index===q.items.length-1){message=d.run.next===-1?'Study complete. All approved sessions saved.':'Batch complete. All approved sessions saved. Estimate the next batch to continue.';break}
    if(d.batchNext!==index+1)break;
   }
  }catch(e){message=e.message+' Batch stopped. Refresh the study and check Databento usage before retrying.'}

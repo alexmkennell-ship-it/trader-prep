@@ -170,3 +170,15 @@ test('V76.1 cache opt-in, honest free/paid labels, explicit approval and signal-
  assert.match(js,/candidate_.*_./);
  assert.match(paper,/net reward\/risk below 1.25/);
 });
+
+test('V76.2 capacity is visible, preserves revision 7, and bounds approval to the next 30 dates',()=>{
+ assert.match(html,/id="appVersion">v76\.2/);
+ for(const count of [50,75,100])assert.match(paper,new RegExp('<option value="'+count+'">'+count+' sessions'));
+ assert.match(paper,/\$1\.00 per UTC day/);
+ assert.match(js,/studyCounts=\[5,10,20,30,50,75,100\],batchSize=30/);
+ assert.match(js,/q\.items\.length!==Math\.min\(batchSize,remaining\.length\)/);
+ assert.match(js,/q\.total>1/);
+ assert.match(js,/q\.strategyRevision!==7/);
+ assert.match(js,/x\.campaign\?\.runId===r\.id/);
+ assert.match(js,/Estimate the next batch to continue/);
+});
