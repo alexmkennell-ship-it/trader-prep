@@ -172,7 +172,7 @@ test('V76.1 cache opt-in, honest free/paid labels, explicit approval and signal-
 });
 
 test('V76.2 capacity is visible, preserves revision 7, and bounds approval to the next 30 dates',()=>{
- assert.match(html,/id="appVersion">v76\.4/);
+ assert.match(html,/id="appVersion">v76\.5/);
  for(const count of [50,75,100])assert.match(paper,new RegExp('<option value="'+count+'">'+count+' sessions'));
  assert.match(paper,/\$1\.00 per UTC day/);
  assert.match(js,/studyCounts=\[5,10,20,30,50,75,100\],batchSize=30/);
@@ -184,7 +184,7 @@ test('V76.2 capacity is visible, preserves revision 7, and bounds approval to th
 });
 
 test('V76.3 distinguishes daily-reset evidence from carried equity and shows the causal selector',()=>{
- assert.match(html,/id="appVersion">v76\.4/);
+ assert.match(html,/id="appVersion">v76\.5/);
  assert.match(paper,/Sum of session P&amp;L, not an account balance/);
  assert.match(paper,/30-session lookback \/ 20-session minimum with 1, 2 or 2.5/);
  assert.match(paper,/60-session lookback \/ 50-session minimum with 2 SE/);
@@ -208,4 +208,27 @@ test('V76.4 marks the registered limit variant separately from exploratory resul
  assert.match(paper,/No favorable gap improvement or target credit on the fill candle/);
  assert.match(paper,/June 12, 2026/);
  assert.match(js,/Same fills, higher costs only/);
+});
+
+test('V76.5 registers a locked future open plan without data requests; existing studies remain supported',()=>{
+ assert.match(html,/id="appVersion">v76\.5/);
+ assert.match(paper,/US-open forward study/);
+ assert.match(paper,/delayed prospective historical simulation, not live trading/);
+ assert.match(js,/forwardAvailable=d\.forwardStudyVersion===1/);
+ assert.match(js,/campaignRequest\('futuresRunCreate',\{mode:'forwardOpen'\}/);
+ assert.match(js,/forwardIds=\['vwapBounce','adaptive','expectancyConservative','noTrade'\]/);
+ assert.match(js,/Date\.now\(\)>=Date\.parse\(next\.end\)\+86400000/);
+ assert.match(js,/\$\('campaignBatchEstimate'\)\.hidden=forward/);
+ assert.match(js,/renderForwardOpen\(r\)/);
+});
+
+test('forward primary assessments use both fixed rules across all prospective sessions; selector is secondary',()=>{
+ assert.match(paper,/at least 90 of 100 planned sessions and 20 closed trades/);
+ assert.match(paper,/mean daily P&amp;L minus 2.5 sample SE/);
+ assert.match(paper,/secondary selector/);
+ assert.match(js,/rule.phase!=='overall'/);
+ assert.match(js,/rule.sePenalty!==2.5/);
+ assert.match(js,/x.fixedAssessments/);
+ assert.match(js,/No trade · full study benchmark/);
+ assert.match(js,/Selector · secondary validation/);
 });

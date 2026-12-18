@@ -10,7 +10,7 @@
 <script defer src="paper.js"></script>
 </head>
 <body>
-<header class="standalone-header"><a href="./index.html">‹ Markets</a><strong>TraderPrep <small class="app-version">v76.4</small></strong><span id="standaloneMode">PAPER ONLY</span></header>
+<header class="standalone-header"><a href="./index.html">‹ Markets</a><strong>TraderPrep <small class="app-version">v76.5</small></strong><span id="standaloneMode">PAPER ONLY</span></header>
 <main>
 <div class="row page-heading"><div><small class="eyebrow">TRADING WORKSPACE</small><h1 id="pageTitle">Autopilot</h1></div><button id="refresh" hidden>↻ Refresh</button></div>
 <div class="row" id="standaloneLinks"><button id="historyOpen">Journal</button><button id="labOpen">Strategy Lab</button><button id="settingsOpen">Settings</button><button id="backAutopilot">Autopilot</button></div>
@@ -86,6 +86,14 @@
 </div>
 <div id="futuresCampaignPanel" hidden>
 <section class="futures-card">
+<div class="row"><h2>US-open forward study</h2><span class="lab-tag">PAPER ONLY</span></div>
+<p>Register the next 100 weekdays before they occur. MES · 8:30–10:30 AM Central · $1,000 per portfolio · Preset A. Primary comparisons: strict VWAP bounce and SMA + ATR stops against no-trade, using all 100 planned weekdays. Conservative selector is secondary.</p>
+<p class="futures-note">This is delayed prospective historical simulation, not live trading. Approve one completed session at a time, at least 24 hours after its window ends. The selector uses only earlier study results saved before that day's open (20 completed sessions and 20 candidate trades minimum, 30-session lookback, mean daily net P&amp;L − 2 sample SE &gt; $0). No automatic downloads, orders or parameter tuning.</p>
+<p class="futures-note">Each fixed rule is independently judged after the plan ends: at least 90 completed sessions, 20 closed trades, positive net and mean daily net P&amp;L − 2.5 sample SE &gt; $0. Zero-trade days count. Replay each day as soon as it is eligible to give the secondary selector timely evidence.</p>
+<button id="campaignForwardCreate" class="primary" disabled>Register forward study · no data charge</button>
+<p id="campaignForwardNote"></p><p id="campaignForwardStatus" role="status"></p>
+</section>
+<section class="futures-card">
 <div class="row"><h2>Multi-day study</h2><span class="lab-tag">SIMULATION</span></div>
 <p>Nineteen carried-balance portfolios plus sixteen daily-reset research comparisons, including a no-trade benchmark. Fixed Central window and chronological 70/30 research and validation split.</p>
 <p class="futures-note"><strong>Registered experiment:</strong> MES · 100 weekdays · last date June 12, 2026 · midday (11 AM–1 PM CT) · $1,000 · Preset A. Research January 26–May 1; validation May 4–June 12. Exclude unavailable dates before viewing results. Other plans are exploratory only.</p>
@@ -113,7 +121,7 @@
 <div class="row"><h2 id="campaignTitle"></h2><span id="campaignRevision" class="lab-tag"></span></div>
 <p id="campaignProgress"></p>
 <div class="campaign-progress"><div id="campaignProgressBar"></div></div>
-<p id="campaignNext"></p><label>Optional paired study<select id="campaignPair"><option value="">None — one study</option></select></label><p class="futures-note">Create two studies with the same contract, dates and capital but different settings before downloading. Approve one download or cached replay per session to simulate both.</p>
+<p id="campaignNext"></p><div id="campaignPairRow"><label>Optional paired study<select id="campaignPair"><option value="">None — one study</option></select></label><p class="futures-note">Create two studies with the same contract, dates and capital but different settings before downloading. Approve one download or cached replay per session to simulate both.</p></div>
 <button id="campaignEstimate" class="primary" disabled>Estimate next session</button>
 <div id="campaignApproval" hidden><p id="campaignQuoteText"></p><button id="campaignDownload" class="primary" disabled>Confirm one session &amp; simulate</button></div>
 <button id="campaignBatchEstimate" disabled>Estimate next batch (up to 30)</button>
@@ -131,6 +139,12 @@
 <details id="campaignReset" hidden><summary>Daily reset comparison · independent sessions</summary>
 <p>Each rule starts every completed session with the original fictional equity. Sum of session P&amp;L, not an account balance or compounded return. Reserve variants are omitted here because daily reset makes them identical to their unswept rules.</p><div id="campaignResetRanking"></div></details>
 <details id="campaignWalkForward" hidden><summary>Walk-forward choices &amp; abstentions</summary><p>Each policy independently chooses one rule before each session using prior completed daily-reset results only. Validation continues using earlier observed sessions, including earlier validation sessions. A selection is not a guaranteed fill.</p><label>Selector policy<select id="campaignWalkPolicy"><option value="expectancy">Original · 30 days / 1 SE</option><option value="expectancyConservative">Conservative · 30 days / 2 SE</option><option value="expectancyStrict">Very conservative · 30 days / 2.5 SE</option><option value="expectancyLong">Longer history · 60 days / 2 SE</option></select></label><p id="campaignWalkNote"></p><div id="campaignWalkLog"></div></details>
+<div id="campaignForwardReport" hidden>
+<h3>US-open forward study · full-period primary assessments</h3>
+<p id="campaignForwardRegistration"></p><p id="campaignForwardVerdict" role="status"></p>
+<p class="futures-note">Both fixed rules are independently evaluated over all completed future sessions, including zero-trade days. Each must complete at least 90 of 100 planned sessions and 20 closed trades, with positive net and mean daily P&amp;L minus 2.5 sample SE above zero. Too few sessions/trades is inconclusive; meeting the thresholds is not proof of an edge. The 70/30 split remains for the secondary selector: 20 validation trades, positive net and mean minus 2 SE above zero; inconclusive is expected. Unavailable days are recorded, never replaced, and exclusions can bias results. No live execution.</p>
+<div id="campaignForwardMetrics"></div>
+</div>
 <div id="campaignLimitExperiment" hidden>
 <h3>Registered limit-entry experiment · validation only</h3>
 <p id="campaignLimitStatus" role="status"></p>
@@ -190,7 +204,7 @@
 <label>ATR target / stop ratio<input id="tick_atrRewardRatio" type="number" min="0.5" max="4" step="0.25" value="2"></label>
 <label>CRT maximum risk (ticks)<input id="tick_crtMaxStop" type="number" min="1" max="200" step="1" value="24"></label>
 <label>CRT maximum target (0 = uncapped)<input id="tick_crtMaxTarget" type="number" min="0" max="400" step="1" value="0"></label><label>Daily modeled loss gate (USD)<input id="tick_maxDailyLoss" type="number" min="1" max="1000" step="1" value="50"></label><label>Maximum trades per session<input id="tick_maxTrades" type="number" min="1" max="10" step="1" value="3"></label></div><p class="futures-note">CRT skips setups outside its risk or target caps rather than moving its structural stop or target. The modeled loss gate can override a wide stop at the minute close; slippage and gaps can exceed the gate or planned stop.</p><div class="row"><button id="tickSettingsSave" class="primary">Save tick settings</button><button id="tickSettingsReset">Restore Preset A</button><button id="tickSettingsOriginal">Use original preset</button></div><p id="tickGateWarning" class="futures-note"></p><p id="tickSettingsSummary"></p><p id="tickSettingsStatus" role="status" aria-live="polite"></p></section>
-<section><h2>About</h2><p id="deskBuild">UI v76.4 · Paper v71</p><p> Supervised paper trading only. No live trading or futures execution. Databento historical replay is separate from the stock engine.</p></section>
+<section><h2>About</h2><p id="deskBuild">UI v76.5 · Paper v71</p><p> Supervised paper trading only. No live trading or futures execution. Databento historical replay is separate from the stock engine.</p></section>
 </div>
 <div id="autopilotPage" class="workspace-page">
 <section id="login" hidden>
