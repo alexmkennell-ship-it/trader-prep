@@ -109,7 +109,7 @@ test('VWAP bounce replaces breakout for new runs and legacy studies remain reada
  assert.match(js,/const revision5CampaignIds=\['sma','ema','vwap','vwapBounce','vwapBounceRelaxed','crt','momentum','adaptive'\]/);
  assert.match(js,/legacyCampaignIds/);
  assert.match(js,/writable=campaignRun\?\.editable===true/);
- assert.match(js,/strategyRevision:8/);
+ assert.match(js,/strategyRevision:9/);
 });
 
 test('batch requires explicit approval and stops after current request; capital and deletion are explicit',()=>{
@@ -138,7 +138,7 @@ test('V75.5 migrates defaults without modifying old studies, supports pairing an
 });
 
 test('legacy reports with no stored tick settings fall back to original preset',()=>{
- assert.match(js,/\['v75-model1-r5','v76-model1-r6','v76-model1-r7','v76-model1-r8'\]\.includes\(r\.modelRevision\)\?\(r\.tickSettings\?\?tickDefaults\):\{\.\.\.originalTickDefaults,\.\.\.r\.tickSettings\}/);
+ assert.match(js,/\['v75-model1-r5','v76-model1-r6','v76-model1-r7','v76-model1-r8','v76-model1-r9'\]\.includes\(r\.modelRevision\)\?\(r\.tickSettings\?\?tickDefaults\):\{\.\.\.originalTickDefaults,\.\.\.r\.tickSettings\}/);
  assert.match(js,/campaignRun=r;clearCampaignQuote\(\);rememberCampaign\(r\)/);
 });
 
@@ -163,7 +163,7 @@ test('V76 selector and protected reserve stay research-only and are shown with w
 
 test('V76.1 cache opt-in, honest free/paid labels, explicit approval and signal-first routing',()=>{
  assert.match(paper,/id="futuresCacheToggle" disabled/);
- assert.match(js,/api\('futuresCacheConfigure',\{strategyRevision:8,enabled,confirm:true\}/);
+ assert.match(js,/api\('futuresCacheConfigure',\{strategyRevision:9,enabled,confirm:true\}/);
  assert.match(js,/cachedCount=q.items.filter/);
  assert.match(js,/zero new downloads/);
  assert.match(js,/revision7CampaignIds=\[\.\.\.revision6CampaignIds,'signalFirst','signalFirstReserve'\]/);
@@ -172,24 +172,24 @@ test('V76.1 cache opt-in, honest free/paid labels, explicit approval and signal-
 });
 
 test('V76.2 capacity is visible, preserves revision 7, and bounds approval to the next 30 dates',()=>{
- assert.match(html,/id="appVersion">v76\.3/);
+ assert.match(html,/id="appVersion">v76\.4/);
  for(const count of [50,75,100])assert.match(paper,new RegExp('<option value="'+count+'">'+count+' sessions'));
  assert.match(paper,/\$1\.00 per UTC day/);
  assert.match(js,/studyCounts=\[5,10,20,30,50,75,100\],batchSize=30/);
  assert.match(js,/q\.items\.length!==Math\.min\(batchSize,remaining\.length\)/);
  assert.match(js,/q\.total>1/);
- assert.match(js,/q\.strategyRevision!==8/);
+ assert.match(js,/q\.strategyRevision!==9/);
  assert.match(js,/x\.campaign\?\.runId===r\.id/);
  assert.match(js,/Estimate the next batch to continue/);
 });
 
 test('V76.3 distinguishes daily-reset evidence from carried equity and shows the causal selector',()=>{
- assert.match(html,/id="appVersion">v76\.3/);
+ assert.match(html,/id="appVersion">v76\.4/);
  assert.match(paper,/Sum of session P&amp;L, not an account balance/);
  assert.match(paper,/30-session lookback \/ 20-session minimum with 1, 2 or 2.5/);
  assert.match(paper,/60-session lookback \/ 50-session minimum with 2 SE/);
  assert.match(paper,/no-trade benchmark stays at the starting fictional equity/);
- assert.match(js,/campaignIds=\[\.\.\.revision7CampaignIds,'expectancy','expectancyReserve','expectancyConservative','expectancyStrict','expectancyLong','noTrade'\]/);
+ assert.match(js,/revision8CampaignIds=\[\.\.\.revision7CampaignIds,'expectancy','expectancyReserve','expectancyConservative','expectancyStrict','expectancyLong','noTrade'\]/);
  assert.match(js,/r\.modelRevision==='v76-model1-r7'\?revision7CampaignIds/);
  assert.match(js,/const ids=revision7CampaignIds/);
  assert.match(js,/function renderDailyReset\(r\)/);
@@ -197,4 +197,15 @@ test('V76.3 distinguishes daily-reset evidence from carried equity and shows the
  assert.match(js,/s\.walkForward\?\.\[id\]/);
  assert.match(js,/expectancyPolicies/);
  assert.match(paper,/id="campaignWalkPolicy"/);
+});
+
+test('V76.4 marks the registered limit variant separately from exploratory results',()=>{
+ assert.match(js,/campaignIds=\[\.\.\.revision8CampaignIds,'vwapBounceLimit'\]/);
+ assert.match(js,/r\.modelRevision==='v76-model1-r8'\?revision8CampaignIds/);
+ assert.match(js,/renderLimitExperiment\(r\)/);
+ assert.match(paper,/Registered limit-entry experiment · validation only/);
+ assert.match(paper,/at least 20 closed validation trades/);
+ assert.match(paper,/No favorable gap improvement or target credit on the fill candle/);
+ assert.match(paper,/June 12, 2026/);
+ assert.match(js,/Same fills, higher costs only/);
 });
