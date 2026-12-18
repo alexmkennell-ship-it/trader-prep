@@ -34,7 +34,8 @@ export const strategies=Object.freeze([...revision6Strategies,
 ]);
 export const isReserveStrategy=id=>id==='regimeReserve'||id==='signalFirstReserve'||id==='expectancyReserve';
 export const isSignalFirstStrategy=id=>id==='signalFirst'||id==='signalFirstReserve';
-export const isSelectorStrategy=id=>id==='regime'||id==='regimeReserve'||isSignalFirstStrategy(id)||id==='expectancy'||id==='expectancyReserve';
+export const isExpectancyStrategy=id=>['expectancy','expectancyReserve','expectancyConservative','expectancyStrict','expectancyLong'].includes(id);
+export const isSelectorStrategy=id=>id==='regime'||id==='regimeReserve'||isSignalFirstStrategy(id)||isExpectancyStrategy(id);
 // Keep metadata only for previously saved studies; no new breakout simulations.
 export const revision2Strategies=Object.freeze(revision5Strategies.filter(x=>!['vwapBounceRelaxed','crt'].includes(x.id)));
 export const legacyStrategies=Object.freeze(revision2Strategies.map(x=>x.id==='vwapBounce'?Object.freeze({id:'breakout',name:'Opening-range breakout',description:'Historical revision 1 breakout.'}):x));

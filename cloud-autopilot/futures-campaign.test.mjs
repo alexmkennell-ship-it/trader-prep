@@ -101,7 +101,7 @@ test('batch estimate never downloads; one confirmation per ordered offset, durab
   paid++;const start=new URLSearchParams(opts.body).get('start');
   return new Response(syntheticFutures().bars.map((b,i)=>JSON.stringify({hd:{ts_event:new Date(Date.parse(start)+i*60000).toISOString(),rtype:33,instrument_id:b.instrumentId},open:b.open,high:b.high,low:b.low,close:b.close,volume:b.volume})).join('\n'))};
  const {run}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:8,...plan,capital:1000});
- assert.equal(run.capital,1000);assert.equal(run.portfolios.length,14);
+ assert.equal(run.capital,1000);assert.equal(run.portfolios.length,18);
  const q=await futuresLab(obj,{action:'futuresBatchQuote',strategyRevision:8,runId:run.id});
  assert.ok(q.batch,q.error);assert.equal(q.batch.items.length,5);assert.equal(free,5);assert.equal(paid,0);
  const req={action:'futuresBatchStep',strategyRevision:8,runId:run.id,id:q.batch.id,index:0,confirm:true};
@@ -285,7 +285,7 @@ test('100-session study completes in four explicit approvals, reserves one downl
  const request=body=>futuresLab(obj,{strategyRevision:8,...body});
  const {run}=await request({action:'futuresRunCreate',...plan,count:100,capital:1000});
  assert.equal(run.modelRevision,'v76-model1-r8');
- assert.equal(run.portfolios.length,14);
+ assert.equal(run.portfolios.length,18);
  const day=new Date().toISOString().slice(0,10);
  await storage.put('futuresBudget',{day,downloads:900,estimated:.1});
  let saved=run;
