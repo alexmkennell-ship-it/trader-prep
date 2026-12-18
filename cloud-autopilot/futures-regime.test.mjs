@@ -100,5 +100,5 @@ test('revision 5 reports retain eight benchmarks and Preset A defaults, without 
  assert.equal(result.window,'open');
  assert.deepEqual(result.portfolios.map(p=>p.id),revision5Strategies.map(p=>p.id));
  assert.equal(result.portfolios.length,8);
- assert.equal(compareFutures(sample(16)).portfolios.length,10);
+ assert.equal(compareFutures(sample(16)).portfolios.length,12);
 });

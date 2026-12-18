@@ -1,5 +1,5 @@
 // Deterministic experimental futures strategies. All signals use only closed bars.
-export const strategyRevision=6;
+export const strategyRevision=7;
 export const legacyTickSettings=Object.freeze({fixedStop:12,fixedTarget:24,atrMin:8,atrMax:24,atrMultiplier:1.5,atrRewardRatio:2,crtMaxStop:24,crtMaxTarget:0,maxDailyLoss:50,maxTrades:3});
 export const defaultTickSettings=Object.freeze({...legacyTickSettings,atrMin:12,atrMax:32,atrMultiplier:2});
 export function normalizeTickSettings(value=defaultTickSettings){
@@ -24,10 +24,17 @@ export const revision5Strategies=Object.freeze([
 ].map(Object.freeze));
 // Adaptive routing and the reserve variant share one signal path. The prior eight
 // strategies remain unmodified and independently simulated.
-export const strategies=Object.freeze([...revision5Strategies,
+export const revision6Strategies=Object.freeze([...revision5Strategies,
  Object.freeze({id:'regime',name:'Regime selector',description:'Experimental closed-bar regime routing: directional trend → SMA + ATR; orderly pullback → strict VWAP bounce; otherwise no trade. Not an AI prediction.'}),
  Object.freeze({id:'regimeReserve',name:'Regime selector + reserve',description:'Same selector, with only session-end equity above starting capital moved to a permanently protected simulated reserve.'})
 ]);
+export const strategies=Object.freeze([...revision6Strategies,
+ Object.freeze({id:'signalFirst',name:'Signal-first selector',description:'All eight closed-bar rules propose candidates; fixed market, modeled net reward/risk and remaining loss-budget filters select at most one.'}),
+ Object.freeze({id:'signalFirstReserve',name:'Signal-first + reserve',description:'Same signal-first rules, with excess session-end working equity swept to a protected reserve.'})
+]);
+export const isReserveStrategy=id=>id==='regimeReserve'||id==='signalFirstReserve';
+export const isSignalFirstStrategy=id=>id==='signalFirst'||id==='signalFirstReserve';
+export const isSelectorStrategy=id=>id==='regime'||id==='regimeReserve'||isSignalFirstStrategy(id);
 // Keep metadata only for previously saved studies; no new breakout simulations.
 export const revision2Strategies=Object.freeze(revision5Strategies.filter(x=>!['vwapBounceRelaxed','crt'].includes(x.id)));
 export const legacyStrategies=Object.freeze(revision2Strategies.map(x=>x.id==='vwapBounce'?Object.freeze({id:'breakout',name:'Opening-range breakout',description:'Historical revision 1 breakout.'}):x));
@@ -67,11 +74,65 @@ function selectorRule(bars,diagnostics,cfg){
   return {...signal,route:regime};
  };
 }
+// These are modeled payout magnitudes, NOT probabilities or expected returns.
+ // Stops/targets are measured from the slipped entry fill; the exit incurs one
+ // further slippage allowance and two commissions in net P&L.
+export function candidateEconomics(signal,context){
+ const {tickValue,commission,slipTicks,remainingRisk}=context;
+ const risk=(signal.stopTicks+slipTicks)*tickValue+2*commission;
+ const reward=(signal.targetTicks-slipTicks)*tickValue-2*commission;
+ const ratio=reward/risk;
+ return {risk,reward,ratio,reason:!Number.isFinite(ratio)||ratio<1.25?'cost':risk>remainingRisk+1e-9?'budget':null};
+}
+export function resolveCandidate(signal,entry,cfg){
+ if(signal.stopLevel===undefined)return signal;
+ const risk=signal.side*(entry-signal.stopLevel),reward=signal.side*(signal.targetLevel-entry);
+ if(risk<1||risk>cfg.crtMaxStop||reward<risk||(cfg.crtMaxTarget>0&&reward>cfg.crtMaxTarget))return null;
+ return {...signal,stopTicks:risk,targetTicks:reward};
+}
+// Every candidate has exactly one signal-stage outcome. The entry stage is
+// audited separately; a candidate that passes is not a filled trade.
+export function chooseCandidate(candidates,regime,close,context,cfg,count=()=>{}){
+ const eligible=[];
+ const reject=(id,reason)=>count('candidate_'+id+'_'+reason);
+ for(const {id,signal} of candidates){
+  count('candidate_'+id+'_seen');
+  if(regime.kind==='warmup'||regime.kind==='volatility'){reject(id,regime.kind);continue}
+  if(regime.kind==='unclear'&&!['vwapBounce','vwapBounceRelaxed','crt'].includes(id)){reject(id,'unclear');continue}
+  if(regime.kind!=='unclear'&&signal.side!==regime.direction){reject(id,'opposite');continue}
+  const planned=resolveCandidate(signal,close+signal.side*context.slipTicks,cfg);
+  if(!planned){reject(id,'structure');continue}
+  const economics=candidateEconomics(planned,context);
+  if(economics.reason){reject(id,economics.reason);continue}
+  eligible.push({id,signal,economics});
+ }
+ if(new Set(eligible.map(x=>x.signal.side)).size>1){for(const x of eligible)reject(x.id,'conflict');return null}
+ // Stable order from the frozen original lineup, after net payout ratio and
+ // lower modeled risk. Duplicate signals do not count as extra votes.
+ eligible.sort((a,b)=>b.economics.ratio-a.economics.ratio||a.economics.risk-b.economics.risk||revision5Strategies.findIndex(x=>x.id===a.id)-revision5Strategies.findIndex(x=>x.id===b.id));
+ const best=eligible[0];if(!best)return null;
+ for(const x of eligible.slice(1))reject(x.id,'competing');
+ count('candidate_'+best.id+'_selected');count('signals');
+ const {strategy:ignored,...features}=regime;
+ return {...best.signal,route:{...features,kind:'signalFirst',regime:regime.kind,strategy:best.id,estimatedRisk:best.economics.risk,estimatedReward:best.economics.reward,netRatio:best.economics.ratio,candidates:candidates.length}};
+}
+function signalFirstRule(bars,diagnostics,cfg){
+ const count=k=>{if(diagnostics)diagnostics[k]=(diagnostics[k]||0)+1};
+ const rules=revision5Strategies.map(({id})=>({id,rule:ruleFor(id,bars,null,cfg)}));
+ return (i,context)=>{
+  if(!context||![context.tickValue,context.commission,context.slipTicks,context.remainingRisk].every(Number.isFinite))throw Error('Signal-first replay requires modeled cost and risk context.');
+  count('candidateChecks');
+  const candidates=rules.map(({id,rule})=>({id,signal:rule(i)})).filter(x=>x.signal);
+  if(!candidates.length){count('candidateNoSignal');return null}
+  count('candidateBars');return chooseCandidate(candidates,classifyRegime(bars,i),bars[i].close,context,cfg,count);
+ };
+}
 export function ruleFor(id,bars,diagnostics=null,tickSettings=defaultTickSettings){
  const cfg=normalizeTickSettings(tickSettings);
  const count=k=>{if(diagnostics)diagnostics[k]=(diagnostics[k]||0)+1};
  if(!strategies.some(x=>x.id===id))throw Error('Unsupported strategy');
  if(id==='regime'||id==='regimeReserve')return selectorRule(bars,diagnostics,cfg);
+ if(isSignalFirstStrategy(id))return signalFirstRule(bars,diagnostics,cfg);
  const sma=(i,n)=>bars.slice(i-n+1,i+1).reduce((s,b)=>s+b.close,0)/n;
  const contiguous=(i,n)=>i>=n-1&&!bars.slice(i-n+1,i+1).some(b=>b.synthetic);
  const ema=(i,n)=>{
