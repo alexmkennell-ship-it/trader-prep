@@ -2,8 +2,8 @@
 import {ruleFor,strategies,strategyRevision,normalizeTickSettings} from "./futures-rules.mjs";
 export function futuresReplay(input,settings={}) {
  const specs={MES:{tick:.25,multiplier:5},MNQ:{tick:.25,multiplier:2},MYM:{tick:1,multiplier:.5},M2K:{tick:.1,multiplier:5}};
- const {capital=500,margin=250,commission=1,slipTicks=1,stopTicks=12,targetTicks=24,maxDailyLoss=50,maxTrades=3,fast=5,slow=15,strategyId="sma"}=settings;
- const cfg=normalizeTickSettings(settings.tickSettings??{fixedStop:stopTicks,fixedTarget:targetTicks});
+ const {capital=500,margin=250,commission=1,slipTicks=1,stopTicks=12,targetTicks=24,maxDailyLoss=settings.tickSettings?.maxDailyLoss??50,maxTrades=settings.tickSettings?.maxTrades??3,fast=5,slow=15,strategyId="sma"}=settings;
+ const cfg=normalizeTickSettings({...settings.tickSettings??{fixedStop:stopTicks,fixedTarget:targetTicks},maxDailyLoss,maxTrades});
  const spec=specs[input?.product];
  if(!strategies.some(x=>x.id===strategyId))throw Error("Unknown strategy");
  if(!spec||!["databento","synthetic"].includes(input?.source))throw Error("Select a supported product and source");
@@ -33,7 +33,8 @@ export function futuresReplay(input,settings={}) {
   const p=pos,fill=ticks-p.side*slipTicks,pnl=(fill-p.entry)*p.side*tickValue-commission*2;
   cash+=(fill-p.entry)*p.side*tickValue-commission;
   p.adverse=Math.max(p.adverse,Math.max(0,-pnl));
-  trades.push({stopTicks:p.stopTicks,targetTicks:p.targetTicks,side:p.side===1?"long":"short",entryTime:p.time,exitBar:b.time,entryPrice:p.entry*tick,exitPrice:fill*tick,pnl,fees:commission*2,reason,maxAdverseDollars:p.adverse});
+  p.favorable=Math.max(p.favorable,Math.max(0,pnl));
+  trades.push({stopTicks:p.stopTicks,targetTicks:p.targetTicks,side:p.side===1?"long":"short",entryTime:p.time,exitBar:b.time,entryPrice:p.entry*tick,exitPrice:fill*tick,pnl,fees:commission*2,reason,maxAdverseDollars:p.adverse,maxFavorableDollars:p.favorable});
   pos=null;observe(cash);
  }
  const mean=(i,n)=>bars.slice(i-n+1,i+1).reduce((s,b)=>s+b.close,0)/n;
@@ -48,7 +49,7 @@ export function futuresReplay(input,settings={}) {
    else pending={...pending,stopTicks:risk,targetTicks:reward};
   }
   if(pending&&!pos&&!entryDisabled&&!last&&trades.length<maxTrades&&cash>=margin+commission){
-   pos={side:pending.side,entry:b.open+pending.side*slipTicks,time:b.time,adverse:0,stopTicks:pending.stopTicks,targetTicks:pending.targetTicks};cash-=commission;
+   pos={side:pending.side,entry:b.open+pending.side*slipTicks,time:b.time,adverse:0,favorable:0,stopTicks:pending.stopTicks,targetTicks:pending.targetTicks};cash-=commission;
    decisions.push({time:b.time,action:"entry",side:pending.side===1?"long":"short"});
   }
   pending=null;
@@ -64,6 +65,10 @@ export function futuresReplay(input,settings={}) {
    const adverseMark=gapStop?b.open:stopHit?stop:adverse;
    p.adverse=Math.max(p.adverse,Math.max(0,-(adverseMark-p.entry)*p.side*tickValue+2*commission));
    observe(mark(adverseMark));
+   // Conservative minute-bar MFE: do not credit the favorable extreme on
+   // a stop-first bar (unknown ordering), or movement beyond a target.
+   const favorableMark=gapStop||stopHit?b.open:targetHit?target:p.side===1?b.high:b.low;
+   p.favorable=Math.max(p.favorable,Math.max(0,(favorableMark-p.entry)*p.side*tickValue-2*commission));
    if(gapStop)close(b,b.open,"gap through stop");
    else if(stopHit)close(b,stop,targetHit?"stop first (ambiguous bar)":"stop");
    else if(targetHit)close(b,target,"target");

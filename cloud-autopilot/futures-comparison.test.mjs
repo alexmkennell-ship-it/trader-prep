@@ -24,7 +24,7 @@ test('every alternative signal is causal and adaptive risk is bounded',()=>{
   const rule=ruleFor(id,bars);
   for(let i=0;i<bars.length;i++){
    const s=rule(i);assert.deepEqual(s,ruleFor(id,bars.slice(0,i+1))(i));
-   if(s){assert.ok([1,-1].includes(s.side));assert.ok(s.stopTicks>=(id==='crt'?1:8)&&s.stopTicks<=24);if(id==='crt')assert.ok(s.targetTicks>=s.stopTicks);else assert.equal(s.targetTicks,2*s.stopTicks)}
+   if(s){assert.ok([1,-1].includes(s.side));assert.ok(s.stopTicks>=(id==='crt'?1:8)&&s.stopTicks<=(id==='adaptive'?32:24));if(id==='crt')assert.ok(s.targetTicks>=s.stopTicks);else assert.equal(s.targetTicks,2*s.stopTicks)}
   }
  }
 });
@@ -76,10 +76,19 @@ test('configurable capital is independent and margin blocking is explicit',()=>{
 test('custom ticks apply to fixed and adaptive exits; invalid ranges fail',()=>{
  const input=syntheticFutures();
  const baseline=compareFutures(input);
- assert.deepEqual(compareFutures(input,500,{fixedStop:12,fixedTarget:24,atrMin:8,atrMax:24,atrMultiplier:1.5,atrRewardRatio:2,crtMaxStop:24,crtMaxTarget:0}),baseline);
+ assert.deepEqual(compareFutures(input,500,{fixedStop:12,fixedTarget:24,atrMin:12,atrMax:32,atrMultiplier:2,atrRewardRatio:2,crtMaxStop:24,crtMaxTarget:0}),baseline);
  const custom=compareFutures(input,1000,{fixedStop:20,fixedTarget:40,atrMin:16,atrMax:16,atrRewardRatio:1.5});
  for(const p of custom.portfolios.filter(x=>x.id!=='crt'&&x.id!=='adaptive'))assert.ok(p.trades.every(t=>t.stopTicks===20&&t.targetTicks===40));
  const atr=custom.portfolios.find(p=>p.id==='adaptive');assert.ok(atr.trades.length>0);assert.ok(atr.trades.every(t=>t.stopTicks===16&&t.targetTicks===24));
  assert.throws(()=>compareFutures(input,500,{atrMin:25,atrMax:12}),/ATR settings/);
  assert.throws(()=>compareFutures(input,500,{fixedStop:0}),/tick limit/);
+});
+
+test('per-session trade and loss limits are enforced; excursions include realized extremes',()=>{
+ const input=syntheticFutures();
+ for(const p of compareFutures(input,1000,{maxTrades:1,maxDailyLoss:20}).portfolios){
+  assert.ok(p.trades.length<=1);assert.equal(p.settings.maxDailyLoss,20);assert.equal(p.settings.maxTrades,1);
+  for(const t of p.trades){assert.ok(t.maxAdverseDollars>=Math.max(0,-t.pnl));assert.ok(t.maxFavorableDollars>=Math.max(0,t.pnl))}
+ }
+ assert.throws(()=>compareFutures(input,1000,{maxTrades:0}),/limit/);
 });
