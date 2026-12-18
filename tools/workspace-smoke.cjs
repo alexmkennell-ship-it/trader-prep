@@ -175,6 +175,14 @@ const server=http.createServer((req,res)=>{
    await desk.locator('#campaignSaved').selectOption('mock-study-1');await desk.locator('#campaignOpen').click();
    await desk.locator('#campaignTickSnapshot').filter({hasText:'ATR 12–32 ticks'}).waitFor();
    assert.match(await desk.locator('#campaignProgress').innerText(),/1 completed/);assert.equal(actions.filter(a=>a==='futuresReplay').length,2);
+   // Simulate a legacy report lacking a tick snapshot. It must not be relabeled as Preset A.
+   const legacy=structuredClone(studies.get('mock-study-2'));legacy.id='mock-legacy';legacy.modelRevision='v75-model1-r4';legacy.editable=false;delete legacy.tickSettings;
+   studies.set(legacy.id,legacy);
+   await desk.locator('#campaignRefresh').click();await desk.locator('#campaignSaved option[value="mock-legacy"]').waitFor({state:'attached'});
+   await desk.locator('#campaignSaved').selectOption('mock-legacy');await desk.locator('#campaignOpen').click();
+   await desk.locator('#campaignRevision').filter({hasText:'v75-model1-r4'}).waitFor();
+   assert.match(await desk.locator('#campaignTickSnapshot').innerText(),/ATR 8–24 ticks, 1.5× ATR/);
+   assert.equal(await desk.locator('#campaignEstimate').isDisabled(),true);
 
    await page.locator('[data-page="settings"]').click();await desk.locator('#settingsPage').waitFor({state:'visible'});
    await desk.locator('#practice').click();await desk.locator('#demoBanner').waitFor({state:'visible'});

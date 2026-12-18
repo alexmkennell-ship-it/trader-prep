@@ -136,3 +136,8 @@ test('V75.5 migrates defaults without modifying old studies, supports pairing an
  assert.match(js,/pairedRunId/);assert.match(js,/q\.pairedTickSettings/);assert.match(js,/Identical shared downloads/);
  assert.match(js,/JSON\.stringify\(\{exportVersion:1/);
 });
+
+test('legacy reports with no stored tick settings fall back to original preset',()=>{
+ assert.match(js,/r\.modelRevision==='v75-model1-r5'\?\(r\.tickSettings\?\?tickDefaults\):\{\.\.\.originalTickDefaults,\.\.\.r\.tickSettings\}/);
+ assert.match(js,/campaignRun=r;clearCampaignQuote\(\);rememberCampaign\(r\)/);
+});

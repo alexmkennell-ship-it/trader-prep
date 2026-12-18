@@ -702,6 +702,8 @@ function validCampaign(r){
 }
 function renderCampaign(r){
  if(!validCampaign(r))throw Error('Invalid saved study.');
+ // Legacy reports may omit their settings; never substitute the newer Preset A.
+ r={...r,tickSettings:validateTickSettings(r.modelRevision==='v75-model1-r5'?(r.tickSettings??tickDefaults):{...originalTickDefaults,...r.tickSettings})};
  campaignRun=r;clearCampaignQuote();rememberCampaign(r);
  const done=r.sessions.filter(s=>s.state==='done').length,excluded=r.sessions.filter(s=>s.state==='excluded').length,next=r.sessions[r.next];
  $('campaignTitle').textContent=r.product+' · '+r.count+' sessions · '+money(r.capital??500)+' start';$('campaignRevision').textContent=r.modelRevision;
