@@ -1,7 +1,7 @@
 import {futuresReplay,compareFutures} from './futures-replay.mjs';
 import {strategies,legacyStrategies,revision2Strategies,strategyRevision,normalizeTickSettings,legacyTickSettings} from './futures-rules.mjs';
 export const campaignVersion=1,modelRevision='v75-model1-r'+strategyRevision;
-export const campaignActions=['futuresRuns','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresRunSkip','futuresRunDelete'];
+export const campaignActions=['futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresRunSkip','futuresRunDelete'];
 const DAY=86400000,MAX_RUNS=12;
 const check=(ok,msg)=>{if(!ok)throw Error(msg)};
 const dateFormat=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',hour:'2-digit',hourCycle:'h23'});
@@ -35,9 +35,12 @@ export async function saveRun(storage,r){await storage.put(key(r.id),r)}
 export function nextSession(r){return r.sessions.findIndex(s=>!['done','excluded'].includes(s.state))}
 export function runLabel(r){return {id:r.id,product:r.product,count:r.count,endDate:r.endDate,capital:r.capital??500,tickSettings:normalizeTickSettings(r.modelRevision===modelRevision?r.tickSettings:{...legacyTickSettings,...r.tickSettings}),modelRevision:r.modelRevision,created:r.created,completed:r.sessions.filter(s=>s.state==='done').length,excluded:r.sessions.filter(s=>s.state==='excluded').length}}
 export async function campaignManage(storage,body){
- if(body.action==='futuresRuns'){
-  const ids=await storage.get(indexKey)||[],runs=[];
-  for(const id of ids){const r=await storage.get(key(id));if(r)runs.push(runLabel(r))}
+ if(body.action==='futuresRuns'||body.action==='futuresRunsExport'){
+  const ids=await storage.get(indexKey)||[],runs=[],bulk=body.action==='futuresRunsExport';
+  // Futures Lab serializes all campaign actions. Export a consistent set of derived
+  // reports without changing the studies, reserving data, or reaching any provider.
+  for(const id of ids){const r=await storage.get(key(id));if(r)runs.push(bulk?reportRun(r):runLabel(r))}
+  if(bulk)return {campaignVersion,exportVersion:1,exportedAt:new Date().toISOString(),studyCount:runs.length,studies:runs};
   return {campaignVersion,runs};
  }
  if(body.action==='futuresRunCreate'){

@@ -205,3 +205,22 @@ test('campaign excursion and exit statistics reconcile; older records do not inv
   if(x.trades){assert.equal(Object.values(x.exitReasons).reduce((n,v)=>n+v,0),x.trades);assert.equal(x.excursions.count,x.trades);assert.ok(x.excursions.maxMae>=x.excursions.averageMae);assert.ok(x.excursions.maxMfe>=x.excursions.averageMfe)}
  }
 });
+
+
+test('bulk export returns all current, legacy and unfinished derived reports with no spending or writes',async t=>{
+ const {obj,storage,data}=fixture();const old=global.fetch;t.after(()=>global.fetch=old);let calls=0;global.fetch=async()=>{calls++;throw Error('Provider must not be called')};
+ const {run:a}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:5,...plan,capital:1000});assert.ok(a);
+ const {run:b}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:5,...plan,tickSettings:{atrMin:8,atrMax:24,atrMultiplier:1.5}});assert.ok(b);
+ const saved=await storage.get('futuresRun:'+a.id);saved.sessions[0].state='reserved';completeSession(saved,0,syntheticFutures(),.001,0);await storage.put('futuresRun:'+a.id,saved);
+ const legacy={...campaignPlan(plan,now),modelRevision:'v75-model1-r1',id:crypto.randomUUID()};delete legacy.tickSettings;legacy.sessions[0].state='excluded';await storage.put('futuresRun:'+legacy.id,legacy);
+ await storage.put('futuresRunIndex',[b.id,a.id,legacy.id,crypto.randomUUID()]);
+ await storage.put('futuresBudget',{day:new Date().toISOString().slice(0,10),downloads:3,estimated:.01,ticket:{id:'existing-approval'}});
+ const before=structuredClone([...data]);
+ const exported=await futuresLab(obj,{action:'futuresRunsExport'});assert.equal(exported.exportVersion,1);assert.equal(exported.studyCount,3);assert.ok(Number.isFinite(Date.parse(exported.exportedAt)));
+ assert.deepEqual(exported.studies.map(r=>r.id),[b.id,a.id,legacy.id]);
+ assert.equal(exported.studies[0].next,0);assert.equal(exported.studies[1].next,1);assert.equal(exported.studies[1].capital,1000);
+ assert.equal(exported.studies[2].tickSettings.atrMin,8);assert.equal(exported.studies[2].editable,false);assert.equal(exported.studies[2].sessions[0].state,'excluded');
+ for(const r of exported.studies)assert.deepEqual(r,(await futuresLab(obj,{action:'futuresRunGet',runId:r.id})).run);
+ assert.doesNotMatch(JSON.stringify(exported),/"bars"|"pnls"|"existing-approval"/);assert.equal(calls,0);assert.deepEqual([...data],before);
+ const empty=await futuresLab(fixture().obj,{action:'futuresRunsExport'});assert.equal(empty.studyCount,0);assert.deepEqual(empty.studies,[]);
+});

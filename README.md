@@ -28,3 +28,6 @@ New studies default to Preset A (ATR 12–32 ticks, 2× ATR, 2:1 target). Fixed 
 Create two revision-5 studies with matching contract, starting equity, dates, and session states but different settings. Set `pairedRunId` on a session or batch quote to simulate both on each explicitly approved download; quote and revalidation bind both studies. Each paid request is reserved once. Both records are saved together; both retain independent equity and risk settings. Raw market bars are not retained, and previous downloads cannot be replayed. The paired skip command requires explicit confirmation and excludes the same date from both plans.
 
 Study reports include average winning and losing trade, exit reasons and estimated adverse/favorable excursions from minute bars. These are conservative modeled metrics, not true intrabar paths.
+
+### V75.6 bulk study export
+The authenticated, read-only `futuresRunsExport` action returns a single snapshot of all indexed derived campaign reports. It does not contact Databento, change the daily budget, consume approval, or modify studies.
