@@ -1,10 +1,10 @@
 // Historical-data only. No brokerage API, trading credentials, scheduled downloads or automatic retries.
 import {compareFutures} from './futures-replay.mjs';
 import {strategyRevision,normalizeTickSettings,defaultTickSettings} from './futures-rules.mjs';
-import {campaignVersion,campaignActions,campaignManage,loadRun,saveRun,nextSession,reportRun,completeSession,modelRevision} from './futures-campaign.mjs';
+import {campaignVersion,studyCounts,campaignActions,campaignManage,loadRun,saveRun,nextSession,reportRun,completeSession,modelRevision} from './futures-campaign.mjs';
 import {cacheControl,cacheInfo,configureCache,readCache,storeCache,fingerprint} from './futures-cache.mjs';
 const products=['MES','MNQ','MYM','M2K'],minute=60000;
-export const limits=Object.freeze({maxEstimatedPerRun:.10,maxEstimatedPerDay:.50,maxDownloadsPerDay:250,maxMinutes:360,quoteLifetimeMs:120000});
+export const limits=Object.freeze({maxEstimatedPerRun:.10,maxEstimatedPerDay:1,maxDownloadsPerDay:1000,maxStudySessions:studyCounts.at(-1),maxBatchSessions:30,maxMinutes:360,quoteLifetimeMs:120000});
 class LabError extends Error {}
 function tickConfig(value){try{return normalizeTickSettings(value)}catch(e){throw new LabError(e.message)}}
 const need=(condition,message)=>{if(!condition)throw new LabError(message)};
@@ -123,7 +123,9 @@ export async function futuresLab(obj,body){
    const pair=await pairedRun(storage,run,body.pairedRunId);
    const first=nextSession(run);
    need(run.modelRevision===modelRevision&&first>=0,'Run complete or from earlier revision.');
-   const entries=run.sessions.map((session,index)=>({session,index})).filter(x=>x.index>=first&&!['done','excluded'].includes(x.session.state));
+   // Quote a chronological prefix, not all 100 sessions in one Worker request.
+   // Every prefix has its own confirmation, expiry and durable offsets.
+   const entries=run.sessions.map((session,index)=>({session,index})).filter(x=>x.index>=first&&!['done','excluded'].includes(x.session.state)).slice(0,limits.maxBatchSessions);
    need(entries.length>0&&entries.every(x=>x.session.state==='pending'),'Resolve any failed or reserved session individually before batch approval.');
    const planned=[];
    for(const {session,index} of entries){

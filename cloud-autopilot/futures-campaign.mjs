@@ -1,6 +1,7 @@
 import {futuresReplay,compareFutures} from './futures-replay.mjs';
 import {strategies,revision5Strategies,revision6Strategies,legacyStrategies,revision2Strategies,strategyRevision,normalizeTickSettings,legacyTickSettings,isReserveStrategy,isSelectorStrategy} from './futures-rules.mjs';
 export const campaignVersion=1,modelRevision='v76-model1-r'+strategyRevision;
+export const studyCounts=Object.freeze([5,10,20,30,50,75,100]);
 export const campaignActions=['futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresRunSkip','futuresRunDelete'];
 const DAY=86400000,MAX_RUNS=50;
 const check=(ok,msg)=>{if(!ok)throw Error(msg)};
@@ -19,7 +20,7 @@ export function campaignPlan(body,now=Date.now()){
  const tickSettings=normalizeTickSettings(body.tickSettings);
  check(Number.isInteger(capital)&&capital>=250&&capital<=100000,'Choose whole-dollar simulated starting equity from $250 to $100,000.');
  check(['MES','MNQ','MYM','M2K'].includes(product),'Unsupported contract.');
- check([5,10,20,30].includes(count),'Select 5, 10, 20 or 30 sessions.');
+ check(studyCounts.includes(count),'Select 5, 10, 20, 30, 50, 75 or 100 sessions.');
  const last=typeof endDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(endDate)?Date.parse(endDate+'T00:00:00Z'):NaN;
  check(Number.isFinite(last)&&dayStamp(last)===endDate&&last>=now-366*DAY&&last<now,'Choose an end date within the past year.');
  let dates=[];for(let t=last;dates.length<count;t-=DAY){const d=new Date(t).getUTCDay();if(d!==0&&d!==6)dates.push(dayStamp(t))}
