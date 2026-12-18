@@ -30,18 +30,19 @@ const server=http.createServer((req,res)=>{
      const request=JSON.parse(req.postData()||'{}'),action=request.action;actions.push(action);
      if(!['status','decisions','labReplay','labForward','futuresStatus','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresRunSkip'].includes(action))return route.fulfill({status:403,headers,json:{error:'Test disallows trading actions'}});
      const now=Date.now();
+     const mockRoute={kind:'pullback',strategy:'vwapBounce',efficiency:.35,volatilityRatio:1.1,direction:1};
      let body=action==='status'?{deskVersion:71,strategyVersion:1,recoveryVersion:1,monitorVersion:1,guardVersion:1,fractionalVersion:1,enabled:true,accountIdStatus:'matched',paperAccountId:'12345678-1234-1234-1234-123456789abc',accountAsOf:now,monitor:{at:now},market:{open:true,at:now,next:now+3600000},risk:{dailyBuyMax:250,dailyLossMax:25},riskUsed:0,lossUsed:0,equity:100000.49,cash:100000.49,power:200000.98,day:.46,positions:[],orders:[],journalRealized:{count:0,pnl:0}}:action==='decisions'?{start:'2026-12-17',end:'2026-12-18',summary:{n:0},groups:[],rows:[],page:0}:{warning:'No fixture results',labels:['Start'],books:[],gaps:0,updated:now};
-     if(action==='futuresStatus')body={futuresVersion:1,comparisonVersion:1,campaignVersion:1,strategyRevision:5,configured:true,estimatedReserved:0,downloads:0,limits:{maxDownloadsPerDay:250,maxEstimatedPerDay:.50,maxEstimatedPerRun:.10}};
+     if(action==='futuresStatus')body={futuresVersion:1,comparisonVersion:1,campaignVersion:1,strategyRevision:6,configured:true,estimatedReserved:0,downloads:0,limits:{maxDownloadsPerDay:250,maxEstimatedPerDay:.50,maxEstimatedPerRun:.10}};
      if(action==='futuresQuote'){assert.equal(request.tickSettings.fixedStop,12);assert.equal(request.tickSettings.fixedTarget,24);studyQuote=false;quotedSpec={product:request.product,start:request.start,end:request.end};body={futuresVersion:1,comparisonVersion:1,quote:{id:'mock-quote',spec:quotedSpec,tickSettings:request.tickSettings,cost:.02,expires:now+120000},estimatedReserved:0,downloads:0}}
      if(action==='futuresReplay'&&!studyQuote){assert.equal(request.confirm,true);assert.equal(request.id,'mock-quote');body={futuresVersion:1,comparisonVersion:1,spec:quotedSpec,estimate:.02,estimatedReserved:.02,downloads:1,missingEdges:0,result:{source:'databento',product:quotedSpec.product,instrumentId:12,capital:500,netPnl:10,endingEquity:510,maxDrawdown:5,trades:[{side:'long',reason:'target',pnl:10,entryTime:quotedSpec.start,exitBar:quotedSpec.end,entryPrice:7000,exitPrice:7002,maxAdverseDollars:5}],equity:[{value:500},{value:495},{value:510}],fees:2,winRate:1,syntheticMinutes:0,baselinePnl:0}}}
-     if(action==='futuresReplay'&&!studyQuote){body.comparison={comparisonVersion:1,portfolios:['sma','ema','vwap','vwapBounce','vwapBounceRelaxed','crt','momentum','adaptive'].map((id,i)=>({...body.result,id,name:id.toUpperCase(),description:'Mock rule',netPnl:10-i,endingEquity:510-i}))}}
-     const stats=(pnl=0,done=false)=>({start:500,end:500+pnl,netPnl:pnl,maxDrawdown:done?5:0,trades:done?1:0,winRate:done?1:null,profitFactor:null,noLosses:done,expectancy:done?pnl:null,maxConsecutiveLosses:0,returnPct:pnl/5,fees:done?2:0,daily:done?[{date:'2026-12-08',phase:'research',pnl,end:500+pnl,drawdown:5,trades:1}]:[]});
-     if(action==='futuresRunCreate'){assert.equal(request.tickSettings.fixedStop,12);study={id:'mock-study-'+(studies.size+1),product:request.product,capital:request.capital,tickSettings:request.tickSettings,count:5,endDate:request.endDate,modelRevision:'v75-model1-r5',editable:true,next:0,sessions:['08','09','10','11','14'].map((d,i)=>({date:'2026-12-'+d,start:'2026-12-'+d+'T14:30:00.000Z',end:'2026-12-'+d+'T16:30:00.000Z',phase:i<3?'research':'validation',state:'pending'})),portfolios:['sma','ema','vwap','vwapBounce','vwapBounceRelaxed','crt','momentum','adaptive'].map(id=>({id,name:id,overall:stats(),research:stats(),validation:stats()}))};studies.set(study.id,study);body={campaignVersion:1,run:study}}
-     if(action==='futuresRuns')body={campaignVersion:1,maxSavedStudies:50,runs:[...studies.values()].map(r=>({id:r.id,product:r.product,count:r.count,endDate:r.endDate,capital:r.capital,tickSettings:r.tickSettings,modelRevision:r.modelRevision,completed:r.next,excluded:0}))};
+     if(action==='futuresReplay'&&!studyQuote){body.comparison={comparisonVersion:1,portfolios:['sma','ema','vwap','vwapBounce','vwapBounceRelaxed','crt','momentum','adaptive','regime','regimeReserve'].map((id,i)=>({...body.result,id,name:id.toUpperCase(),description:'Mock rule',netPnl:10-i,endingEquity:510-i,...(id.startsWith('regime')?{trades:body.result.trades.map(t=>({...t,route:mockRoute}))}:{}),...(id==='regimeReserve'?{workingCapital:500,protectedReserve:10-i}:{})}))}}
+     const stats=(pnl=0,done=false,id='')=>({start:500,end:500+pnl,netPnl:pnl,maxDrawdown:done?5:0,trades:done?1:0,winRate:done?1:null,profitFactor:null,noLosses:done,expectancy:done?pnl:null,maxConsecutiveLosses:0,returnPct:pnl/5,fees:done?2:0,daily:done?[{date:'2026-12-08',phase:'research',pnl,end:500+pnl,drawdown:5,trades:1,...(id.startsWith('regime')?{routes:[{entryTime:'2026-12-08T17:31:00Z',side:'long',reason:'target',pnl,route:mockRoute}]}:{}),...(id==='regimeReserve'?{workingCapital:500,protectedReserve:pnl,reserveTransfer:pnl}:{})}]:[],...(id==='regimeReserve'?{workingCapital:500,protectedReserve:pnl,startingReserve:0}:{})});
+     if(action==='futuresRunCreate'){assert.equal(request.tickSettings.fixedStop,12);study={id:'mock-study-'+(studies.size+1),product:request.product,capital:request.capital,window:request.window,tickSettings:request.tickSettings,count:5,endDate:request.endDate,modelRevision:'v76-model1-r6',editable:true,next:0,sessions:['08','09','10','11','14'].map((d,i)=>({date:'2026-12-'+d,start:'2026-12-'+d+'T'+(request.window==='midday'?'17:00':'14:30')+':00.000Z',end:'2026-12-'+d+'T'+(request.window==='midday'?'19:00':'16:30')+':00.000Z',phase:i<3?'research':'validation',state:'pending'})),portfolios:['sma','ema','vwap','vwapBounce','vwapBounceRelaxed','crt','momentum','adaptive','regime','regimeReserve'].map(id=>({id,name:id,overall:stats(0,false,id),research:stats(0,false,id),validation:stats(0,false,id)}))};studies.set(study.id,study);body={campaignVersion:1,run:study}}
+     if(action==='futuresRuns')body={campaignVersion:1,maxSavedStudies:50,runs:[...studies.values()].map(r=>({id:r.id,product:r.product,count:r.count,endDate:r.endDate,window:r.window,capital:r.capital,tickSettings:r.tickSettings,modelRevision:r.modelRevision,completed:r.next,excluded:0}))};
      if(action==='futuresRunGet'){study=studies.get(request.runId);body={campaignVersion:1,run:study}}
      if(action==='futuresRunsExport')body={campaignVersion:1,exportVersion:1,exportedAt:new Date(now).toISOString(),studyCount:studies.size,studies:[...studies.values()]};
      if(action==='futuresRunQuote'){studyQuote=true;study=studies.get(request.runId);pairedStudy=request.pairedRunId?studies.get(request.pairedRunId):null;const d=study.sessions[study.next];body={campaignVersion:1,quote:{id:'study-quote',tickSettings:study.tickSettings,campaign:{runId:study.id,date:d.date},...(pairedStudy?{paired:{runId:pairedStudy.id,date:d.date},pairedTickSettings:pairedStudy.tickSettings}:{}),spec:{product:study.product,start:d.start,end:d.end},cost:.02,expires:now+120000},estimatedReserved:.02,downloads:1}}
-     if(action==='futuresReplay'&&studyQuote){assert.equal(request.id,'study-quote');assert.equal(request.confirm,true);for(const r of [study,pairedStudy].filter(Boolean)){r.sessions[0].state='done';r.next=1;r.portfolios.forEach(p=>{p.overall=stats(10,true);p.research=stats(10,true)})}body={campaignVersion:1,run:study,...(pairedStudy?{pairedRun:pairedStudy}:{}),estimatedReserved:.04,downloads:2};studyQuote=false}
+     if(action==='futuresReplay'&&studyQuote){assert.equal(request.id,'study-quote');assert.equal(request.confirm,true);for(const r of [study,pairedStudy].filter(Boolean)){r.sessions[0].state='done';r.next=1;r.portfolios.forEach(p=>{p.overall=stats(10,true,p.id);p.research=stats(10,true,p.id);if(p.id==='regimeReserve')p.validation={...p.validation,start:510,end:510,workingCapital:500,protectedReserve:10,startingReserve:10}})}body={campaignVersion:1,run:study,...(pairedStudy?{pairedRun:pairedStudy}:{}),estimatedReserved:.04,downloads:2};studyQuote=false}
      if(action==='status'&&fixture!=='idle'){
       const position={symbol:'NVDA',side:'long',qty:.25,entry:100,last:100.4,pnl:.1};
       if(fixture==='active')Object.assign(body,{auto:{symbol:'NVDA',budget:25,until:now+1800000,holdUntil:now+1800000},positions:[position],protection:{bought:true,stop:'new',floor:99,entry:100,high:100.4,stamp:now,dip:{worst:.05,drawdown:.1}},monitor:{at:now,protection:{stop:'new',floor:99}}});
@@ -59,9 +60,9 @@ const server=http.createServer((req,res)=>{
    await desk.locator('#pass').fill('mock-desk-passcode-for-browser-smoke-test-only');
    await desk.locator('#unlock').click();
    await desk.locator('#balance').waitFor({state:'visible'});
-   assert.match(await desk.locator('#deskBuild').textContent(),/UI v75\.8.*Engine v71/);
+   assert.match(await desk.locator('#deskBuild').textContent(),/UI v76.*Engine v71/);
    assert.equal(await desk.locator('#deskBuild').isVisible(),false);
-   assert.equal(await page.locator('#appVersion').innerText(),'v75.8');
+   assert.equal(await page.locator('#appVersion').innerText(),'v76');
    assert.equal(await desk.locator('#demoBanner').isVisible(),false);
    await page.locator('[data-page="journal"]').click();
    await desk.locator('#historyModal').waitFor({state:'visible'});
@@ -137,7 +138,8 @@ const server=http.createServer((req,res)=>{
    acceptDialog=false;await desk.locator('#futuresDownload').click();assert.equal(actions.includes('futuresReplay'),false);
    acceptDialog=true;await desk.locator('#futuresDownload').click();await desk.locator('#futuresResults').waitFor({state:'visible'});
    assert.match(await desk.locator('#futuresNet').innerText(),/10\.00/);
-   assert.equal(await desk.locator('#futuresRanking button').count(),8);
+   assert.equal(await desk.locator('#futuresRanking button').count(),10);
+   await desk.locator('[data-strategy="regimeReserve"]').click();await desk.locator('#futuresReserve').filter({hasText:'Protected reserve'}).waitFor();
    assert.equal(await desk.locator('[data-strategy="vwapBounce"]').count(),1);
    await desk.locator('[data-strategy="ema"]').click();assert.match(await desk.locator('#futuresNet').innerText(),/9\.00/);
    assert.match(await desk.locator('#futuresStartCT').textContent(),/8:30 AM/);
@@ -145,8 +147,10 @@ const server=http.createServer((req,res)=>{
    assert.equal(actions.filter(a=>a==='futuresReplay').length,1);
    await page.screenshot({path:'test-screenshots/futures-'+viewport.width+'.png'});
    await desk.locator('#futuresCampaignTab').click();
+   await desk.locator('#campaignWindow').selectOption('midday');
    await desk.locator('#campaignCreate').click();
    await desk.locator('#campaignRun').waitFor({state:'visible'});
+   assert.match(await desk.locator('#campaignTitle').textContent(),/Midday/);
    await desk.locator('#campaignListNote').filter({hasText:'1 / 50 saved studies'}).waitFor();
    assert.equal(actions.filter(a=>a==='futuresReplay').length,1);
    await page.locator('[data-page="settings"]').click();await desk.locator('#settingsPage').waitFor({state:'visible'});
@@ -157,6 +161,7 @@ const server=http.createServer((req,res)=>{
    await desk.locator('#campaignEstimate').click();
    await desk.locator('#campaignApproval').waitFor({state:'visible'});
    assert.match(await desk.locator('#campaignQuoteText').innerText(),/one download for both/);
+   assert.match(await desk.locator('#campaignQuoteText').innerText(),/Midday/);
    acceptDialog=false;await desk.locator('#campaignDownload').click();
    assert.equal(actions.filter(a=>a==='futuresReplay').length,1);
    acceptDialog=true;await desk.locator('#campaignDownload').click();
@@ -164,7 +169,13 @@ const server=http.createServer((req,res)=>{
    assert.match(await desk.locator('#campaignBudget').textContent(),/2 \/ 250 downloads/);
    assert.equal(actions.filter(a=>a==='futuresReplay').length,2);
    assert.match(await desk.locator('#campaignNet').innerText(),/10\.00/);
+   await desk.locator('[data-campaign-strategy="regimeReserve"]').click();
+   assert.match(await desk.locator('#campaignProtected').textContent(),/10\.00/);
+   assert.match(await desk.locator('#campaignWorking').textContent(),/500\.00/);
+   await desk.locator('#campaignRoutes summary').click();
+   assert.match(await desk.locator('#campaignRouteLog').textContent(),/Strict VWAP bounce/);
    await desk.locator('#campaignValidation').click();
+   assert.match(await desk.locator('#campaignProtected').textContent(),/10\.00/);
    assert.match(await desk.locator('#campaignDaily').textContent(),/No completed/);
    await desk.locator('#campaignOverall').click();
    await desk.locator('#campaignOpen').click();
@@ -173,12 +184,12 @@ const server=http.createServer((req,res)=>{
    await page.screenshot({path:'test-screenshots/campaign-'+viewport.width+'.png'});
    const exported=page.waitForEvent('download');await desk.locator('#campaignExport').click();
    const download=await exported,report=JSON.parse(fs.readFileSync(await download.path(),'utf8'));
-   assert.equal(report.study.id,'mock-study-2');assert.equal(report.study.tickSettings.atrMin,8);
+   assert.equal(report.study.id,'mock-study-2');assert.equal(report.study.tickSettings.atrMin,8);assert.equal(report.study.window,'midday');assert.equal(report.study.portfolios.find(p=>p.id==='regimeReserve').overall.protectedReserve,10);
    await desk.locator('#campaignSaved').selectOption('mock-study-1');await desk.locator('#campaignOpen').click();
    await desk.locator('#campaignTickSnapshot').filter({hasText:'ATR 12–32 ticks'}).waitFor();
    assert.match(await desk.locator('#campaignProgress').innerText(),/1 completed/);assert.equal(actions.filter(a=>a==='futuresReplay').length,2);
    // Simulate a legacy report lacking a tick snapshot. It must not be relabeled as Preset A.
-   const legacy=structuredClone(studies.get('mock-study-2'));legacy.id='mock-legacy';legacy.modelRevision='v75-model1-r4';legacy.editable=false;delete legacy.tickSettings;
+   const legacy=structuredClone(studies.get('mock-study-2'));legacy.id='mock-legacy';legacy.modelRevision='v75-model1-r4';legacy.editable=false;delete legacy.tickSettings;delete legacy.window;legacy.portfolios=legacy.portfolios.filter(p=>!p.id.startsWith('regime'));legacy.sessions=legacy.sessions.map(s=>({...s,start:s.date+'T14:30:00.000Z',end:s.date+'T16:30:00.000Z'}));
    studies.set(legacy.id,legacy);
    await desk.locator('#campaignRefresh').click();await desk.locator('#campaignSaved option[value="mock-legacy"]').waitFor({state:'attached'});
    await desk.locator('#campaignListNote').filter({hasText:'3 / 50 saved studies'}).waitFor();
