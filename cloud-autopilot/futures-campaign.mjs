@@ -20,6 +20,10 @@ export const revision8CampaignStrategies=Object.freeze([...strategies,
 ]);
 export const campaignStrategies=Object.freeze([...revision8CampaignStrategies,Object.freeze({id:limitStrategyId,name:'Strict VWAP · limit entry'})]);
 export const limitExperiment=Object.freeze({id:limitStrategyId,benchmark:'noTrade',product:'MES',window:'midday',count:100,endDate:'2026-06-12',capital:1000,tickSettings:defaultTickSettings,minValidationTrades:20,sePenalty:2,offsetTicks:1,tradeThroughTicks:1,expiryMinutes:1,costLevels:Object.freeze([4.5,6.5,8.5])});
+export const forwardStudyVersion=1;
+export const forwardOpenPolicy=Object.freeze({id:'expectancyConservative',candidates:Object.freeze(['vwapBounce','adaptive']),...expectancyPolicies.expectancyConservative,product:'MES',window:'open',capital:1000,count:100,tickSettings:defaultTickSettings,minValidationTrades:20,minimumDataAgeHours:24,fixedEvaluation:Object.freeze({ids:Object.freeze(['vwapBounce','adaptive']),phase:'overall',basis:'carried',benchmark:'noTrade',minCompletedSessions:90,minTrades:20,sePenalty:2.5}),selectorEvaluation:Object.freeze({primary:false,phase:'validation',expected:'inconclusive'})});
+export const forwardOpenStrategies=Object.freeze([campaignStrategies.find(x=>x.id==='vwapBounce'),campaignStrategies.find(x=>x.id==='adaptive'),Object.freeze({id:'expectancyConservative',name:'Open selector · 2 SE'}),campaignStrategies.find(x=>x.id==='noTrade')]);
+export const isForwardOpen=r=>r?.mode==='forwardOpen'&&r.forwardStudyVersion===forwardStudyVersion;
 export const resetStrategies=Object.freeze(campaignStrategies.filter(x=>!isReserveStrategy(x.id)));
 const policyId=id=>id==='expectancyReserve'?'expectancy':id;
 
@@ -36,7 +40,25 @@ export function sweepReserve(working,protectedReserve,target){
  const transfer=Math.max(0,working-target);
  return {workingCapital:working-transfer,protectedReserve:protectedReserve+transfer,transfer};
 }
+export function forwardOpenPlan(now=Date.now()){
+ const p=forwardOpenPolicy,parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now).map(x=>[x.type,x.value]));
+ const today=Date.parse(parts.year+'-'+parts.month+'-'+parts.day+'T00:00:00Z'),dates=[];
+ for(let t=today+DAY;dates.length<p.count;t+=DAY){const d=new Date(t).getUTCDay();if(d!==0&&d!==6)dates.push(dayStamp(t))}
+ const split=Math.floor(p.count*.7);
+ const sessions=dates.map((date,i)=>{
+  const offset=12-Number(dateFormat.format(new Date(date+'T12:00:00Z'))),t=Date.parse(date+'T00:00:00Z');
+  const start=new Date(t+(510+60*offset)*60000).toISOString(),end=new Date(t+(630+60*offset)*60000).toISOString();
+  check(Date.parse(start)>now,'Forward registration must precede every session.');
+  return {date,start,end,phase:i<split?'research':'validation',state:'pending'};
+ });
+ return {mode:'forwardOpen',forwardStudyVersion,registeredAt:now,registeredPolicy:p,product:p.product,count:p.count,endDate:dates.at(-1),capital:p.capital,window:p.window,tickSettings:p.tickSettings,split,sessions};
+}
 export function campaignPlan(body,now=Date.now()){
+ if(body.mode==='forwardOpen'){
+  check(['product','endDate','count','capital','window','tickSettings','registeredPolicy','policy','fixedEvaluation','selectorEvaluation'].every(k=>body[k]===undefined),'Forward study settings are fixed by the server.');
+  return forwardOpenPlan(now);
+ }
+ check(body.mode===undefined||body.mode==='historical','Unknown study mode.');
  const {product,endDate,count,capital=500,window='open'}=body;
  check(typeof window==='string'&&Object.hasOwn(studyWindows,window),'Choose a supported Central trading window.');
  const tickSettings=normalizeTickSettings(body.tickSettings);
@@ -66,7 +88,7 @@ export async function loadRun(storage,id){
 }
 export async function saveRun(storage,r){await storage.put(key(r.id),r)}
 export function nextSession(r){return r.sessions.findIndex(s=>!['done','excluded'].includes(s.state))}
-export function runLabel(r){return {id:r.id,product:r.product,count:r.count,endDate:r.endDate,window:r.window??'open',capital:r.capital??500,tickSettings:settingsFor(r),modelRevision:r.modelRevision,created:r.created,completed:r.sessions.filter(s=>s.state==='done').length,excluded:r.sessions.filter(s=>s.state==='excluded').length}}
+export function runLabel(r){return {...(isForwardOpen(r)?{mode:r.mode,forwardStudyVersion}:{}),id:r.id,product:r.product,count:r.count,endDate:r.endDate,window:r.window??'open',capital:r.capital??500,tickSettings:settingsFor(r),modelRevision:r.modelRevision,created:r.created,completed:r.sessions.filter(s=>s.state==='done').length,excluded:r.sessions.filter(s=>s.state==='excluded').length}}
 export async function campaignManage(storage,body){
  if(body.action==='futuresRuns'||body.action==='futuresRunsExport'){
   const ids=await storage.get(indexKey)||[],runs=[],bulk=body.action==='futuresRunsExport';
@@ -77,7 +99,7 @@ export async function campaignManage(storage,body){
   return {campaignVersion,maxSavedStudies:MAX_RUNS,runs};
  }
  if(body.action==='futuresRunCreate'){
-  const oldIds=await storage.get(indexKey)||[],ids=[];for(const id of oldIds)if(await storage.get(key(id)))ids.push(id);
+  const oldIds=await storage.get(indexKey)||[],ids=[];for(const id of oldIds){const existing=await storage.get(key(id));if(existing){ids.push(id);check(body.mode!=='forwardOpen'||!isForwardOpen(existing)||nextSession(existing)<0,'An unfinished US-open forward study already exists. Continue it from Saved studies.')}}
   check(ids.length<MAX_RUNS,'Saved run limit reached ('+MAX_RUNS+'). Existing runs are retained.');
   const plan=campaignPlan(body),r={...plan,id:crypto.randomUUID(),modelRevision,created:Date.now()};
   // Write index first so a storage failure never silently evicts prior results.
@@ -96,6 +118,7 @@ export async function campaignManage(storage,body){
  if(body.action==='futuresRunSkip'){
   check(body.confirm===true&&body.date===s.date&&['pending','failed','reserved'].includes(s.state),'Explicitly confirm exclusion of the next planned session.');
   // Exclusions are visible; no replacement dates or post-result exclusions.
+  if(isForwardOpen(r)){check(Date.now()>=Date.parse(s.end)+DAY,'Wait until the forward session is at least 24 hours old.');s.excludedAt=Date.now();}
   s.state='excluded';s.reason='Operator marked unavailable; may have incurred data cost.';await saveRun(storage,r);return {campaignVersion,run:reportRun(r)};
  }
  throw Error('Unknown campaign action.');
@@ -123,7 +146,7 @@ function metrics(days,id,start,startingReserve=0){
  return {start,end:equity,netPnl:equity-start,returnPct:start>0?100*(equity-start)/start:null,maxDrawdown:dd,trades:n,winRate:n?wins/n:null,profitFactor:negative?positive/negative:null,noLosses:negative===0&&positive>0,expectancy:n?(positive-negative)/n:null,maxConsecutiveLosses:maxStreak,fees,daily,diagnostics,averageWin:wins?positive/wins:null,averageLoss:losses?-negative/losses:null,exitReasons:excursionCount?exitReasons:null,excursions:excursionCount?{count:excursionCount,averageMfe:mfeSum/excursionCount,averageMae:maeSum/excursionCount,maxMfe,maxMae}:null,capitalBlockedSessions,capitalBlockedAtEnd:id!=='noTrade'&&(isReserve?workingCapital:equity)<251,...(isReserve?{workingCapital,protectedReserve,startingReserve}: {})};
 }
 export function reportRun(r){
- const list=r.modelRevision==='v75-model1-r1'?legacyStrategies:r.modelRevision==='v75-model1-r2'?revision2Strategies:['v75-model1-r3','v75-model1-r4','v75-model1-r5'].includes(r.modelRevision)?revision5Strategies:r.modelRevision==='v76-model1-r6'?revision6Strategies:r.modelRevision==='v76-model1-r7'?strategies:r.modelRevision==='v76-model1-r8'?revision8CampaignStrategies:r.modelRevision===modelRevision?campaignStrategies:null;
+ const list=isForwardOpen(r)?forwardOpenStrategies:r.modelRevision==='v75-model1-r1'?legacyStrategies:r.modelRevision==='v75-model1-r2'?revision2Strategies:['v75-model1-r3','v75-model1-r4','v75-model1-r5'].includes(r.modelRevision)?revision5Strategies:r.modelRevision==='v76-model1-r6'?revision6Strategies:r.modelRevision==='v76-model1-r7'?strategies:r.modelRevision==='v76-model1-r8'?revision8CampaignStrategies:r.modelRevision===modelRevision?campaignStrategies:null;
  check(list,'Unknown saved strategy revision.');
  const portfolios=list.map(meta=>{
   const research=metrics(r.sessions.filter(s=>s.phase==='research'),meta.id,r.capital??500);
@@ -132,16 +155,22 @@ export function reportRun(r){
  });
  const {sessions,...rest}=r;
  const dailyReset=[modelRevision,'v76-model1-r8'].includes(r.modelRevision)?list.filter(x=>!isReserveStrategy(x.id)).map(meta=>({id:meta.id,name:meta.id==='adaptive'?'SMA + ATR stops':meta.name,overall:resetMetrics(sessions,meta.id),research:resetMetrics(sessions.filter(s=>s.phase==='research'),meta.id),validation:resetMetrics(sessions.filter(s=>s.phase==='validation'),meta.id)})):undefined;
- return {...rest,window:r.window??'open',capital:r.capital??500,tickSettings:settingsFor(r),editable:r.modelRevision===modelRevision,sessions:sessions.map(({results,shadow,...s})=>s),portfolios,...(dailyReset?{dailyReset,expectancyPolicies}:{}),...(r.modelRevision===modelRevision?{limitExperiment:limitExperimentReport(r,portfolios,dailyReset)}:{}),next:nextSession(r)};
+ return {...rest,window:r.window??'open',capital:r.capital??500,tickSettings:settingsFor(r),editable:r.modelRevision===modelRevision,sessions:sessions.map(({results,shadow,...s})=>s),portfolios,...(dailyReset?{dailyReset,expectancyPolicies:isForwardOpen(r)?{expectancyConservative:expectancyPolicies.expectancyConservative}:expectancyPolicies}:{}),...(isForwardOpen(r)?{forwardOpen:forwardOpenReport(r,portfolios)}:r.modelRevision===modelRevision?{limitExperiment:limitExperimentReport(r,portfolios,dailyReset)}:{}),next:nextSession(r)};
 }
 // The registered decision uses the carried-balance portfolio, not the best
 // observed result. Cost stress is a same-fills arithmetic sensitivity, not a
 // re-simulation with a changed risk gate or an optimized transaction cost.
-export function evaluateLimitValidation(rows,minTrades=limitExperiment.minValidationTrades){
+function evaluateDailyRows(rows,minTrades,sePenalty,minSessions=2){
  const n=rows.length,trades=rows.reduce((a,x)=>a+x.trades,0),netPnl=rows.reduce((a,x)=>a+x.pnl,0),mean=n?netPnl/n:null;
- const se=n>1?Math.sqrt(rows.reduce((a,x)=>a+(x.pnl-mean)**2,0)/(n-1)/n):null,score=se===null?null:mean-limitExperiment.sePenalty*se;
- const outcome=trades<minTrades||score===null?'inconclusive':netPnl>0&&score>0?'passed':'failed';
+ const se=n>1?Math.sqrt(rows.reduce((a,x)=>a+(x.pnl-mean)**2,0)/(n-1)/n):null,score=se===null?null:mean-sePenalty*se;
+ const outcome=n<minSessions||trades<minTrades||score===null?'inconclusive':netPnl>0&&score>0?'passed':'failed';
  return {sessions:n,trades,netPnl,mean,se,score,outcome};
+}
+export function evaluateLimitValidation(rows,minTrades=limitExperiment.minValidationTrades){
+ return evaluateDailyRows(rows,minTrades,limitExperiment.sePenalty);
+}
+export function evaluateForwardFixed(rows,rule=forwardOpenPolicy.fixedEvaluation){
+ return evaluateDailyRows(rows,rule.minTrades,rule.sePenalty,rule.minCompletedSessions);
 }
 function limitExperimentReport(r,portfolios,dailyReset){
  const preset=settingsFor(r);
@@ -172,6 +201,42 @@ function resetMetrics(days,id){
  }
  return {netPnl:pnl,sessions:daily.length,trades,wins,winRate:trades?wins/trades:null,profitFactor:losses?gains/losses:null,noLosses:gains>0&&losses===0,expectancy:trades?pnl/trades:null,meanSessionPnl:daily.length?pnl/daily.length:null,maxSessionDrawdown:drawdown,winningDays,tradingDays,fees,daily};
 }
+// Prospective policy is locked before the first session. Only results actually
+// completed (server timestamp) before today's open count, even when the operator
+// catches up late. No current-session bars, retroactive date choice or cross-study history.
+export function selectForwardOpen(sessions,index,p=forwardOpenPolicy){
+ const cutoff=Date.parse(sessions[index].start);
+ const history=sessions.slice(0,index).filter(s=>s.state==='done'&&Number.isFinite(s.completedAt)&&s.completedAt<=cutoff).slice(-p.lookback);
+ const n=history.length;
+ const evidence=p.candidates.map(id=>{
+  const rows=history.map(s=>{const x=s.shadow?.find(v=>v.id===id);check(x,'Missing prior forward daily reset result.');return x});
+  const {outcome,...v}=evaluateDailyRows(rows,p.minTrades,p.sePenalty);
+  return {strategy:id,...v,eligible:n>=p.minSessions&&v.trades>=p.minTrades&&v.score!==null&&v.score>0};
+ });
+ const eligible=evidence.filter(c=>c.eligible).sort((a,b)=>b.score-a.score);
+ const shared={priorSessions:n,eligible:eligible.length,evidence,asOf:new Date(cutoff).toISOString(),historyDates:history.map(s=>s.date)};
+ if(!eligible.length)return {...shared,strategy:null,reason:n<p.minSessions?'warmup':'no positive evidence'};
+ return {...shared,...eligible[0],eligible:eligible.length,reason:'selected'};
+}
+function forwardOpenReport(r,portfolios){
+ const p=r.registeredPolicy;
+ check(p&&p.fixedEvaluation&&p.selectorEvaluation,'Missing registered forward evaluation policy.');
+ const x=portfolios.find(x=>x.id===p.id).validation;
+ const {outcome,...assessment}=evaluateDailyRows(x.daily,p.minValidationTrades,p.sePenalty);
+ const completed=nextSession(r)<0;
+ const decisions=r.sessions.filter(s=>s.state==='done').map(s=>s.walkForward[p.id]);
+ // BOTH fixed rules are independently judged on every completed prospective
+ // session; the research/validation boundary remains a descriptive view.
+ const fixedAssessments=p.fixedEvaluation.ids.map(id=>{
+  const x=portfolios.find(q=>q.id===id).overall;
+  const {outcome,...assessment}=evaluateForwardFixed(x.daily,p.fixedEvaluation);
+  return {id,status:completed?outcome:'pending',assessment};
+ });
+ const benchmarkPnl=portfolios.find(x=>x.id===p.fixedEvaluation.benchmark).overall.netPnl;
+ return {policy:p,status:!completed?'pending':outcome,complete:completed,assessment,fixedAssessments,benchmarkPnl,
+  selected:decisions.filter(d=>d.strategy).length,warmup:decisions.filter(d=>d.reason==='warmup').length,abstained:decisions.filter(d=>d.reason==='no positive evidence').length,
+  excluded:r.sessions.filter(s=>s.state==='excluded').length};
+}
 // Freeze today's choice using only completed preceding sessions in THIS study.
 // Rank the original eight benchmarks by mean daily NET P&L minus the fixed
 // policy's SE penalty; require its history and trade minimums and positive score.
@@ -190,19 +255,21 @@ export function selectExpectancy(sessions,index,id='expectancy'){
  if(!candidates.length)return {strategy:null,reason:'no positive evidence',priorSessions:n,eligible:0};
  return {...candidates[0],reason:'selected',priorSessions:n,eligible:candidates.length};
 }
-export function completeSession(r,i,input,estimate,missingEdges){
+export function completeSession(r,i,input,estimate,missingEdges,now=Date.now()){
  check(r.modelRevision===modelRevision&&i===nextSession(r)&&r.sessions[i].state==='reserved','Saved run/session changed.');
  // Decide before observing any current-session replay or price.
- const walkForward=Object.fromEntries(Object.keys(expectancyPolicies).map(id=>[id,selectExpectancy(r.sessions,i,id)]));
+ const forward=isForwardOpen(r);
+ if(forward)check(!!r.registeredPolicy?.fixedEvaluation&&r.registeredAt<Date.parse(r.sessions[i].start)&&now>=Date.parse(r.sessions[i].end)+DAY,'Forward session not eligible yet.');
+ const walkForward=forward?{expectancyConservative:selectForwardOpen(r.sessions,i,r.registeredPolicy)}:Object.fromEntries(Object.keys(expectancyPolicies).map(id=>[id,selectExpectancy(r.sessions,i,id)]));
  // Validate the same input even when all portfolios have exhausted their balances.
  const resetCapital=r.capital??500;
- const baseline=compareFutures(input,resetCapital,r.tickSettings);
+ const baseline=forward?{portfolios:forwardOpenPolicy.candidates.map(strategyId=>({...futuresReplay(input,{strategyId,capital:resetCapital,tickSettings:r.tickSettings}),id:strategyId}))}:compareFutures(input,resetCapital,r.tickSettings);
  const previous=r.sessions.slice(0,i).findLast(s=>s.state==='done');
- const limitReset=futuresReplay(input,{strategyId:limitStrategyId,capital:resetCapital,tickSettings:r.tickSettings});
+ const limitReset=forward?null:futuresReplay(input,{strategyId:limitStrategyId,capital:resetCapital,tickSettings:r.tickSettings});
  const resetReplay=id=>id===limitStrategyId?limitReset:baseline.portfolios.find(x=>x.id===id);
  const decisionFor=id=>isExpectancyStrategy(id)?walkForward[policyId(id)]:null;
  const strategyFor=id=>id==='noTrade'?null:isExpectancyStrategy(id)?decisionFor(id).strategy:id;
- const shadow=resetStrategies.map(meta=>shadowSummary(meta.id,resetReplay(strategyFor(meta.id))));
+ const shadow=(forward?forwardOpenStrategies:resetStrategies).map(meta=>shadowSummary(meta.id,resetReplay(strategyFor(meta.id))));
  // Equivalent choices with identical working cash share the same deterministic replay.
  // This uses the already-downloaded bars; no provider or quote changes.
  const replays=new Map();
@@ -213,7 +280,7 @@ export function completeSession(r,i,input,estimate,missingEdges){
   if(!replays.has(key))replays.set(key,futuresReplay(input,{strategyId,capital,tickSettings:r.tickSettings}));
   return replays.get(key);
  }
- const results=campaignStrategies.map(meta=>{
+ const results=(forward?forwardOpenStrategies:campaignStrategies).map(meta=>{
   const last=previous?.results.find(x=>x.id===meta.id);
   if(previous)check(last,'Missing preceding portfolio result.');
   const capital=last?.end??resetCapital,isReserve=isReserveStrategy(meta.id),isSelector=isSelectorStrategy(meta.id);
@@ -228,7 +295,7 @@ export function completeSession(r,i,input,estimate,missingEdges){
    ...(isSelector?{routes:trades.map(t=>({entryTime:t.entryTime,side:t.side,reason:t.reason,pnl:t.pnl,route:decision?{kind:'expectancy',policy:policyId(meta.id),strategy:decision.strategy,priorSessions:decision.priorSessions,score:decision.score}:t.route}))}: {}),
    ...(isReserve?{workingStart,workingEnd:sweep.workingCapital,reserveStart,reserveEnd:sweep.protectedReserve,reserveTransfer:sweep.transfer}: {})};
  });
- Object.assign(r.sessions[i],{state:'done',results,shadow,walkForward,estimate,missingEdges,syntheticMinutes:baseline.portfolios[0].syntheticMinutes,instrumentId:baseline.portfolios[0].instrumentId});
+ Object.assign(r.sessions[i],{state:'done',...(forward?{completedAt:now}:{}),results,shadow,walkForward,estimate,missingEdges,syntheticMinutes:baseline.portfolios[0].syntheticMinutes,instrumentId:baseline.portfolios[0].instrumentId});
  delete r.sessions[i].reason;
  return r;
 }

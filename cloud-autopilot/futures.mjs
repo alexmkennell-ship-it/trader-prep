@@ -1,7 +1,7 @@
 // Historical-data only. No brokerage API, trading credentials, scheduled downloads or automatic retries.
 import {compareFutures} from './futures-replay.mjs';
 import {strategyRevision,normalizeTickSettings,defaultTickSettings} from './futures-rules.mjs';
-import {campaignVersion,studyCounts,campaignActions,campaignManage,loadRun,saveRun,nextSession,reportRun,completeSession,modelRevision} from './futures-campaign.mjs';
+import {campaignVersion,studyCounts,campaignActions,campaignManage,loadRun,saveRun,nextSession,reportRun,completeSession,modelRevision,forwardStudyVersion,isForwardOpen} from './futures-campaign.mjs';
 import {cacheControl,cacheInfo,configureCache,readCache,storeCache,fingerprint} from './futures-cache.mjs';
 const products=['MES','MNQ','MYM','M2K'],minute=60000;
 export const limits=Object.freeze({maxEstimatedPerRun:.10,maxEstimatedPerDay:1,maxDownloadsPerDay:1000,maxStudySessions:studyCounts.at(-1),maxBatchSessions:30,maxMinutes:360,quoteLifetimeMs:120000});
@@ -9,7 +9,7 @@ class LabError extends Error {}
 function tickConfig(value){try{return normalizeTickSettings(value)}catch(e){throw new LabError(e.message)}}
 const need=(condition,message)=>{if(!condition)throw new LabError(message)};
 const snapshot=(run,index)=>({runId:run.id,index,date:run.sessions[index].date,state:run.sessions[index].state});
-const samePlan=(a,b)=>a.id!==b.id&&a.modelRevision===modelRevision&&b.modelRevision===modelRevision&&a.product===b.product&&a.capital===b.capital&&a.sessions.length===b.sessions.length&&a.sessions.every((x,i)=>['date','start','end','phase','state'].every(k=>x[k]===b.sessions[i][k]));
+const samePlan=(a,b)=>!isForwardOpen(a)&&!isForwardOpen(b)&&a.id!==b.id&&a.modelRevision===modelRevision&&b.modelRevision===modelRevision&&a.product===b.product&&a.capital===b.capital&&a.sessions.length===b.sessions.length&&a.sessions.every((x,i)=>['date','start','end','phase','state'].every(k=>x[k]===b.sessions[i][k]));
 async function pairedRun(storage,primary,id){
  if(id===undefined||id===null||id==='')return null;
  let paired;try{paired=await loadRun(storage,id)}catch(e){throw new LabError(e.message)}
@@ -98,7 +98,7 @@ export async function futuresLab(obj,body){
   const cached=async spec=>{try{return await readCache(storage,cache,spec)}catch(e){throw new LabError(e.message)}};
   const state=await storage.get('futuresBudget')||{};
   if(state.day!==day()){state.day=day();state.estimated=0;state.downloads=0;state.ticket=null}
-  if(body.action==='futuresStatus')return {futuresVersion:1,comparisonVersion:1,strategyRevision,campaignVersion,configured:!!env.DATABENTO_API_KEY,cache:cacheInfo(cache),defaultTickSettings,limits,estimatedReserved:state.estimated,downloads:state.downloads};
+  if(body.action==='futuresStatus')return {futuresVersion:1,comparisonVersion:1,strategyRevision,campaignVersion,forwardStudyVersion,configured:!!env.DATABENTO_API_KEY,cache:cacheInfo(cache),defaultTickSettings,limits,estimatedReserved:state.estimated,downloads:state.downloads};
   if(body.action==='futuresCacheConfigure'){
    need(body.strategyRevision===strategyRevision&&body.confirm===true&&typeof body.enabled==='boolean','Explicitly confirm the current private cache setting.');
    state.ticket=null;await storage.put('futuresBudget',state);
@@ -121,6 +121,7 @@ export async function futuresLab(obj,body){
   if(body.action==='futuresBatchQuote'){
    let run;try{run=await loadRun(storage,body.runId)}catch(e){throw new LabError(e.message)}
    const pair=await pairedRun(storage,run,body.pairedRunId);
+   need(!isForwardOpen(run),'Forward study uses individual completed session approvals, not batches.');
    const first=nextSession(run);
    need(run.modelRevision===modelRevision&&first>=0,'Run complete or from earlier revision.');
    // Quote a chronological prefix, not all 100 sessions in one Worker request.
@@ -219,7 +220,7 @@ export async function futuresLab(obj,body){
    }catch(e){throw new LabError('Data rejected by the campaign replay validator. The download may still be billed.')}
    const cacheStored=await retain();
    for(const r of [completed,pairedCompleted].filter(Boolean)){
-    Object.assign(r.sessions[index],{dataId,dataSource:t.cached?'cache':'download',cacheStored});
+    Object.assign(r.sessions[index],{...(isForwardOpen(r)?{completedAt:Date.now()}:{}),dataId,dataSource:t.cached?'cache':'download',cacheStored});
    }
    await savePair(storage,completed,pairedCompleted);
    run=completed;pair=pairedCompleted;
