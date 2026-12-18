@@ -74,7 +74,7 @@ test('workspace CSS ships with HTML and cannot be mixed with an older service wo
 });
 
 test('V73 version and futures lab controls exist; futures download is explicitly authorized',()=>{
- assert.match(html,/id="appVersion">v75\.8/);
+ assert.match(html,/id="appVersion">v76/);
  assert.match(paper,/id="futuresLabPage" hidden/);
  assert.match(paper,/id="futuresDownload" class="primary" disabled/);
  const run=js.slice(js.indexOf('async function runFuturesReplay'),js.indexOf("$('stockLabTab').onclick"));
@@ -106,10 +106,10 @@ test('daily download limit is reported by backend rather than hardcoded',()=>{
 });
 
 test('VWAP bounce replaces breakout for new runs and legacy studies remain readable',()=>{
- assert.match(js,/const ids=\['sma','ema','vwap','vwapBounce','vwapBounceRelaxed','crt','momentum','adaptive'\]/);
+ assert.match(js,/const revision5CampaignIds=\['sma','ema','vwap','vwapBounce','vwapBounceRelaxed','crt','momentum','adaptive'\]/);
  assert.match(js,/legacyCampaignIds/);
  assert.match(js,/writable=campaignRun\?\.editable===true/);
- assert.match(js,/strategyRevision:5/);
+ assert.match(js,/strategyRevision:6/);
 });
 
 test('batch requires explicit approval and stops after current request; capital and deletion are explicit',()=>{
@@ -138,7 +138,7 @@ test('V75.5 migrates defaults without modifying old studies, supports pairing an
 });
 
 test('legacy reports with no stored tick settings fall back to original preset',()=>{
- assert.match(js,/r\.modelRevision==='v75-model1-r5'\?\(r\.tickSettings\?\?tickDefaults\):\{\.\.\.originalTickDefaults,\.\.\.r\.tickSettings\}/);
+ assert.match(js,/\['v75-model1-r5','v76-model1-r6'\]\.includes\(r\.modelRevision\)\?\(r\.tickSettings\?\?tickDefaults\):\{\.\.\.originalTickDefaults,\.\.\.r\.tickSettings\}/);
  assert.match(js,/campaignRun=r;clearCampaignQuote\(\);rememberCampaign\(r\)/);
 });
 
@@ -149,4 +149,14 @@ test('bulk export is separate from paid data approvals and validates all reports
  assert.match(source,/campaignRequest\('futuresRunsExport'/);assert.match(source,/d\.studies\.map\(normalizeStudyReport\)/);
  assert.match(source,/studyCount:count,studies/);assert.match(source,/TraderPrep-All-Studies-/);
  assert.doesNotMatch(source,/futuresReplay|futuresQuote|futuresBatchStep|confirm:true/);
+});
+
+test('V76 selector and protected reserve stay research-only and are shown with window and route provenance',()=>{
+ for(const id of ['campaignWindow','campaignReserve','campaignWorking','campaignProtected','campaignRoutes','campaignRouteLog','futuresReserve'])assert.ok(paper.includes('id="'+id+'"'));
+ assert.match(js,/campaignIds=\[\.\.\.revision5CampaignIds,'regime','regimeReserve'\]/);
+ assert.match(js,/window:\$\('campaignWindow'\)\.value/);
+ assert.match(js,/x\.end-x\.workingCapital-x\.protectedReserve/);
+ assert.match(js,/routeText\(t\.route\)/);
+ assert.match(paper,/fixed, untrained hypotheses/);
+ assert.match(paper,/reserves never fund new trades/);
 });
