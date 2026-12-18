@@ -1,5 +1,5 @@
 // Deterministic experimental futures strategies. All signals use only closed bars.
-export const strategyRevision=7;
+export const strategyRevision=8;
 export const legacyTickSettings=Object.freeze({fixedStop:12,fixedTarget:24,atrMin:8,atrMax:24,atrMultiplier:1.5,atrRewardRatio:2,crtMaxStop:24,crtMaxTarget:0,maxDailyLoss:50,maxTrades:3});
 export const defaultTickSettings=Object.freeze({...legacyTickSettings,atrMin:12,atrMax:32,atrMultiplier:2});
 export function normalizeTickSettings(value=defaultTickSettings){
@@ -32,9 +32,10 @@ export const strategies=Object.freeze([...revision6Strategies,
  Object.freeze({id:'signalFirst',name:'Signal-first selector',description:'All eight closed-bar rules propose candidates; fixed market, modeled net reward/risk and remaining loss-budget filters select at most one.'}),
  Object.freeze({id:'signalFirstReserve',name:'Signal-first + reserve',description:'Same signal-first rules, with excess session-end working equity swept to a protected reserve.'})
 ]);
-export const isReserveStrategy=id=>id==='regimeReserve'||id==='signalFirstReserve';
+export const isReserveStrategy=id=>id==='regimeReserve'||id==='signalFirstReserve'||id==='expectancyReserve';
 export const isSignalFirstStrategy=id=>id==='signalFirst'||id==='signalFirstReserve';
-export const isSelectorStrategy=id=>id==='regime'||id==='regimeReserve'||isSignalFirstStrategy(id);
+export const isExpectancyStrategy=id=>['expectancy','expectancyReserve','expectancyConservative','expectancyStrict','expectancyLong'].includes(id);
+export const isSelectorStrategy=id=>id==='regime'||id==='regimeReserve'||isSignalFirstStrategy(id)||isExpectancyStrategy(id);
 // Keep metadata only for previously saved studies; no new breakout simulations.
 export const revision2Strategies=Object.freeze(revision5Strategies.filter(x=>!['vwapBounceRelaxed','crt'].includes(x.id)));
 export const legacyStrategies=Object.freeze(revision2Strategies.map(x=>x.id==='vwapBounce'?Object.freeze({id:'breakout',name:'Opening-range breakout',description:'Historical revision 1 breakout.'}):x));

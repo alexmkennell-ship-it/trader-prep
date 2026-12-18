@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {futuresLab} from './futures.mjs';
 import {syntheticFutures} from './futures-replay.mjs';
 import {cacheControl,storeCache} from './futures-cache.mjs';
-const rev=7,plan={product:'MES',count:5,endDate:'2026-12-14',capital:1000};
+const rev=8,plan={product:'MES',count:5,endDate:'2026-12-14',capital:1000};
 function fixture(t){
  const map=new Map(),calls=[];
  const storage={async get(k){return structuredClone(map.get(k))},async put(k,v){if(typeof k==='object')for(const [key,value] of Object.entries(k))map.set(key,structuredClone(value));else map.set(k,structuredClone(v))},async delete(k){map.delete(k)}};

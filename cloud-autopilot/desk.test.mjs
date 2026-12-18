@@ -569,7 +569,7 @@ test('private cache controls require desk authentication and route only to Futur
  crypto.subtle.timingSafeEqual=(a,b)=>timingSafeEqual(Buffer.from(a),Buffer.from(b));t.after(()=>{if(previous)crypto.subtle.timingSafeEqual=previous;else delete crypto.subtle.timingSafeEqual});
  const token='strong-desk-test-token-never-a-real-secret-1234567890',origin='https://trader-prep.alexmkennell.workers.dev';
  let calls=0;
- const body={action:'futuresCacheConfigure',strategyRevision:7,enabled:true,confirm:true};
+ const body={action:'futuresCacheConfigure',strategyRevision:8,enabled:true,confirm:true};
  const env={PAPER_DESK_TOKEN:token,AUTOPILOT:{getByName(name){assert.equal(name,'futures-lab-v1');return {async fetch(url,options){calls++;assert.deepEqual(JSON.parse(options.body),body);return Response.json({cache:{enabled:true,count:0,capacity:500}})}}}}};
  const request=authorization=>new Request('https://test/desk',{method:'POST',headers:{origin,authorization,'content-type':'application/json'},body:JSON.stringify(body)});
  assert.equal((await route(request('Bearer wrong-desk-test-token-never-a-real-secret-1234567890'),env)).status,401);assert.equal(calls,0);
