@@ -640,10 +640,17 @@ let campaignMode=false,campaignAvailable=false,campaignRun=null,campaignQuote=nu
 const revision5CampaignIds=['sma','ema','vwap','vwapBounce','vwapBounceRelaxed','crt','momentum','adaptive'];
 const revision6CampaignIds=[...revision5CampaignIds,'regime','regimeReserve'];
 const revision7CampaignIds=[...revision6CampaignIds,'signalFirst','signalFirstReserve'];
-const campaignIds=[...revision7CampaignIds,'expectancy','expectancyReserve'];
+const expectancyPolicies=Object.freeze({
+ expectancy:{lookback:30,minSessions:20,minTrades:20,sePenalty:1},
+ expectancyConservative:{lookback:30,minSessions:20,minTrades:20,sePenalty:2},
+ expectancyStrict:{lookback:30,minSessions:20,minTrades:20,sePenalty:2.5},
+ expectancyLong:{lookback:60,minSessions:50,minTrades:20,sePenalty:2}
+});
+const expectancyIds=Object.keys(expectancyPolicies);
+const campaignIds=[...revision7CampaignIds,'expectancy','expectancyReserve','expectancyConservative','expectancyStrict','expectancyLong','noTrade'];
 const studyCounts=[5,10,20,30,50,75,100],batchSize=30;
 const isReserve=id=>id==='regimeReserve'||id==='signalFirstReserve'||id==='expectancyReserve';
-const isSelector=id=>['regime','regimeReserve','signalFirst','signalFirstReserve','expectancy','expectancyReserve'].includes(id);
+const isSelector=id=>['regime','regimeReserve','signalFirst','signalFirstReserve','expectancyReserve',...expectancyIds].includes(id);
 const windowNames={open:'US open · 8:30–10:30 AM CT',midday:'Midday · 11 AM–1 PM CT',afternoon:'Afternoon · 1–3 PM CT'};
 const windowName=w=>windowNames[w??'open']??'Unknown window';
 const revision2CampaignIds=revision5CampaignIds.filter(id=>!['vwapBounceRelaxed','crt'].includes(id));
@@ -689,7 +696,7 @@ function campaignControls(){
 function clearCampaignQuote(){batchQuote=null;hide('campaignBatchApproval');campaignQuote=null;hide('campaignApproval');$('campaignQuoteText').textContent='';campaignControls()}
 function resetCampaign(){
  batchStop=true;batchRunning=false;batchQuote=null;hide('campaignBatchApproval');
- campaignAvailable=false;campaignRun=null;campaignList=[];campaignMaxSaved=12;campaignPhase='overall';campaignSelected='sma';clearCampaignQuote();
+ campaignAvailable=false;campaignRun=null;campaignList=[];campaignMaxSaved=12;campaignPhase='overall';campaignSelected='sma';$('campaignWalkPolicy').value='expectancy';clearCampaignQuote();
  hide('campaignRun');hide('campaignResults');
  $('campaignSaved').replaceChildren(new Option('Select a saved study',''));$('campaignReference').replaceChildren(new Option('Choose reference study',''));$('campaignPair').replaceChildren(new Option('None — one study',''));
  for(const id of ['campaignRanking','campaignDaily','campaignCalendar','campaignComparison','campaignCurve','campaignRouteLog','campaignResetRanking','campaignWalkLog'])$(id).replaceChildren();
@@ -739,7 +746,12 @@ function validCampaign(r){
   const resetIds=campaignIds.filter(id=>!isReserve(id));
   if(!Array.isArray(r.dailyReset)||r.dailyReset.length!==resetIds.length||!resetIds.every(id=>r.dailyReset.filter(p=>p.id===id).length===1))return false;
   if(!r.dailyReset.every(p=>['overall','research','validation'].every(k=>{const x=p[k];return x&&Array.isArray(x.daily)&&[x.netPnl,x.trades,x.sessions,x.tradingDays,x.maxSessionDrawdown].every(Number.isFinite)})))return false;
-  if(!r.sessions.filter(s=>s.state==='done').every(s=>s.walkForward&&Number.isInteger(s.walkForward.priorSessions)&&['warmup','no positive evidence','selected'].includes(s.walkForward.reason)&&(!s.walkForward.strategy||revision5CampaignIds.includes(s.walkForward.strategy))))return false;
+  if(!r.expectancyPolicies||!expectancyIds.every(id=>Object.entries(expectancyPolicies[id]).every(([k,v])=>r.expectancyPolicies[id]?.[k]===v)))return false;
+  if(!r.sessions.filter(s=>s.state==='done').every(s=>expectancyIds.every(id=>{
+   const d=s.walkForward?.[id],p=expectancyPolicies[id];
+   if(!d||!Number.isInteger(d.priorSessions)||d.priorSessions<0||d.priorSessions>p.lookback||!['warmup','no positive evidence','selected'].includes(d.reason))return false;
+   return d.reason==='selected'?revision5CampaignIds.includes(d.strategy)&&[d.trades,d.net,d.mean,d.se,d.score].every(Number.isFinite)&&d.score>0&&d.trades>=p.minTrades&&d.priorSessions>=p.minSessions:d.strategy===null;
+  })))return false;
  }
  return r.portfolios.every(p=>['overall','research','validation'].every(k=>{
   const x=p[k];
@@ -792,10 +804,12 @@ function renderDailyReset(r){
  if(!available)return;
  const ranked=[...r.dailyReset].sort((a,b)=>b[campaignPhase].netPnl-a[campaignPhase].netPnl);
  for(const p of ranked){const x=p[campaignPhase];item('campaignResetRanking',p.name,money(x.netPnl),x.trades+' trades · '+x.tradingDays+'/'+x.sessions+' days traded · max session drawdown '+money(x.maxSessionDrawdown)+' · expectancy '+(x.expectancy==null?'—':money(x.expectancy)))}
+ const id=$('campaignWalkPolicy').value,p=r.expectancyPolicies[id];
+ $('campaignWalkNote').textContent='Up to '+p.lookback+' prior completed sessions · minimum '+p.minSessions+' sessions and '+p.minTrades+' candidate trades · penalty '+p.sePenalty+' SE.';
  const days=r.sessions.filter(s=>s.state==='done'&&(campaignPhase==='overall'||s.phase===campaignPhase));
- const picked=days.filter(s=>s.walkForward.strategy).length;
+ const picked=days.filter(s=>s.walkForward[id].strategy).length;
  item('campaignWalkLog','Choices',picked+' / '+days.length,'Remaining sessions abstained (warmup or insufficient evidence).');
- for(const s of days){const d=s.walkForward;item('campaignWalkLog',s.date,d.strategy?strategyName(d.strategy):'No trade',d.strategy?d.priorSessions+' prior sessions · '+d.trades+' prior trades · net '+money(d.net)+' · score '+money(d.score)+' / session':d.reason+' · '+d.priorSessions+' prior sessions')}
+ for(const s of days){const d=s.walkForward[id];item('campaignWalkLog',s.date,d.strategy?strategyName(d.strategy):'No trade',d.strategy?d.priorSessions+' prior sessions · '+d.trades+' prior trades · net '+money(d.net)+' · score '+money(d.score)+' / session':d.reason+' · '+d.priorSessions+' prior sessions')}
 }
 function renderCampaignPortfolio(){
  const p=campaignRun?.portfolios.find(x=>x.id===campaignSelected);if(!p)return;
@@ -963,6 +977,7 @@ $('campaignExport').onclick=()=>{
 };
 $('campaignCompare').onclick=compareCampaign;$('campaignSaved').onchange=campaignControls;$('campaignReference').onchange=campaignControls;
 for(const k of ['overall','research','validation'])$('campaign'+k[0].toUpperCase()+k.slice(1)).onclick=()=>{campaignPhase=k;renderCampaignPhase()};
+$('campaignWalkPolicy').onchange=()=>{if(campaignRun)renderDailyReset(campaignRun)};
 $('campaignEndDate').value=defaultDay;
 $('tickSettingsSave').onclick=()=>saveTickSettings();$('tickSettingsReset').onclick=()=>saveTickSettings(true);$('tickSettingsOriginal').onclick=()=>saveTickSettings('original');renderTickSettings();
 let returnToJournal=false,jSeq=0,jKind='day',jPage=0;

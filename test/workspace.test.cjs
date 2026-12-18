@@ -186,11 +186,15 @@ test('V76.2 capacity is visible, preserves revision 7, and bounds approval to th
 test('V76.3 distinguishes daily-reset evidence from carried equity and shows the causal selector',()=>{
  assert.match(html,/id="appVersion">v76\.3/);
  assert.match(paper,/Sum of session P&amp;L, not an account balance/);
- assert.match(paper,/last 30 completed daily-reset sessions/);
- assert.match(js,/campaignIds=\[\.\.\.revision7CampaignIds,'expectancy','expectancyReserve'\]/);
+ assert.match(paper,/30-session lookback \/ 20-session minimum with 1, 2 or 2.5/);
+ assert.match(paper,/60-session lookback \/ 50-session minimum with 2 SE/);
+ assert.match(paper,/no-trade benchmark stays at the starting fictional equity/);
+ assert.match(js,/campaignIds=\[\.\.\.revision7CampaignIds,'expectancy','expectancyReserve','expectancyConservative','expectancyStrict','expectancyLong','noTrade'\]/);
  assert.match(js,/r\.modelRevision==='v76-model1-r7'\?revision7CampaignIds/);
  assert.match(js,/const ids=revision7CampaignIds/);
  assert.match(js,/function renderDailyReset\(r\)/);
  assert.match(js,/r\.modelRevision==='v76-model1-r8'/);
- assert.match(js,/s\.walkForward\.reason/);
+ assert.match(js,/s\.walkForward\?\.\[id\]/);
+ assert.match(js,/expectancyPolicies/);
+ assert.match(paper,/id="campaignWalkPolicy"/);
 });
