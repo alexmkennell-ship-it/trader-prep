@@ -37,7 +37,7 @@ const server=http.createServer((req,res)=>{
      if(action==='futuresReplay'&&!studyQuote){body.comparison={comparisonVersion:1,portfolios:['sma','ema','vwap','vwapBounce','vwapBounceRelaxed','crt','momentum','adaptive'].map((id,i)=>({...body.result,id,name:id.toUpperCase(),description:'Mock rule',netPnl:10-i,endingEquity:510-i}))}}
      const stats=(pnl=0,done=false)=>({start:500,end:500+pnl,netPnl:pnl,maxDrawdown:done?5:0,trades:done?1:0,winRate:done?1:null,profitFactor:null,noLosses:done,expectancy:done?pnl:null,maxConsecutiveLosses:0,returnPct:pnl/5,fees:done?2:0,daily:done?[{date:'2026-12-08',phase:'research',pnl,end:500+pnl,drawdown:5,trades:1}]:[]});
      if(action==='futuresRunCreate'){assert.equal(request.tickSettings.fixedStop,12);study={id:'mock-study-'+(studies.size+1),product:request.product,capital:request.capital,tickSettings:request.tickSettings,count:5,endDate:request.endDate,modelRevision:'v75-model1-r5',editable:true,next:0,sessions:['08','09','10','11','14'].map((d,i)=>({date:'2026-12-'+d,start:'2026-12-'+d+'T14:30:00.000Z',end:'2026-12-'+d+'T16:30:00.000Z',phase:i<3?'research':'validation',state:'pending'})),portfolios:['sma','ema','vwap','vwapBounce','vwapBounceRelaxed','crt','momentum','adaptive'].map(id=>({id,name:id,overall:stats(),research:stats(),validation:stats()}))};studies.set(study.id,study);body={campaignVersion:1,run:study}}
-     if(action==='futuresRuns')body={campaignVersion:1,runs:[...studies.values()].map(r=>({id:r.id,product:r.product,count:r.count,endDate:r.endDate,capital:r.capital,tickSettings:r.tickSettings,modelRevision:r.modelRevision,completed:r.next,excluded:0}))};
+     if(action==='futuresRuns')body={campaignVersion:1,maxSavedStudies:50,runs:[...studies.values()].map(r=>({id:r.id,product:r.product,count:r.count,endDate:r.endDate,capital:r.capital,tickSettings:r.tickSettings,modelRevision:r.modelRevision,completed:r.next,excluded:0}))};
      if(action==='futuresRunGet'){study=studies.get(request.runId);body={campaignVersion:1,run:study}}
      if(action==='futuresRunsExport')body={campaignVersion:1,exportVersion:1,exportedAt:new Date(now).toISOString(),studyCount:studies.size,studies:[...studies.values()]};
      if(action==='futuresRunQuote'){studyQuote=true;study=studies.get(request.runId);pairedStudy=request.pairedRunId?studies.get(request.pairedRunId):null;const d=study.sessions[study.next];body={campaignVersion:1,quote:{id:'study-quote',tickSettings:study.tickSettings,campaign:{runId:study.id,date:d.date},...(pairedStudy?{paired:{runId:pairedStudy.id,date:d.date},pairedTickSettings:pairedStudy.tickSettings}:{}),spec:{product:study.product,start:d.start,end:d.end},cost:.02,expires:now+120000},estimatedReserved:.02,downloads:1}}
@@ -59,9 +59,9 @@ const server=http.createServer((req,res)=>{
    await desk.locator('#pass').fill('mock-desk-passcode-for-browser-smoke-test-only');
    await desk.locator('#unlock').click();
    await desk.locator('#balance').waitFor({state:'visible'});
-   assert.match(await desk.locator('#deskBuild').textContent(),/UI v75\.6.*Engine v71/);
+   assert.match(await desk.locator('#deskBuild').textContent(),/UI v75\.7.*Engine v71/);
    assert.equal(await desk.locator('#deskBuild').isVisible(),false);
-   assert.equal(await page.locator('#appVersion').innerText(),'v75.6');
+   assert.equal(await page.locator('#appVersion').innerText(),'v75.7');
    assert.equal(await desk.locator('#demoBanner').isVisible(),false);
    await page.locator('[data-page="journal"]').click();
    await desk.locator('#historyModal').waitFor({state:'visible'});
@@ -147,6 +147,7 @@ const server=http.createServer((req,res)=>{
    await desk.locator('#futuresCampaignTab').click();
    await desk.locator('#campaignCreate').click();
    await desk.locator('#campaignRun').waitFor({state:'visible'});
+   await desk.locator('#campaignListNote').filter({hasText:'1 / 50 saved studies'}).waitFor();
    assert.equal(actions.filter(a=>a==='futuresReplay').length,1);
    await page.locator('[data-page="settings"]').click();await desk.locator('#settingsPage').waitFor({state:'visible'});
    await desk.locator('#tickSettingsOriginal').click();
@@ -180,6 +181,7 @@ const server=http.createServer((req,res)=>{
    const legacy=structuredClone(studies.get('mock-study-2'));legacy.id='mock-legacy';legacy.modelRevision='v75-model1-r4';legacy.editable=false;delete legacy.tickSettings;
    studies.set(legacy.id,legacy);
    await desk.locator('#campaignRefresh').click();await desk.locator('#campaignSaved option[value="mock-legacy"]').waitFor({state:'attached'});
+   await desk.locator('#campaignListNote').filter({hasText:'3 / 50 saved studies'}).waitFor();
    await desk.locator('#campaignSaved').selectOption('mock-legacy');await desk.locator('#campaignOpen').click();
    await desk.locator('#campaignRevision').filter({hasText:'v75-model1-r4'}).waitFor();
    assert.match(await desk.locator('#campaignTickSnapshot').innerText(),/ATR 8–24 ticks, 1.5× ATR/);
