@@ -147,13 +147,19 @@ test('Preset A is frozen and revision 4 defaults remain historically accurate',a
  assert.throws(()=>campaignPlan({...plan,tickSettings:{maxDailyLoss:0}},now),/limit/);
 });
 test('paired batch: two immutable configurations, one download per date, shared provenance and no bars stored',async t=>{
- const {obj,data}=fixture(),old=global.fetch;t.after(()=>global.fetch=old);let paid=0,free=0;
+ const {obj,data,storage}=fixture(),old=global.fetch;t.after(()=>global.fetch=old);let paid=0,free=0;
  global.fetch=async(url,opts)=>{if(url.includes('metadata.get_cost')){free++;return Response.json(.001)}
   paid++;const start=new URLSearchParams(opts.body).get('start');
   return new Response(syntheticFutures().bars.map((b,i)=>JSON.stringify({hd:{ts_event:new Date(Date.parse(start)+i*60000).toISOString(),rtype:33,instrument_id:b.instrumentId},open:b.open,high:b.high,low:b.low,close:b.close,volume:b.volume})).join('\n'))};
  const {run:a}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:5,...plan,capital:1000});
  const {run:b}=await futuresLab(obj,{action:'futuresRunCreate',strategyRevision:5,...plan,capital:1000,tickSettings:{atrMin:8,atrMax:24,atrMultiplier:1.5,maxTrades:1,maxDailyLoss:25}});
- const q=await futuresLab(obj,{action:'futuresBatchQuote',strategyRevision:5,runId:a.id,pairedRunId:b.id});
+ // Four remaining slots cannot pay for a five-session paired batch.
+ const day=new Date().toISOString().slice(0,10);
+ await storage.put('futuresBudget',{day,downloads:246,estimated:.10});
+ const request={action:'futuresBatchQuote',strategyRevision:5,runId:a.id,pairedRunId:b.id};
+ assert.match((await futuresLab(obj,request)).error,/remaining daily downloads/);assert.equal(free,0);assert.equal(paid,0);
+ await storage.put('futuresBudget',{day,downloads:245,estimated:.10});
+ const q=await futuresLab(obj,request);
  assert.ok(q.batch,q.error);assert.equal(q.batch.pairedRunId,b.id);assert.equal(q.batch.total,.005);assert.equal(paid,0);
  assert.equal(free,5);
  const req={action:'futuresBatchStep',strategyRevision:5,runId:a.id,id:q.batch.id,index:0,confirm:true};
@@ -165,7 +171,7 @@ test('paired batch: two immutable configurations, one download per date, shared 
   assert.ok(result.pairedRun.portfolios.every(p=>p.overall.daily.every(d=>d.trades<=1)));
   assert.equal(paid,index+1);
  }
- assert.equal((await futuresLab(obj,{action:'futuresStatus'})).downloads,5);
+ assert.equal((await futuresLab(obj,{action:'futuresStatus'})).downloads,250);
  assert.equal((await futuresLab(obj,{action:'futuresRunGet',runId:b.id})).run.next,-1);
  assert.ok(!JSON.stringify([...data]).includes('"bars"'));
  assert.ok((await futuresLab(obj,req)).error);assert.equal(paid,5);
