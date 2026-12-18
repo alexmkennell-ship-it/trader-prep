@@ -28,7 +28,7 @@ const server=http.createServer((req,res)=>{
      const headers={'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type'};
      if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
      const request=JSON.parse(req.postData()||'{}'),action=request.action;actions.push(action);
-     if(!['status','decisions','labReplay','labForward','futuresStatus','futuresQuote','futuresReplay','futuresRuns','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresRunSkip'].includes(action))return route.fulfill({status:403,headers,json:{error:'Test disallows trading actions'}});
+     if(!['status','decisions','labReplay','labForward','futuresStatus','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresRunSkip'].includes(action))return route.fulfill({status:403,headers,json:{error:'Test disallows trading actions'}});
      const now=Date.now();
      let body=action==='status'?{deskVersion:71,strategyVersion:1,recoveryVersion:1,monitorVersion:1,guardVersion:1,fractionalVersion:1,enabled:true,accountIdStatus:'matched',paperAccountId:'12345678-1234-1234-1234-123456789abc',accountAsOf:now,monitor:{at:now},market:{open:true,at:now,next:now+3600000},risk:{dailyBuyMax:250,dailyLossMax:25},riskUsed:0,lossUsed:0,equity:100000.49,cash:100000.49,power:200000.98,day:.46,positions:[],orders:[],journalRealized:{count:0,pnl:0}}:action==='decisions'?{start:'2026-12-17',end:'2026-12-18',summary:{n:0},groups:[],rows:[],page:0}:{warning:'No fixture results',labels:['Start'],books:[],gaps:0,updated:now};
      if(action==='futuresStatus')body={futuresVersion:1,comparisonVersion:1,campaignVersion:1,strategyRevision:5,configured:true,estimatedReserved:0,downloads:0,limits:{maxDownloadsPerDay:100,maxEstimatedPerDay:.50,maxEstimatedPerRun:.10}};
@@ -39,6 +39,7 @@ const server=http.createServer((req,res)=>{
      if(action==='futuresRunCreate'){assert.equal(request.tickSettings.fixedStop,12);study={id:'mock-study-'+(studies.size+1),product:request.product,capital:request.capital,tickSettings:request.tickSettings,count:5,endDate:request.endDate,modelRevision:'v75-model1-r5',editable:true,next:0,sessions:['08','09','10','11','14'].map((d,i)=>({date:'2026-12-'+d,start:'2026-12-'+d+'T14:30:00.000Z',end:'2026-12-'+d+'T16:30:00.000Z',phase:i<3?'research':'validation',state:'pending'})),portfolios:['sma','ema','vwap','vwapBounce','vwapBounceRelaxed','crt','momentum','adaptive'].map(id=>({id,name:id,overall:stats(),research:stats(),validation:stats()}))};studies.set(study.id,study);body={campaignVersion:1,run:study}}
      if(action==='futuresRuns')body={campaignVersion:1,runs:[...studies.values()].map(r=>({id:r.id,product:r.product,count:r.count,endDate:r.endDate,capital:r.capital,tickSettings:r.tickSettings,modelRevision:r.modelRevision,completed:r.next,excluded:0}))};
      if(action==='futuresRunGet'){study=studies.get(request.runId);body={campaignVersion:1,run:study}}
+     if(action==='futuresRunsExport')body={campaignVersion:1,exportVersion:1,exportedAt:new Date(now).toISOString(),studyCount:studies.size,studies:[...studies.values()]};
      if(action==='futuresRunQuote'){studyQuote=true;study=studies.get(request.runId);pairedStudy=request.pairedRunId?studies.get(request.pairedRunId):null;const d=study.sessions[study.next];body={campaignVersion:1,quote:{id:'study-quote',tickSettings:study.tickSettings,campaign:{runId:study.id,date:d.date},...(pairedStudy?{paired:{runId:pairedStudy.id,date:d.date},pairedTickSettings:pairedStudy.tickSettings}:{}),spec:{product:study.product,start:d.start,end:d.end},cost:.02,expires:now+120000},estimatedReserved:.02,downloads:1}}
      if(action==='futuresReplay'&&studyQuote){assert.equal(request.id,'study-quote');assert.equal(request.confirm,true);for(const r of [study,pairedStudy].filter(Boolean)){r.sessions[0].state='done';r.next=1;r.portfolios.forEach(p=>{p.overall=stats(10,true);p.research=stats(10,true)})}body={campaignVersion:1,run:study,...(pairedStudy?{pairedRun:pairedStudy}:{}),estimatedReserved:.04,downloads:2};studyQuote=false}
      if(action==='status'&&fixture!=='idle'){
@@ -58,9 +59,9 @@ const server=http.createServer((req,res)=>{
    await desk.locator('#pass').fill('mock-desk-passcode-for-browser-smoke-test-only');
    await desk.locator('#unlock').click();
    await desk.locator('#balance').waitFor({state:'visible'});
-   assert.match(await desk.locator('#deskBuild').textContent(),/UI v75\.5.*Engine v71/);
+   assert.match(await desk.locator('#deskBuild').textContent(),/UI v75\.6.*Engine v71/);
    assert.equal(await desk.locator('#deskBuild').isVisible(),false);
-   assert.equal(await page.locator('#appVersion').innerText(),'v75.5');
+   assert.equal(await page.locator('#appVersion').innerText(),'v75.6');
    assert.equal(await desk.locator('#demoBanner').isVisible(),false);
    await page.locator('[data-page="journal"]').click();
    await desk.locator('#historyModal').waitFor({state:'visible'});
@@ -183,14 +184,22 @@ const server=http.createServer((req,res)=>{
    await desk.locator('#campaignRevision').filter({hasText:'v75-model1-r4'}).waitFor();
    assert.match(await desk.locator('#campaignTickSnapshot').innerText(),/ATR 8–24 ticks, 1.5× ATR/);
    assert.equal(await desk.locator('#campaignEstimate').isDisabled(),true);
+   const bulkDownload=page.waitForEvent('download');await desk.locator('#campaignExportAll').click();
+   const bulk=await bulkDownload,all=JSON.parse(fs.readFileSync(await bulk.path(),'utf8'));
+   assert.match(bulk.suggestedFilename(),/^TraderPrep-All-Studies-.*\.json$/);assert.equal(all.studyCount,3);
+   assert.deepEqual(all.studies.map(r=>r.id).sort(),['mock-legacy','mock-study-1','mock-study-2']);
+   assert.equal(all.studies.find(r=>r.id==='mock-legacy').tickSettings.atrMin,8);
+   assert.equal(all.studies.find(r=>r.id==='mock-study-1').tickSettings.atrMin,12);
+   assert.equal(actions.filter(a=>a==='futuresRunsExport').length,1);assert.equal(actions.filter(a=>a==='futuresReplay').length,2);
+   await desk.locator('#campaignExportNote').filter({hasText:'3 saved studies'}).waitFor();
 
    await page.locator('[data-page="settings"]').click();await desk.locator('#settingsPage').waitFor({state:'visible'});
    await desk.locator('#practice').click();await desk.locator('#demoBanner').waitFor({state:'visible'});
    await page.locator('#paperOnly').filter({hasText:'DEMO'}).waitFor();
    await page.screenshot({path:'test-screenshots/demo-'+viewport.width+'.png'});
    assert.ok(actions.includes('status')&&actions.includes('decisions'));
-   await page.locator('[data-page="lab"]').click();await desk.locator('#futuresLabPage').waitFor({state:'visible'});assert.equal(await desk.locator('#futuresEstimate').isDisabled(),true);assert.equal(await desk.locator('#futuresResults').isVisible(),false);assert.equal(await desk.locator('#campaignRun').isVisible(),false);assert.equal(await desk.locator('#campaignCreate').isDisabled(),true);
-   assert.ok(actions.every(a=>['status','decisions','labReplay','labForward','futuresStatus','futuresQuote','futuresReplay','futuresRuns','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresRunSkip'].includes(a)));
+   await page.locator('[data-page="lab"]').click();await desk.locator('#futuresLabPage').waitFor({state:'visible'});assert.equal(await desk.locator('#futuresEstimate').isDisabled(),true);assert.equal(await desk.locator('#futuresResults').isVisible(),false);assert.equal(await desk.locator('#campaignRun').isVisible(),false);assert.equal(await desk.locator('#campaignCreate').isDisabled(),true);assert.equal(await desk.locator('#campaignExportAll').isDisabled(),true);
+   assert.ok(actions.every(a=>['status','decisions','labReplay','labForward','futuresStatus','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresRunSkip'].includes(a)));
    assert.deepEqual(errors,[]);
    await context.close();console.log('Browser smoke passed: '+viewport.width+'px');
   }
