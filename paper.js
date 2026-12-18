@@ -150,7 +150,7 @@ function showStockClock(){
  label.dataset.state=state;
  const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
  if(next.textContent!==detail)next.textContent=detail;
- $('deskBuild').textContent='UI v75.4 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+ $('deskBuild').textContent='UI v75.5 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
 }
 let monitorServerAt=0,monitorReceivedAt=0;
 const monitorNow=()=>monitorServerAt?monitorServerAt+Math.max(0,Date.now()-monitorReceivedAt):Date.now();
@@ -460,25 +460,32 @@ $('forward').onclick=()=>{selection=null;labMode='labForward';loadLab()};
 $('labReload').onclick=loadLab;
 setInterval(()=>{if(currentPage==='lab'&&labKind==='stocks'&&connected&&ready&&labMode==='labForward'&&!document.hidden)loadLab()},300000);
 // Futures requests have their own state and never invoke paper-order actions.
-const tickDefaults=Object.freeze({fixedStop:12,fixedTarget:24,atrMin:8,atrMax:24,atrMultiplier:1.5,atrRewardRatio:2,crtMaxStop:24,crtMaxTarget:0});
-const tickStorageKey='traderprep.futures.tickSettings.v1';
+const originalTickDefaults=Object.freeze({fixedStop:12,fixedTarget:24,atrMin:8,atrMax:24,atrMultiplier:1.5,atrRewardRatio:2,crtMaxStop:24,crtMaxTarget:0,maxDailyLoss:50,maxTrades:3});
+const tickDefaults=Object.freeze({...originalTickDefaults,atrMin:12,atrMax:32,atrMultiplier:2});
+// V75.5 starts with Preset A; older browser defaults cannot silently override it.
+const tickStorageKey='traderprep.futures.tickSettings.v2';
 const tickKeys=Object.keys(tickDefaults);
 function validateTickSettings(value){
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!tickKeys.includes(k)))throw Error('Invalid tick settings.');
  const v={...tickDefaults,...value};
- for(const [key,min,max] of [['fixedStop',1,200],['fixedTarget',1,400],['atrMin',1,200],['atrMax',1,200],['crtMaxStop',1,200],['crtMaxTarget',0,400]])if(!Number.isInteger(v[key])||v[key]<min||v[key]>max)throw Error('Check '+key+' tick limit.');
+ for(const [key,min,max] of [['fixedStop',1,200],['fixedTarget',1,400],['atrMin',1,200],['atrMax',1,200],['crtMaxStop',1,200],['crtMaxTarget',0,400],['maxDailyLoss',1,1000],['maxTrades',1,10]])if(!Number.isInteger(v[key])||v[key]<min||v[key]>max)throw Error('Check '+key+' limit.');
  if(v.atrMin>v.atrMax||!Number.isFinite(v.atrMultiplier)||v.atrMultiplier<.25||v.atrMultiplier>4||!Number.isFinite(v.atrRewardRatio)||v.atrRewardRatio<.5||v.atrRewardRatio>4||v.atrMax*v.atrRewardRatio>400)throw Error('Check ATR bounds, multiplier and target ratio (target at most 400 ticks).');
  return v;
 }
 function sameTickSettings(a,b){try{return JSON.stringify(validateTickSettings(a))===JSON.stringify(validateTickSettings(b))}catch{return false}}
-function tickText(value){const v=validateTickSettings(value??tickDefaults);return 'Fixed '+v.fixedStop+'/'+v.fixedTarget+' ticks · ATR '+v.atrMin+'–'+v.atrMax+' ticks, '+v.atrMultiplier+'× ATR, '+v.atrRewardRatio+':1 target · CRT risk ≤ '+v.crtMaxStop+' ticks, '+(v.crtMaxTarget?'target ≤ '+v.crtMaxTarget+' ticks':'structural target uncapped')}
+function tickText(value){const v=validateTickSettings(value??tickDefaults);return 'Fixed '+v.fixedStop+'/'+v.fixedTarget+' ticks · ATR '+v.atrMin+'–'+v.atrMax+' ticks, '+v.atrMultiplier+'× ATR, '+v.atrRewardRatio+':1 target · CRT risk ≤ '+v.crtMaxStop+' ticks, '+(v.crtMaxTarget?'target ≤ '+v.crtMaxTarget+' ticks' :'structural target uncapped')+' · $'+v.maxDailyLoss+' daily loss gate · '+v.maxTrades+' trades/session'}
 let tickSettings={...tickDefaults};
 try{const saved=localStorage.getItem(tickStorageKey);if(saved)tickSettings=validateTickSettings(JSON.parse(saved))}catch{}
-function renderTickSettings(){for(const k of tickKeys)$('tick_'+k).value=tickSettings[k];$('tickSettingsSummary').textContent=tickText(tickSettings);$('campaignTickPreview').textContent='New study: '+tickText(tickSettings);$('futuresTickPreview').textContent='New replay: '+tickText(tickSettings)}
+function gateWarning(v){
+ const max=Math.max(v.fixedStop,v.atrMax,v.crtMaxStop);
+ const contracts=['MES','MNQ','MYM','M2K'].filter(p=>(max+1)*(p==='MES'?1.25:.5)+2>=v.maxDailyLoss);
+ return contracts.length?'Loss gate may override the widest configured stop on '+contracts.join(', ')+'. Prior losses can trigger it sooner.':'The modeled loss gate may still override stops after prior session losses.';
+}
+function renderTickSettings(){for(const k of tickKeys)$('tick_'+k).value=tickSettings[k];$('tickSettingsSummary').textContent=tickText(tickSettings);$('campaignTickPreview').textContent='New study: '+tickText(tickSettings);$('futuresTickPreview').textContent='New replay: '+tickText(tickSettings);$('tickGateWarning').textContent=gateWarning(tickSettings)}
 function saveTickSettings(reset=false){
  if(futuresBusy||batchRunning){$('tickSettingsStatus').textContent='Finish or stop the current historical request first.';return}
  try{
-  const next=reset?{...tickDefaults}:validateTickSettings(Object.fromEntries(tickKeys.map(k=>[k,$('tick_'+k).value.trim()===''?NaN:Number($('tick_'+k).value)])));
+  const next=reset==='original'?{...originalTickDefaults}:reset?{...tickDefaults}:validateTickSettings(Object.fromEntries(tickKeys.map(k=>[k,$('tick_'+k).value.trim()===''?NaN:Number($('tick_'+k).value)])));
   tickSettings=next;let saved=true;try{localStorage.setItem(tickStorageKey,JSON.stringify(next))}catch{saved=false}
   clearFuturesQuote();clearCampaignQuote();renderTickSettings();$('tickSettingsStatus').textContent=saved?'Saved on this browser. New studies and replays use these settings. Existing studies are unchanged.':'Applied for this session; browser storage unavailable. Existing studies are unchanged.';
  }catch(e){$('tickSettingsStatus').textContent=e.message}
@@ -510,7 +517,7 @@ async function futuresStatus(){
  const seq=++futuresSeq;futuresBusy=true;futuresConfigured=false;clearFuturesQuote();
  $('futuresStatusText').textContent='Checking historical lab…';
  try{const d=await api('futuresStatus');if(seq!==futuresSeq)return;
-  if(d.futuresVersion!==1||d.comparisonVersion!==1||d.strategyRevision!==4)throw Error('V75.4 futures backend update required.');
+  if(d.futuresVersion!==1||d.comparisonVersion!==1||d.strategyRevision!==5)throw Error('V75.5 futures backend update required.');
   futuresConfigured=d.configured===true;campaignAvailable=d.campaignVersion===1;futuresBudgetText(d);
   $('futuresStatusText').textContent=futuresConfigured?'Historical lab available · Worker key configured (provider access not yet tested).':'Databento key missing in Cloudflare.';
  }catch(e){if(seq===futuresSeq)$('futuresStatusText').textContent=e.message}
@@ -534,7 +541,7 @@ async function getFuturesEstimate(){
  let spec;try{spec=futuresSpec()}catch(e){$('futuresMessage').textContent=e.message;return}
  clearCampaignQuote();clearFuturesQuote();hide('futuresResults');const seq=++futuresSeq;futuresBusy=true;futuresControls();
  $('futuresMessage').textContent='Requesting cost estimate only…';
- try{const d=await api('futuresQuote',{...spec,strategyRevision:4,tickSettings:{...tickSettings}});if(seq!==futuresSeq)return;
+ try{const d=await api('futuresQuote',{...spec,strategyRevision:5,tickSettings:{...tickSettings}});if(seq!==futuresSeq)return;
   const q=d.quote;
   if(d.futuresVersion!==1||d.comparisonVersion!==1||!q||typeof q.id!=='string'||!Number.isFinite(q.cost)||q.cost<0||q.cost>.10||!Number.isFinite(q.expires)||q.expires<=Date.now()||!['product','start','end'].every(k=>q.spec?.[k]===spec[k])||!q.tickSettings||!sameTickSettings(q.tickSettings,tickSettings))throw Error('Unexpected estimate. Request a fresh quote.');
   futuresQuote=q;futuresBudgetText(d);
@@ -581,7 +588,7 @@ function renderPortfolio(id){
  }
  $('futuresDiagnostics').textContent=diagnosticText(r.diagnostics)+(r.capitalBlockedAtEnd?' · Ending equity below $251 entry requirement.':'');
  $('futuresLedger').replaceChildren();
- for(const t of r.trades)item('futuresLedger',t.side.toUpperCase()+' · '+t.reason,money(t.pnl),futuresTime(t.entryTime)+' → '+futuresTime(t.exitBar)+' · '+t.entryPrice+' → '+t.exitPrice+' · worst adverse '+money(t.maxAdverseDollars)+' · stop/target '+t.stopTicks+'/'+t.targetTicks+' ticks');
+ for(const t of r.trades)item('futuresLedger',t.side.toUpperCase()+' · '+t.reason,money(t.pnl),futuresTime(t.entryTime)+' → '+futuresTime(t.exitBar)+' · '+t.entryPrice+' → '+t.exitPrice+' · worst adverse '+money(t.maxAdverseDollars)+' · favorable '+(t.maxFavorableDollars==null?'—':money(t.maxFavorableDollars))+' · stop/target '+t.stopTicks+'/'+t.targetTicks+' ticks');
  if(!r.trades.length)$('futuresLedger').textContent='No simulated trades.';
 }
 async function runFuturesReplay(){
@@ -610,12 +617,30 @@ const campaignIds=['sma','ema','vwap','vwapBounce','vwapBounceRelaxed','crt','mo
 const revision2CampaignIds=campaignIds.filter(id=>!['vwapBounceRelaxed','crt'].includes(id));
 const legacyCampaignIds=revision2CampaignIds.map(id=>id==='vwapBounce'?'breakout':id);
 let batchQuote=null,batchRunning=false,batchStop=false;
+function pairedStudyOptions(){
+ const select=$('campaignPair'),old=select.value,r=campaignRun;
+ select.replaceChildren(new Option('None — one study',''));
+ if(!r?.editable)return;
+ const done=r.sessions.filter(x=>x.state==='done').length,excluded=r.sessions.filter(x=>x.state==='excluded').length;
+ for(const p of campaignList.filter(p=>p.id!==r.id&&p.modelRevision===r.modelRevision&&p.product===r.product&&p.count===r.count&&p.endDate===r.endDate&&p.capital===r.capital&&p.completed===done&&(p.excluded??0)===excluded)){
+  if(p.tickSettings&&sameTickSettings(p.tickSettings,r.tickSettings))continue;
+  select.append(new Option(p.id.slice(0,8)+' · '+(p.tickSettings?tickText(p.tickSettings):'matching plan'),p.id));
+ }
+ if([...select.options].some(o=>o.value===old))select.value=old;
+}
+function rememberPair(r){
+ if(!validCampaign(r))throw Error('Invalid paired study result.');
+ const x={id:r.id,product:r.product,capital:r.capital,count:r.count,endDate:r.endDate,modelRevision:r.modelRevision,tickSettings:r.tickSettings,completed:r.sessions.filter(s=>s.state==='done').length,excluded:r.sessions.filter(s=>s.state==='excluded').length};
+ campaignList=[x,...campaignList.filter(y=>y.id!==x.id)];
+}
 function campaignControls(){
  const auth=connected&&ready&&!!token,available=auth&&campaignAvailable&&!futuresBusy&&!batchRunning;
  const next=campaignRun?.sessions?.[campaignRun.next],writable=campaignRun?.editable===true;
  $('campaignSignIn').hidden=auth;
  $('campaignStatus').textContent=!auth?'Connect the paper desk to open private studies.':!campaignAvailable?'Multi-day backend not verified. Refresh list to check.':futuresConfigured?'Saved studies available · historical data only.':'Saved studies available · Databento key not configured.';
  $('campaignCreate').disabled=!available;
+ $('campaignPair').disabled=!available||!writable||!next;
+ $('campaignExport').disabled=!campaignRun;
  $('campaignOpen').disabled=!available||!$('campaignSaved').value;
  $('campaignRefresh').disabled=!auth||futuresBusy;
  $('campaignEstimate').disabled=!available||!futuresConfigured||!next||!writable;
@@ -633,7 +658,7 @@ function resetCampaign(){
  batchStop=true;batchRunning=false;batchQuote=null;hide('campaignBatchApproval');
  campaignAvailable=false;campaignRun=null;campaignList=[];campaignPhase='overall';campaignSelected='sma';clearCampaignQuote();
  hide('campaignRun');hide('campaignResults');
- $('campaignSaved').replaceChildren(new Option('Select a saved study',''));$('campaignReference').replaceChildren(new Option('Choose reference study',''));
+ $('campaignSaved').replaceChildren(new Option('Select a saved study',''));$('campaignReference').replaceChildren(new Option('Choose reference study',''));$('campaignPair').replaceChildren(new Option('None — one study',''));
  for(const id of ['campaignRanking','campaignDaily','campaignCalendar','campaignComparison','campaignCurve'])$(id).replaceChildren();
  for(const id of ['campaignMessage','campaignBudget','campaignListNote','campaignCompareNote','campaignProgress','campaignTitle','campaignNext'])$(id).textContent='';
 }
@@ -646,22 +671,22 @@ function updateCampaignLists(){
  const saved=$('campaignSaved'),ref=$('campaignReference'),old=saved.value;
  saved.replaceChildren(new Option('Select a saved study',''));ref.replaceChildren(new Option('Choose reference study',''));
  for(const r of campaignList){
-  const label=r.product+' · '+r.endDate+' · '+r.completed+'/'+r.count+' complete · '+r.modelRevision;
+  const label=r.product+' · '+r.endDate+' · '+r.completed+'/'+r.count+' complete · '+r.modelRevision+(r.tickSettings?' · ATR '+r.tickSettings.atrMin+'–'+r.tickSettings.atrMax+' / '+r.tickSettings.atrMultiplier+'×':'');
   saved.append(new Option(label,r.id));if(r.id!==campaignRun?.id)ref.append(new Option(label,r.id));
  }
  if(campaignList.some(r=>r.id===(campaignRun?.id||old)))saved.value=campaignRun?.id||old;
  $('campaignListNote').textContent=campaignList.length+' / 12 saved studies · no raw market data retained.';
- campaignControls();
+ pairedStudyOptions();campaignControls();
 }
 function rememberCampaign(r){
- const item={id:r.id,product:r.product,count:r.count,endDate:r.endDate,modelRevision:r.modelRevision,completed:r.sessions.filter(s=>s.state==='done').length};
+ const item={id:r.id,product:r.product,count:r.count,endDate:r.endDate,capital:r.capital,tickSettings:r.tickSettings,modelRevision:r.modelRevision,completed:r.sessions.filter(s=>s.state==='done').length,excluded:r.sessions.filter(s=>s.state==='excluded').length};
  campaignList=[item,...campaignList.filter(x=>x.id!==item.id)];updateCampaignLists();
 }
 async function campaignRequest(action,params,apply,messageId='campaignMessage'){
  if(futuresBusy||!campaignAvailable||!connected||!ready||!token)return false;
  const seq=++futuresSeq;futuresBusy=true;campaignControls();
  $(messageId).textContent='Working…';
- try{const d=await api(action,{...params,strategyRevision:4});if(seq!==futuresSeq)return false;
+ try{const d=await api(action,{...params,strategyRevision:5});if(seq!==futuresSeq)return false;
   if(d.campaignVersion!==1)throw Error('V75 backend update required.');
   apply(d);$(messageId).textContent='';return true;
  }catch(e){if(seq===futuresSeq)$(messageId).textContent=e.message;return false}
@@ -673,7 +698,7 @@ async function listCampaigns(){
  if(connected&&ready&&campaignAvailable&&!futuresBusy)$('campaignListNote').textContent=campaignList.length+' / 12 saved studies · no raw market data retained.';
 }
 function validCampaign(r){
- return r&&typeof r.id==='string'&&Array.isArray(r.sessions)&&[5,10,20,30].includes(r.count)&&r.sessions.length===r.count&&Array.isArray(r.portfolios)&&['v75-model1-r1','v75-model1-r2','v75-model1-r3','v75-model1-r4'].includes(r.modelRevision)&&r.portfolios.length===(['v75-model1-r3','v75-model1-r4'].includes(r.modelRevision)?8:6)&&(r.modelRevision==='v75-model1-r1'?legacyCampaignIds:r.modelRevision==='v75-model1-r2'?revision2CampaignIds:campaignIds).every(id=>r.portfolios.filter(p=>p.id===id).length===1)&&r.portfolios.every(p=>['overall','research','validation'].every(k=>p[k]&&Array.isArray(p[k].daily)&&[p[k].netPnl,p[k].end,p[k].start,p[k].maxDrawdown].every(Number.isFinite)));
+ return r&&typeof r.id==='string'&&Array.isArray(r.sessions)&&[5,10,20,30].includes(r.count)&&r.sessions.length===r.count&&Array.isArray(r.portfolios)&&['v75-model1-r1','v75-model1-r2','v75-model1-r3','v75-model1-r4','v75-model1-r5'].includes(r.modelRevision)&&r.portfolios.length===(['v75-model1-r3','v75-model1-r4','v75-model1-r5'].includes(r.modelRevision)?8:6)&&(r.modelRevision==='v75-model1-r1'?legacyCampaignIds:r.modelRevision==='v75-model1-r2'?revision2CampaignIds:campaignIds).every(id=>r.portfolios.filter(p=>p.id===id).length===1)&&r.portfolios.every(p=>['overall','research','validation'].every(k=>p[k]&&Array.isArray(p[k].daily)&&[p[k].netPnl,p[k].end,p[k].start,p[k].maxDrawdown].every(Number.isFinite)));
 }
 function renderCampaign(r){
  if(!validCampaign(r))throw Error('Invalid saved study.');
@@ -686,7 +711,7 @@ function renderCampaign(r){
  if(r.editable!==true)$('campaignNext').textContent+=' · Earlier strategy revision: read-only. Create a new study to test current strategies.';
  $('campaignEstimate').textContent=next&&next.state!=='pending'?'Estimate retry (may cost again)':'Estimate next session';
  $('campaignCalendar').replaceChildren();
- for(const d of r.sessions)item('campaignCalendar',d.date+' · '+d.phase,d.state,d.reason||'8:30–10:30 AM Central');
+ for(const d of r.sessions)item('campaignCalendar',d.date+' · '+d.phase,d.state,d.reason||('8:30–10:30 AM Central'+(d.sharedDownload?' · shared download':'')));
  $('campaignResultsNote').textContent=done+' of '+r.count+' planned sessions completed. '+excluded+' excluded. '+(next?'Partial results.':'Completed plan.')+' No-trade baseline: $0.00.';$('campaignTickSnapshot').textContent='Locked study settings: '+tickText(r.tickSettings);
  $('campaignComparison').replaceChildren();$('campaignCompareNote').textContent='';
  show('campaignRun');show('campaignResults');renderCampaignPhase();campaignControls();
@@ -715,6 +740,11 @@ function renderCampaignPortfolio(){
  $('campaignExpectancy').textContent=x.expectancy==null?'—':money(x.expectancy);$('campaignStreak').textContent=x.maxConsecutiveLosses;
  $('campaignReturn').textContent=x.returnPct==null?'—':x.returnPct.toFixed(2)+'%';
  $('campaignPhaseNote').textContent='Period start '+money(x.start)+' · '+x.daily.length+' completed sessions · '+money(x.fees)+' modeled commissions. '+(campaignPhase==='validation'?'Validation starts at carried research equity.':'Daily closing equity; intraday drawdown reported separately.');
+ $('campaignAverageWin').textContent=x.averageWin==null?'—':money(x.averageWin);
+ $('campaignAverageLoss').textContent=x.averageLoss==null?'—':money(x.averageLoss);
+ $('campaignMfe').textContent=x.excursions?money(x.excursions.averageMfe)+' avg / '+money(x.excursions.maxMfe)+' max':'—';
+ $('campaignMae').textContent=x.excursions?money(x.excursions.averageMae)+' avg / '+money(x.excursions.maxMae)+' max':'—';
+ $('campaignExitReasons').textContent=x.exitReasons?Object.entries(x.exitReasons).map(([reason,n])=>reason+': '+n).join(' · '):'No exit reasons recorded for this period.';
  $('campaignDiagnostics').textContent=diagnosticText(x.diagnostics)+(x.capitalBlockedSessions?' · '+x.capitalBlockedSessions+' session(s) started below $251 entry requirement.':'')+(x.capitalBlockedAtEnd?' · Ending equity below modeled entry requirement.':'');
  $('campaignDaily').replaceChildren();
  for(const d of x.daily)item('campaignDaily',d.date+' · '+d.phase,money(d.pnl),'Equity '+money(d.end)+' · day drawdown '+money(d.drawdown)+' · '+d.trades+' '+(d.trades===1?'trade':'trades'));
@@ -734,21 +764,22 @@ async function openCampaign(){
  await campaignRequest('futuresRunGet',{runId:id},d=>{campaignPhase='overall';campaignSelected='sma';renderCampaign(d.run)},'campaignListNote');
 }
 async function quoteCampaign(){
- const r=campaignRun,next=r?.sessions[r.next];if(!next||!futuresConfigured)return;
+ const r=campaignRun,next=r?.sessions[r.next],pairedRunId=$('campaignPair').value;if(!next||!futuresConfigured)return;
  const retry=next.state!=='pending';if(retry&&!confirm('The previous download may have been billed. Request another estimate for this same session?'))return;
  clearCampaignQuote();clearFuturesQuote();
- await campaignRequest('futuresRunQuote',{runId:r.id,date:next.date,retry},d=>{
+ await campaignRequest('futuresRunQuote',{runId:r.id,date:next.date,retry,...(pairedRunId?{pairedRunId}:{})},d=>{
   const q=d.quote;
   if(!q||!q.tickSettings||!sameTickSettings(q.tickSettings,r.tickSettings)||q.campaign?.runId!==r.id||q.campaign?.date!==next.date||q.spec?.product!==r.product||q.spec?.start!==next.start||q.spec?.end!==next.end||typeof q.id!=='string'||!Number.isFinite(q.cost)||q.cost<0||q.cost>.10||!Number.isFinite(q.expires)||q.expires<=Date.now())throw Error('Unexpected estimate.');
-  campaignQuote=q;futuresBudgetText(d);$('campaignQuoteText').textContent=next.date+' · 8:30–10:30 AM CT · estimated '+q.cost.toFixed(6)+' USD · expires '+new Date(q.expires).toLocaleTimeString()+' · '+tickText(q.tickSettings);show('campaignApproval');
+  if((q.paired?.runId??'')!==pairedRunId||pairedRunId&&(!q.pairedTickSettings||!sameTickSettings(q.pairedTickSettings,campaignList.find(p=>p.id===pairedRunId)?.tickSettings)))throw Error('Unexpected paired study approval.');
+  campaignQuote=q;futuresBudgetText(d);$('campaignQuoteText').textContent=next.date+' · 8:30–10:30 AM CT · estimated '+q.cost.toFixed(6)+' USD · expires '+new Date(q.expires).toLocaleTimeString()+' · '+tickText(q.tickSettings)+(q.paired?' · Paired study '+q.paired.runId.slice(0,8)+': '+tickText(q.pairedTickSettings)+' · one download for both.':'');show('campaignApproval');
  });
 }
 async function downloadCampaign(){
  const q=campaignQuote,r=campaignRun;if(!q||!r||futuresBusy||!futuresConfigured)return;
  if(q.expires<=Date.now()){clearCampaignQuote();$('campaignMessage').textContent='Quote expired. Get another estimate.';return}
- if(!confirm('Approve one historical download for '+q.spec.product+' on '+q.campaign.date+'? Estimate '+q.cost.toFixed(6)+' USD. Actual charges may differ. No orders.'))return;
+ if(!confirm('Approve one historical download for '+q.spec.product+' on '+q.campaign.date+'? Estimate '+q.cost.toFixed(6)+' USD. Actual charges may differ. No orders.'+(q.paired?' One download also runs paired study '+q.paired.runId.slice(0,8)+'. '+tickText(q.pairedTickSettings):'')))return;
  clearCampaignQuote();
- const ok=await campaignRequest('futuresReplay',{id:q.id,confirm:true},d=>{renderCampaign(d.run);futuresBudgetText(d)});
+ const ok=await campaignRequest('futuresReplay',{id:q.id,confirm:true},d=>{if(q.paired){if(d.pairedRun?.id!==q.paired.runId)throw Error('Paired result missing. Refresh studies.');rememberPair(d.pairedRun)}renderCampaign(d.run);futuresBudgetText(d)});
  if(!ok&&connected&&ready&&token&&campaignRun?.id===r.id&&!futuresBusy){
   const message=$('campaignMessage').textContent;
   await campaignRequest('futuresRunGet',{runId:r.id},d=>renderCampaign(d.run));
@@ -766,28 +797,30 @@ async function deleteCampaign(){
  await campaignRequest('futuresRunDelete',{runId:id,confirm:true},d=>{if(d.deleted!==id)throw Error('Unexpected deletion response.');if(campaignRun?.id===id){campaignRun=null;hide('campaignRun');hide('campaignResults')}campaignList=campaignList.filter(x=>x.id!==id);updateCampaignLists()},'campaignListNote');
 }
 async function estimateBatch(){
- const r=campaignRun;if(!r||!r.editable||futuresBusy||batchRunning)return;
+ const r=campaignRun,pairedRunId=$('campaignPair').value;if(!r||!r.editable||futuresBusy||batchRunning)return;
  clearCampaignQuote();clearFuturesQuote();
- await campaignRequest('futuresBatchQuote',{runId:r.id},d=>{
+ await campaignRequest('futuresBatchQuote',{runId:r.id,...(pairedRunId?{pairedRunId}:{})},d=>{
   const q=d.batch,remaining=r.sessions.slice(r.next).filter(s=>!['done','excluded'].includes(s.state));
-  if(!q||!q.tickSettings||!sameTickSettings(q.tickSettings,r.tickSettings)||q.runId!==r.id||q.strategyRevision!==4||typeof q.id!=='string'||q.offset!==0||!Number.isFinite(q.expires)||q.expires<=Date.now()||!Array.isArray(q.items)||q.items.length!==remaining.length||!q.items.length||!q.items.every((x,i)=>x.campaign?.date===remaining[i].date&&x.spec?.product===r.product&&x.spec?.start===remaining[i].start&&x.spec?.end===remaining[i].end&&Number.isFinite(x.cost)&&x.cost>=0&&x.cost<=.10)||!Number.isFinite(q.total)||Math.abs(q.total-q.items.reduce((n,x)=>n+x.cost,0))>1e-9||q.total>.50)throw Error('Invalid batch quote.');
-  batchQuote=q;futuresBudgetText(d);$('campaignBatchText').textContent=q.items.length+' remaining sessions · '+q.items[0].campaign.date+' to '+q.items.at(-1).campaign.date+' · total estimate '+q.total.toFixed(6)+' USD · expires '+new Date(q.expires).toLocaleTimeString()+'. Each price is checked again; actual charges may differ. '+tickText(q.tickSettings);show('campaignBatchApproval');
+  if(!q||!q.tickSettings||!sameTickSettings(q.tickSettings,r.tickSettings)||q.runId!==r.id||q.strategyRevision!==5||typeof q.id!=='string'||q.offset!==0||!Number.isFinite(q.expires)||q.expires<=Date.now()||!Array.isArray(q.items)||q.items.length!==remaining.length||!q.items.length||!q.items.every((x,i)=>x.campaign?.date===remaining[i].date&&x.spec?.product===r.product&&x.spec?.start===remaining[i].start&&x.spec?.end===remaining[i].end&&Number.isFinite(x.cost)&&x.cost>=0&&x.cost<=.10)||!Number.isFinite(q.total)||Math.abs(q.total-q.items.reduce((n,x)=>n+x.cost,0))>1e-9||q.total>.50)throw Error('Invalid batch quote.');
+  if((q.pairedRunId??'')!==pairedRunId||pairedRunId&&(!q.pairedTickSettings||!sameTickSettings(q.pairedTickSettings,campaignList.find(p=>p.id===pairedRunId)?.tickSettings)||!q.items.every(x=>x.paired?.runId===pairedRunId&&x.paired?.date===x.campaign.date)))throw Error('Unexpected paired batch approval.');
+  batchQuote=q;futuresBudgetText(d);$('campaignBatchText').textContent=q.items.length+' remaining sessions · '+q.items[0].campaign.date+' to '+q.items.at(-1).campaign.date+' · total estimate '+q.total.toFixed(6)+' USD · expires '+new Date(q.expires).toLocaleTimeString()+'. Each price is checked again; actual charges may differ. '+tickText(q.tickSettings)+(q.pairedRunId?' · Paired study '+q.pairedRunId.slice(0,8)+': '+tickText(q.pairedTickSettings)+' · '+q.items.length+' total downloads for both.':'');show('campaignBatchApproval');
  });
 }
 async function runBatch(){
  const q=batchQuote,r=campaignRun;
  if(!q||!r||futuresBusy||batchRunning||!connected||!ready||!token)return;
  if(q.expires<=Date.now()){clearCampaignQuote();$('campaignMessage').textContent='Batch quote expired. Request another estimate.';return}
- if(!confirm('Approve '+q.items.length+' historical downloads for '+r.product+' at a total estimated cost of '+q.total.toFixed(6)+' USD? Actual charges may differ. Stop prevents further requests, not the current request. No orders.'))return;
+ if(!confirm('Approve '+q.items.length+' historical downloads for '+r.product+' at a total estimated cost of '+q.total.toFixed(6)+' USD? Actual charges may differ. Stop prevents further requests, not the current request. No orders.'+(q.pairedRunId?' These downloads also run paired study '+q.pairedRunId.slice(0,8)+'. '+tickText(q.pairedTickSettings):'')))return;
  clearCampaignQuote();batchRunning=true;batchStop=false;const seq=++futuresSeq;futuresBusy=true;futuresControls();
  let message='Batch paused. Request a new estimate for remaining sessions.';
  try{
   for(let index=0;index<q.items.length;index++){
    if(batchStop||seq!==futuresSeq||!connected||!ready||!token||document.hidden||window.frameElement?.hidden||currentPage!=='lab'||labKind!=='futures'||!campaignMode||campaignRun?.id!==r.id||Date.now()>=q.expires)break;
    $('campaignMessage').textContent='Downloading approved session '+(index+1)+' of '+q.items.length+' · '+q.items[index].campaign.date;
-   const d=await api('futuresBatchStep',{strategyRevision:4,runId:r.id,id:q.id,index,confirm:true});
+   const d=await api('futuresBatchStep',{strategyRevision:5,runId:r.id,id:q.id,index,confirm:true});
    if(seq!==futuresSeq)return;
    if(d.campaignVersion!==1||d.run?.id!==r.id)throw Error('Unexpected batch response.');
+   if(q.pairedRunId){if(d.pairedRun?.id!==q.pairedRunId)throw Error('Paired result missing. Refresh studies.');rememberPair(d.pairedRun)}
    renderCampaign(d.run);futuresBudgetText(d);
    if(index===q.items.length-1){message='Batch complete. All approved sessions saved.';break}
    if(d.batchNext!==index+1)break;
@@ -796,18 +829,20 @@ async function runBatch(){
  finally{if(seq===futuresSeq){batchRunning=false;futuresBusy=false;futuresControls();$('campaignMessage').textContent=message}}
 }
 async function skipCampaign(){
- const r=campaignRun,s=r?.sessions[r.next];if(!s||!confirm('Mark '+s.date+' unavailable? This permanently excludes the session, may bias results, and does not reverse any data charges.'))return;
+ const r=campaignRun,s=r?.sessions[r.next],pairedRunId=$('campaignPair').value;if(!s||!confirm('Mark '+s.date+' unavailable? This permanently excludes the session, may bias results, and does not reverse any data charges.'+(pairedRunId?' Exclude from BOTH studies, including '+pairedRunId.slice(0,8)+'.':'')))return;
  clearCampaignQuote();clearFuturesQuote();
- await campaignRequest('futuresRunSkip',{runId:r.id,date:s.date,confirm:true},d=>renderCampaign(d.run));
+ await campaignRequest('futuresRunSkip',{runId:r.id,date:s.date,confirm:true,...(pairedRunId?{pairedRunId}:{})},d=>{if(pairedRunId){if(d.pairedRun?.id!==pairedRunId)throw Error('Paired result missing. Refresh studies.');rememberPair(d.pairedRun)}renderCampaign(d.run)});
 }
 async function compareCampaign(){
  const a=campaignRun,id=$('campaignReference').value;if(!a||!id||a.id===id)return;
  await campaignRequest('futuresRunGet',{runId:id},d=>{
   const b=d.run;if(!validCampaign(b))throw Error('Invalid reference study.');
   $('campaignComparison').replaceChildren();
-  const same=sameTickSettings(a.tickSettings??tickDefaults,b.tickSettings??tickDefaults)&&a.product===b.product&&(a.capital??500)===(b.capital??500)&&a.count===b.count&&a.sessions.every((s,i)=>s.date===b.sessions[i].date&&s.start===b.sessions[i].start&&s.end===b.sessions[i].end&&s.state===b.sessions[i].state&&['done','excluded'].includes(s.state));
-  $('campaignCompareNote').textContent=a.modelRevision+' vs '+b.modelRevision+' · '+(same?'Matching completed plans.':'Different settings, capital, dates, exclusions or unfinished plan: not like-for-like.')+' '+(a.modelRevision===b.modelRevision?'Same model revision.':'Different model revisions.');
-  for(const p of a.portfolios){const prior=b.portfolios.find(x=>x.id===p.id);item('campaignComparison',p.name,money(p.overall.netPnl),prior?'Reference '+money(prior.overall.netPnl)+(same?' · difference '+money(p.overall.netPnl-prior.overall.netPnl):''):'Not present in reference revision')} for(const p of b.portfolios.filter(x=>!a.portfolios.some(y=>y.id===x.id)))item('campaignComparison',p.name,'Reference '+money(p.overall.netPnl),'Not present in current revision');
+  const matchedDates=a.product===b.product&&(a.capital??500)===(b.capital??500)&&a.count===b.count&&a.sessions.every((s,i)=>s.date===b.sessions[i].date&&s.start===b.sessions[i].start&&s.end===b.sessions[i].end&&s.state===b.sessions[i].state&&['done','excluded'].includes(s.state));
+  const same=matchedDates&&sameTickSettings(a.tickSettings??originalTickDefaults,b.tickSettings??originalTickDefaults);
+  const shared=matchedDates&&a.sessions.every((s,i)=>s.state==='excluded'||s.sharedWith===b.id&&b.sessions[i].sharedWith===a.id);
+  $('campaignCompareNote').textContent=a.modelRevision+' vs '+b.modelRevision+' · '+(same?'Matching completed plans.':matchedDates?'Matching completed session dates and capital; different settings. Parameter comparison, not identical rules.':'Different capital, dates, exclusions or unfinished plan: not like-for-like.')+(shared?' Identical shared downloads.':'')+' '+(a.modelRevision===b.modelRevision?'Same model revision.':'Different model revisions.');
+  for(const p of a.portfolios){const prior=b.portfolios.find(x=>x.id===p.id);item('campaignComparison',p.name,money(p.overall.netPnl),prior?'Reference '+money(prior.overall.netPnl)+(matchedDates?' · difference '+money(p.overall.netPnl-prior.overall.netPnl):''):'Not present in reference revision')} for(const p of b.portfolios.filter(x=>!a.portfolios.some(y=>y.id===x.id)))item('campaignComparison',p.name,'Reference '+money(p.overall.netPnl),'Not present in current revision');
  },'campaignMessage');
 }
 $('futuresSingleTab').onclick=()=>setCampaignMode(false);$('futuresCampaignTab').onclick=()=>setCampaignMode(true);
@@ -815,10 +850,16 @@ $('campaignSignIn').onclick=$('futuresSignIn').onclick;
 $('campaignCreate').onclick=createCampaign;$('campaignOpen').onclick=openCampaign;$('campaignRefresh').onclick=listCampaigns;
 $('campaignDelete').onclick=deleteCampaign;$('campaignBatchEstimate').onclick=estimateBatch;$('campaignBatchDownload').onclick=runBatch;$('campaignBatchStop').onclick=()=>{batchStop=true;$('campaignMessage').textContent='Stopping after the current request…'};
 $('campaignEstimate').onclick=quoteCampaign;$('campaignDownload').onclick=downloadCampaign;$('campaignSkip').onclick=skipCampaign;
+$('campaignPair').onchange=()=>{clearCampaignQuote();campaignControls()};
+$('campaignExport').onclick=()=>{
+ const r=campaignRun;if(!r)return;
+ const blob=new Blob([JSON.stringify({exportVersion:1,exportedAt:new Date().toISOString(),study:r},null,2)],{type:'application/json'});
+ const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='TraderPrep-'+r.product+'-'+r.endDate+'-'+r.id.slice(0,8)+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
 $('campaignCompare').onclick=compareCampaign;$('campaignSaved').onchange=campaignControls;$('campaignReference').onchange=campaignControls;
 for(const k of ['overall','research','validation'])$('campaign'+k[0].toUpperCase()+k.slice(1)).onclick=()=>{campaignPhase=k;renderCampaignPhase()};
 $('campaignEndDate').value=defaultDay;
-$('tickSettingsSave').onclick=()=>saveTickSettings();$('tickSettingsReset').onclick=()=>saveTickSettings(true);renderTickSettings();
+$('tickSettingsSave').onclick=()=>saveTickSettings();$('tickSettingsReset').onclick=()=>saveTickSettings(true);$('tickSettingsOriginal').onclick=()=>saveTickSettings('original');renderTickSettings();
 let returnToJournal=false,jSeq=0,jKind='day',jPage=0;
 const jClock=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit'});
 const jCost=n=>n==null?'Cost unavailable':'$'+n.toFixed(7);
