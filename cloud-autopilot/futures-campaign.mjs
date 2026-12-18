@@ -1,13 +1,21 @@
 import {futuresReplay,compareFutures} from './futures-replay.mjs';
-import {strategies,legacyStrategies,revision2Strategies,strategyRevision,normalizeTickSettings,legacyTickSettings} from './futures-rules.mjs';
-export const campaignVersion=1,modelRevision='v75-model1-r'+strategyRevision;
+import {strategies,revision5Strategies,legacyStrategies,revision2Strategies,strategyRevision,normalizeTickSettings,legacyTickSettings} from './futures-rules.mjs';
+export const campaignVersion=1,modelRevision='v76-model1-r'+strategyRevision;
 export const campaignActions=['futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresRunSkip','futuresRunDelete'];
 const DAY=86400000,MAX_RUNS=50;
 const check=(ok,msg)=>{if(!ok)throw Error(msg)};
 const dateFormat=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',hour:'2-digit',hourCycle:'h23'});
 const dayStamp=t=>new Date(t).toISOString().slice(0,10);
+// All windows are within the existing conservative provider validation range.
+export const studyWindows=Object.freeze({open:[510,630],midday:[660,780],afternoon:[780,900]});
+const settingsFor=r=>normalizeTickSettings([modelRevision,'v75-model1-r5'].includes(r.modelRevision)?r.tickSettings:{...legacyTickSettings,...r.tickSettings});
+export function sweepReserve(working,protectedReserve,target){
+ const transfer=Math.max(0,working-target);
+ return {workingCapital:working-transfer,protectedReserve:protectedReserve+transfer,transfer};
+}
 export function campaignPlan(body,now=Date.now()){
- const {product,endDate,count,capital=500}=body;
+ const {product,endDate,count,capital=500,window='open'}=body;
+ check(typeof window==='string'&&Object.hasOwn(studyWindows,window),'Choose a supported Central trading window.');
  const tickSettings=normalizeTickSettings(body.tickSettings);
  check(Number.isInteger(capital)&&capital>=250&&capital<=100000,'Choose whole-dollar simulated starting equity from $250 to $100,000.');
  check(['MES','MNQ','MYM','M2K'].includes(product),'Unsupported contract.');
@@ -18,12 +26,14 @@ export function campaignPlan(body,now=Date.now()){
  dates.reverse();
  const split=Math.floor(count*.7);
  const sessions=dates.map((date,i)=>{
-  const h=+dateFormat.format(new Date(date+'T12:00:00Z'))===7?13:14;
-  const start=date+'T'+h+':30:00.000Z',end=date+'T'+(h+2)+':30:00.000Z';
+  const offset=12-Number(dateFormat.format(new Date(date+'T12:00:00Z')));
+  const [a,b]=studyWindows[window];
+  const from=Date.parse(date+'T00:00:00Z')+(a+60*offset)*60000,to=Date.parse(date+'T00:00:00Z')+(b+60*offset)*60000;
+  const start=new Date(from).toISOString(),end=new Date(to).toISOString();
   check(Date.parse(end)<=now-DAY,'All planned sessions must be at least 24 hours old.');
   return {date,start,end,phase:i<split?'research':'validation',state:'pending'};
  });
- return {product,count,endDate,capital,tickSettings,split,sessions};
+ return {product,count,endDate,capital,window,tickSettings,split,sessions};
 }
 const key=id=>'futuresRun:'+id;
 const indexKey='futuresRunIndex';
@@ -33,7 +43,7 @@ export async function loadRun(storage,id){
 }
 export async function saveRun(storage,r){await storage.put(key(r.id),r)}
 export function nextSession(r){return r.sessions.findIndex(s=>!['done','excluded'].includes(s.state))}
-export function runLabel(r){return {id:r.id,product:r.product,count:r.count,endDate:r.endDate,capital:r.capital??500,tickSettings:normalizeTickSettings(r.modelRevision===modelRevision?r.tickSettings:{...legacyTickSettings,...r.tickSettings}),modelRevision:r.modelRevision,created:r.created,completed:r.sessions.filter(s=>s.state==='done').length,excluded:r.sessions.filter(s=>s.state==='excluded').length}}
+export function runLabel(r){return {id:r.id,product:r.product,count:r.count,endDate:r.endDate,window:r.window??'open',capital:r.capital??500,tickSettings:settingsFor(r),modelRevision:r.modelRevision,created:r.created,completed:r.sessions.filter(s=>s.state==='done').length,excluded:r.sessions.filter(s=>s.state==='excluded').length}}
 export async function campaignManage(storage,body){
  if(body.action==='futuresRuns'||body.action==='futuresRunsExport'){
   const ids=await storage.get(indexKey)||[],runs=[],bulk=body.action==='futuresRunsExport';
@@ -67,35 +77,38 @@ export async function campaignManage(storage,body){
  }
  throw Error('Unknown campaign action.');
 }
-function metrics(days,id,start){
+function metrics(days,id,start,startingReserve=0){
  let equity=start,peak=start,dd=0,positive=0,negative=0,n=0,wins=0,streak=0,maxStreak=0,fees=0;
+ const isReserve=id==='regimeReserve',isSelector=isReserve||id==='regime';
+ let protectedReserve=startingReserve,workingCapital=start-startingReserve;
  const daily=[],diagnostics={},exitReasons={};let capitalBlockedSessions=0,losses=0,excursionCount=0,mfeSum=0,maeSum=0,maxMfe=0,maxMae=0;
  for(const d of days){
   if(d.state!=='done')continue;
   const x=d.results.find(v=>v.id===id);if(!x)throw Error('Missing portfolio result.');
   dd=Math.max(dd,x.drawdown,peak-x.min);peak=Math.max(peak,x.max);equity=x.end;
   fees+=x.fees;
-  if(x.start<251)capitalBlockedSessions++;
+  if((isReserve?x.workingStart:x.start)<251)capitalBlockedSessions++;
+  if(isReserve){check(Number.isFinite(x.reserveEnd)&&Number.isFinite(x.workingEnd),'Missing reserve result.');protectedReserve=x.reserveEnd;workingCapital=x.workingEnd;}
   for(const [k,v] of Object.entries(x.diagnostics||{}))if(Number.isFinite(v))diagnostics[k]=(diagnostics[k]||0)+v;
   for(const pnl of x.pnls){n++;if(pnl>0){positive+=pnl;wins++;streak=0}else if(pnl<0){negative-=pnl;losses++;streak++;maxStreak=Math.max(maxStreak,streak)}else streak=0}
   if(x.excursions){
    const e=x.excursions;excursionCount+=e.count;mfeSum+=e.mfeSum;maeSum+=e.maeSum;maxMfe=Math.max(maxMfe,e.maxMfe);maxMae=Math.max(maxMae,e.maxMae);
    for(const [reason,count] of Object.entries(x.exitReasons||{}))exitReasons[reason]=(exitReasons[reason]||0)+count;
   }
-  daily.push({date:d.date,phase:d.phase,pnl:x.pnl,end:equity,drawdown:x.drawdown,trades:x.pnls.length,capitalBlocked:x.start<251});
+  daily.push({date:d.date,phase:d.phase,pnl:x.pnl,end:equity,drawdown:x.drawdown,trades:x.pnls.length,capitalBlocked:(isReserve?x.workingStart:x.start)<251,...(isReserve?{workingCapital,protectedReserve,reserveTransfer:x.reserveTransfer}:{}),...(isSelector?{routes:x.routes??[]}: {})});
  }
- return {start,end:equity,netPnl:equity-start,returnPct:start>0?100*(equity-start)/start:null,maxDrawdown:dd,trades:n,winRate:n?wins/n:null,profitFactor:negative?positive/negative:null,noLosses:negative===0&&positive>0,expectancy:n?(positive-negative)/n:null,maxConsecutiveLosses:maxStreak,fees,daily,diagnostics,averageWin:wins?positive/wins:null,averageLoss:losses?-negative/losses:null,exitReasons:excursionCount?exitReasons:null,excursions:excursionCount?{count:excursionCount,averageMfe:mfeSum/excursionCount,averageMae:maeSum/excursionCount,maxMfe,maxMae}:null,capitalBlockedSessions,capitalBlockedAtEnd:equity<251};
+ return {start,end:equity,netPnl:equity-start,returnPct:start>0?100*(equity-start)/start:null,maxDrawdown:dd,trades:n,winRate:n?wins/n:null,profitFactor:negative?positive/negative:null,noLosses:negative===0&&positive>0,expectancy:n?(positive-negative)/n:null,maxConsecutiveLosses:maxStreak,fees,daily,diagnostics,averageWin:wins?positive/wins:null,averageLoss:losses?-negative/losses:null,exitReasons:excursionCount?exitReasons:null,excursions:excursionCount?{count:excursionCount,averageMfe:mfeSum/excursionCount,averageMae:maeSum/excursionCount,maxMfe,maxMae}:null,capitalBlockedSessions,capitalBlockedAtEnd:(isReserve?workingCapital:equity)<251,...(isReserve?{workingCapital,protectedReserve,startingReserve}: {})};
 }
 export function reportRun(r){
- const list=r.modelRevision==='v75-model1-r1'?legacyStrategies:r.modelRevision==='v75-model1-r2'?revision2Strategies:['v75-model1-r3','v75-model1-r4',modelRevision].includes(r.modelRevision)?strategies:null;
+ const list=r.modelRevision==='v75-model1-r1'?legacyStrategies:r.modelRevision==='v75-model1-r2'?revision2Strategies:['v75-model1-r3','v75-model1-r4','v75-model1-r5'].includes(r.modelRevision)?revision5Strategies:r.modelRevision===modelRevision?strategies:null;
  check(list,'Unknown saved strategy revision.');
  const portfolios=list.map(meta=>{
   const research=metrics(r.sessions.filter(s=>s.phase==='research'),meta.id,r.capital??500);
-  const validation=metrics(r.sessions.filter(s=>s.phase==='validation'),meta.id,research.end);
+  const validation=metrics(r.sessions.filter(s=>s.phase==='validation'),meta.id,research.end,research.protectedReserve??0);
   return {id:meta.id,name:meta.id==='adaptive'?'SMA + ATR stops':meta.name,overall:metrics(r.sessions,meta.id,r.capital??500),research,validation};
  });
  const {sessions,...rest}=r;
- return {...rest,capital:r.capital??500,tickSettings:normalizeTickSettings(r.modelRevision===modelRevision?r.tickSettings:{...legacyTickSettings,...r.tickSettings}),editable:r.modelRevision===modelRevision,sessions:sessions.map(({results,...s})=>s),portfolios,next:nextSession(r)};
+ return {...rest,window:r.window??'open',capital:r.capital??500,tickSettings:settingsFor(r),editable:r.modelRevision===modelRevision,sessions:sessions.map(({results,...s})=>s),portfolios,next:nextSession(r)};
 }
 export function completeSession(r,i,input,estimate,missingEdges){
  check(r.modelRevision===modelRevision&&i===nextSession(r)&&r.sessions[i].state==='reserved','Saved run/session changed.');
@@ -103,12 +116,18 @@ export function completeSession(r,i,input,estimate,missingEdges){
  const baseline=compareFutures(input,r.capital??500,r.tickSettings);
  const prior=reportRun(r);
  const results=strategies.map(meta=>{
-  const capital=prior.portfolios.find(x=>x.id===meta.id).overall.end;
-  const x=capital===(r.capital??500)?baseline.portfolios.find(x=>x.id===meta.id):capital>0?futuresReplay(input,{strategyId:meta.id,capital,tickSettings:r.tickSettings}):null;
+  const previous=prior.portfolios.find(x=>x.id===meta.id).overall;
+  const capital=previous.end,isReserve=meta.id==='regimeReserve',isSelector=isReserve||meta.id==='regime';
+  const reserveStart=isReserve?previous.protectedReserve:0,workingStart=capital-reserveStart;
+  const x=workingStart===(r.capital??500)?baseline.portfolios.find(x=>x.id===meta.id):workingStart>0?futuresReplay(input,{strategyId:meta.id,capital:workingStart,tickSettings:r.tickSettings}):null;
+  const workingClose=x?.endingEquity??workingStart;
+  const sweep=isReserve?sweepReserve(workingClose,reserveStart,r.capital??500):null;
   const trades=x?.trades??[],exitReasons={};
   for(const t of trades)exitReasons[t.reason]=(exitReasons[t.reason]||0)+1;
   const excursions={count:trades.length,mfeSum:trades.reduce((n,t)=>n+t.maxFavorableDollars,0),maeSum:trades.reduce((n,t)=>n+t.maxAdverseDollars,0),maxMfe:Math.max(0,...trades.map(t=>t.maxFavorableDollars)),maxMae:Math.max(0,...trades.map(t=>t.maxAdverseDollars))};
-  return {exitReasons,excursions,id:meta.id,start:capital,end:x?.endingEquity??capital,pnl:x?.netPnl??0,min:x?.minEquity??capital,max:x?.maxEquity??capital,drawdown:x?.maxDrawdown??0,fees:x?.fees??0,pnls:x?.trades.map(t=>t.pnl)??[],diagnostics:x?.diagnostics??{}};
+  return {exitReasons,excursions,id:meta.id,start:capital,end:workingClose+reserveStart,pnl:x?.netPnl??0,min:(x?.minEquity??workingStart)+reserveStart,max:(x?.maxEquity??workingStart)+reserveStart,drawdown:x?.maxDrawdown??0,fees:x?.fees??0,pnls:x?.trades.map(t=>t.pnl)??[],diagnostics:x?.diagnostics??{},
+   ...(isSelector?{routes:trades.map(t=>({entryTime:t.entryTime,side:t.side,reason:t.reason,pnl:t.pnl,route:t.route}))}: {}),
+   ...(isReserve?{workingStart,workingEnd:sweep.workingCapital,reserveStart,reserveEnd:sweep.protectedReserve,reserveTransfer:sweep.transfer}: {})};
  });
  Object.assign(r.sessions[i],{state:'done',results,estimate,missingEdges,syntheticMinutes:baseline.portfolios[0].syntheticMinutes,instrumentId:baseline.portfolios[0].instrumentId});
  delete r.sessions[i].reason;
