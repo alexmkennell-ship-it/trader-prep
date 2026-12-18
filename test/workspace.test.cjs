@@ -109,7 +109,7 @@ test('VWAP bounce replaces breakout for new runs and legacy studies remain reada
  assert.match(js,/const revision5CampaignIds=\['sma','ema','vwap','vwapBounce','vwapBounceRelaxed','crt','momentum','adaptive'\]/);
  assert.match(js,/legacyCampaignIds/);
  assert.match(js,/writable=campaignRun\?\.editable===true/);
- assert.match(js,/strategyRevision:6/);
+ assert.match(js,/strategyRevision:7/);
 });
 
 test('batch requires explicit approval and stops after current request; capital and deletion are explicit',()=>{
@@ -138,7 +138,7 @@ test('V75.5 migrates defaults without modifying old studies, supports pairing an
 });
 
 test('legacy reports with no stored tick settings fall back to original preset',()=>{
- assert.match(js,/\['v75-model1-r5','v76-model1-r6'\]\.includes\(r\.modelRevision\)\?\(r\.tickSettings\?\?tickDefaults\):\{\.\.\.originalTickDefaults,\.\.\.r\.tickSettings\}/);
+ assert.match(js,/\['v75-model1-r5','v76-model1-r6','v76-model1-r7'\]\.includes\(r\.modelRevision\)\?\(r\.tickSettings\?\?tickDefaults\):\{\.\.\.originalTickDefaults,\.\.\.r\.tickSettings\}/);
  assert.match(js,/campaignRun=r;clearCampaignQuote\(\);rememberCampaign\(r\)/);
 });
 
@@ -153,10 +153,20 @@ test('bulk export is separate from paid data approvals and validates all reports
 
 test('V76 selector and protected reserve stay research-only and are shown with window and route provenance',()=>{
  for(const id of ['campaignWindow','campaignReserve','campaignWorking','campaignProtected','campaignRoutes','campaignRouteLog','futuresReserve'])assert.ok(paper.includes('id="'+id+'"'));
- assert.match(js,/campaignIds=\[\.\.\.revision5CampaignIds,'regime','regimeReserve'\]/);
+ assert.match(js,/revision6CampaignIds=\[\.\.\.revision5CampaignIds,'regime','regimeReserve'\]/);
  assert.match(js,/window:\$\('campaignWindow'\)\.value/);
  assert.match(js,/x\.end-x\.workingCapital-x\.protectedReserve/);
  assert.match(js,/routeText\(t\.route\)/);
  assert.match(paper,/fixed, untrained hypotheses/);
  assert.match(paper,/reserves never fund new trades/);
+});
+
+test('V76.1 cache opt-in, honest free/paid labels, explicit approval and signal-first routing',()=>{
+ assert.match(paper,/id="futuresCacheToggle" disabled/);
+ assert.match(js,/api\('futuresCacheConfigure',\{strategyRevision:7,enabled,confirm:true\}/);
+ assert.match(js,/cachedCount=q.items.filter/);
+ assert.match(js,/zero new downloads/);
+ assert.match(js,/campaignIds=\[\.\.\.revision6CampaignIds,'signalFirst','signalFirstReserve'\]/);
+ assert.match(js,/candidate_.*_./);
+ assert.match(paper,/net reward\/risk below 1.25/);
 });
