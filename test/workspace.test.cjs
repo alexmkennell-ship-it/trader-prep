@@ -221,3 +221,14 @@ test('V76.5 registers a locked future open plan without data requests; existing 
  assert.match(js,/\$\('campaignBatchEstimate'\)\.hidden=forward/);
  assert.match(js,/renderForwardOpen\(r\)/);
 });
+
+test('forward primary assessments use both fixed rules across all prospective sessions; selector is secondary',()=>{
+ assert.match(paper,/at least 90 of 100 planned sessions and 20 closed trades/);
+ assert.match(paper,/mean daily P&amp;L minus 2.5 sample SE/);
+ assert.match(paper,/secondary selector/);
+ assert.match(js,/rule.phase!=='overall'/);
+ assert.match(js,/rule.sePenalty!==2.5/);
+ assert.match(js,/x.fixedAssessments/);
+ assert.match(js,/No trade · full study benchmark/);
+ assert.match(js,/Selector · secondary validation/);
+});

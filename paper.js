@@ -765,6 +765,8 @@ function validCampaign(r){
  if(forward){
   const x=r.forwardOpen,a=x?.assessment;
   if(r.modelRevision!=='v76-model1-r9'||r.product!=='MES'||r.window!=='open'||r.count!==100||r.capital!==1000||!sameTickSettings(r.tickSettings,tickDefaults)||!Number.isFinite(r.registeredAt)||!r.sessions.every(s=>Date.parse(s.start)>r.registeredAt&&(s.state!=='done'||Number.isFinite(s.completedAt)&&s.completedAt>=Date.parse(s.end)+86400000&&Array.isArray(s.walkForward.expectancyConservative.evidence)))||!x||x.policy?.id!=='expectancyConservative'||!['pending','passed','failed','inconclusive'].includes(x.status)||!a||![a.sessions,a.trades,a.netPnl,x.selected,x.warmup,x.abstained,x.excluded].every(Number.isFinite)||![a.mean,a.se,a.score].every(v=>v===null||Number.isFinite(v)))return false;
+  const rule=x.policy.fixedEvaluation;
+  if(!rule||rule.phase!=='overall'||rule.basis!=='carried'||rule.benchmark!=='noTrade'||rule.minCompletedSessions!==90||rule.minTrades!==20||rule.sePenalty!==2.5||JSON.stringify(rule.ids)!==JSON.stringify(['vwapBounce','adaptive'])||x.policy.selectorEvaluation?.primary!==false||JSON.stringify(r.registeredPolicy)!==JSON.stringify(x.policy)||typeof x.complete!=='boolean'||x.benchmarkPnl!==0||!Array.isArray(x.fixedAssessments)||x.fixedAssessments.length!==2||!rule.ids.every(id=>x.fixedAssessments.filter(v=>v.id===id).length===1)||!x.fixedAssessments.every(v=>{const a=v.assessment;return (x.complete?['passed','failed','inconclusive']:['pending']).includes(v.status)&&a&&[a.sessions,a.trades,a.netPnl].every(Number.isFinite)&&[a.mean,a.se,a.score].every(n=>n===null||Number.isFinite(n))}))return false;
  }
  if(!forward&&r.modelRevision==='v76-model1-r9'){
   const x=r.limitExperiment,a=x?.assessment;
@@ -837,13 +839,18 @@ function renderForwardOpen(r){
  const x=r.forwardOpen,forward=isForwardOpen(r);
  $('campaignForwardReport').hidden=!forward;$('campaignForwardMetrics').replaceChildren();
  if(!forward)return;
- const labels={pending:'Pending — finish all planned sessions before judging the selector',passed:'Met the locked thresholds (not proof of an edge)',failed:'Did not meet the locked thresholds',inconclusive:'Inconclusive — fewer than 20 validation trades or insufficient evidence'};
- $('campaignForwardVerdict').textContent=labels[x.status];
- $('campaignForwardRegistration').textContent='Registered '+futuresTime(r.registeredAt)+' · '+r.sessions[0].date+' to '+r.endDate+' · 100 planned weekdays · validation begins '+r.sessions[r.split].date;
+ const labels={pending:'Pending',passed:'Met locked thresholds',failed:'Did not meet thresholds',inconclusive:'Inconclusive'};
+ $('campaignForwardVerdict').textContent=x.complete?'Plan complete — independent primary verdicts below.':'Pending — finish all planned sessions before judging either fixed rule.';
+ $('campaignForwardRegistration').textContent='Registered '+futuresTime(r.registeredAt)+' · '+r.sessions[0].date+' to '+r.endDate+' · 100 planned weekdays · selector validation begins '+r.sessions[r.split].date;
+ for(const v of x.fixedAssessments){
+  const a=v.assessment;
+  item('campaignForwardMetrics',strategyName(v.id)+' · '+labels[v.status],money(a.netPnl),a.trades+' closed trades · '+a.sessions+' completed days · full study mean − 2.5 SE '+(a.score==null?'—':money(a.score)));
+ }
+ item('campaignForwardMetrics','No trade · full study benchmark',money(x.benchmarkPnl),'Primary comparison for each fixed rule');
  const a=x.assessment;
- item('campaignForwardMetrics','Selector · carried validation',money(a.netPnl),a.trades+' closed trades · '+a.sessions+' completed days · daily score '+(a.score==null?'—':money(a.score)));
- item('campaignForwardMetrics','Activity across completed sessions',x.selected+' selected',x.warmup+' warmup · '+x.abstained+' insufficient evidence · '+x.excluded+' unavailable');
- for(const p of r.portfolios.filter(p=>p.id!=='expectancyConservative'))item('campaignForwardMetrics',p.name,money(p.validation.netPnl),p.validation.trades+' validation trades · supporting comparison');
+ item('campaignForwardMetrics','Selector · secondary validation · '+labels[x.status],money(a.netPnl),a.trades+' closed trades · '+a.sessions+' completed days · mean − 2 SE '+(a.score==null?'—':money(a.score))+' · inconclusive expected');
+ item('campaignForwardMetrics','Selector activity across completed sessions',x.selected+' selected',x.warmup+' warmup · '+x.abstained+' insufficient evidence · '+x.excluded+' unavailable');
+
 }
 function renderDailyReset(r){
  const available=['v76-model1-r8','v76-model1-r9'].includes(r.modelRevision);
@@ -898,7 +905,7 @@ function renderCampaignPortfolio(){
 }
 async function createForwardOpen(){
  if(!forwardAvailable||$('campaignForwardCreate').disabled)return;
- if(!confirm('Register 100 future MES US-open weekdays with $1,000, Preset A and the fixed 2 SE selector? Dates and settings cannot change. No data downloads or orders.'))return;
+ if(!confirm('Register 100 future MES US-open weekdays with $1,000 and Preset A? Both fixed rules are judged separately on all completed sessions (90 sessions, 20 trades, positive net and mean − 2.5 SE). The 2 SE selector is secondary. Dates, rules and thresholds cannot change. No data downloads or orders.'))return;
  clearCampaignQuote();clearFuturesQuote();
  await campaignRequest('futuresRunCreate',{mode:'forwardOpen'},d=>{if(!isForwardOpen(d.run))throw Error('Unexpected forward study response.');campaignPhase='overall';campaignSelected='expectancyConservative';renderCampaign(d.run)},'campaignForwardStatus');
 }

@@ -87,8 +87,9 @@
 <div id="futuresCampaignPanel" hidden>
 <section class="futures-card">
 <div class="row"><h2>US-open forward study</h2><span class="lab-tag">PAPER ONLY</span></div>
-<p>Register the next 100 weekdays before they occur. MES · 8:30–10:30 AM Central · $1,000 per portfolio · Preset A. Four comparisons: strict VWAP bounce, SMA + ATR stops, conservative selector and no-trade.</p>
+<p>Register the next 100 weekdays before they occur. MES · 8:30–10:30 AM Central · $1,000 per portfolio · Preset A. Primary comparisons: strict VWAP bounce and SMA + ATR stops against no-trade, using all 100 planned weekdays. Conservative selector is secondary.</p>
 <p class="futures-note">This is delayed prospective historical simulation, not live trading. Approve one completed session at a time, at least 24 hours after its window ends. The selector uses only earlier study results saved before that day's open (20 completed sessions and 20 candidate trades minimum, 30-session lookback, mean daily net P&amp;L − 2 sample SE &gt; $0). No automatic downloads, orders or parameter tuning.</p>
+<p class="futures-note">Each fixed rule is independently judged after the plan ends: at least 90 completed sessions, 20 closed trades, positive net and mean daily net P&amp;L − 2.5 sample SE &gt; $0. Zero-trade days count. Replay each day as soon as it is eligible to give the secondary selector timely evidence.</p>
 <button id="campaignForwardCreate" class="primary" disabled>Register forward study · no data charge</button>
 <p id="campaignForwardNote"></p><p id="campaignForwardStatus" role="status"></p>
 </section>
@@ -139,9 +140,9 @@
 <p>Each rule starts every completed session with the original fictional equity. Sum of session P&amp;L, not an account balance or compounded return. Reserve variants are omitted here because daily reset makes them identical to their unswept rules.</p><div id="campaignResetRanking"></div></details>
 <details id="campaignWalkForward" hidden><summary>Walk-forward choices &amp; abstentions</summary><p>Each policy independently chooses one rule before each session using prior completed daily-reset results only. Validation continues using earlier observed sessions, including earlier validation sessions. A selection is not a guaranteed fill.</p><label>Selector policy<select id="campaignWalkPolicy"><option value="expectancy">Original · 30 days / 1 SE</option><option value="expectancyConservative">Conservative · 30 days / 2 SE</option><option value="expectancyStrict">Very conservative · 30 days / 2.5 SE</option><option value="expectancyLong">Longer history · 60 days / 2 SE</option></select></label><p id="campaignWalkNote"></p><div id="campaignWalkLog"></div></details>
 <div id="campaignForwardReport" hidden>
-<h3>US-open forward study · primary validation</h3>
+<h3>US-open forward study · full-period primary assessments</h3>
 <p id="campaignForwardRegistration"></p><p id="campaignForwardVerdict" role="status"></p>
-<p class="futures-note">70/30 fixed chronological split. Only the conservative selector counts as primary; pass requires a complete plan, at least 20 closed validation trades, positive net profit and positive mean daily P&amp;L minus 2 sample SE. Other rows are supporting comparisons. No-trade days count. Unavailable days are recorded, never replaced. No live execution.</p>
+<p class="futures-note">Both fixed rules are independently evaluated over all completed future sessions, including zero-trade days. Each must complete at least 90 of 100 planned sessions and 20 closed trades, with positive net and mean daily P&amp;L minus 2.5 sample SE above zero. Too few sessions/trades is inconclusive; meeting the thresholds is not proof of an edge. The 70/30 split remains for the secondary selector: 20 validation trades, positive net and mean minus 2 SE above zero; inconclusive is expected. Unavailable days are recorded, never replaced, and exclusions can bias results. No live execution.</p>
 <div id="campaignForwardMetrics"></div>
 </div>
 <div id="campaignLimitExperiment" hidden>
