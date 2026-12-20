@@ -82,7 +82,7 @@ async function api(action,params={}){
 function item(target,left,right,detail){
  const box=document.createElement('div'),line=document.createElement('div'),title=document.createElement('strong'),value=document.createElement('span'),note=document.createElement('small');
  box.className='item';line.className='row';title.textContent=left;value.textContent=right;note.textContent=detail;
- line.append(title,value);box.append(line,note);$(target).append(box);return box;
+ line.append(title,value);box.append(line,note);(typeof target==='string'?$(target):target).append(box);return box;
 }
 function clearTicket(){ticket=null;hide('review')}
 const tradeAmount=()=>Number($('tradeAmount').value);

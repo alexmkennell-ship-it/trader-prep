@@ -161,7 +161,7 @@ const server=http.createServer((req,res)=>{
    await desk.locator('#stockOpenModel').filter({hasText:'gpt-6-luna'}).waitFor();
    acceptDialog=false;await desk.locator('#stockOpenRegister').click();assert.equal(actions.includes('stockOpenRegister'),false);
    acceptDialog=true;await desk.locator('#stockOpenRegister').click();await desk.locator('#stockOpenStatus').filter({hasText:'registered'}).waitFor();
-   assert.equal(await desk.locator('#stockOpenRegister').isDisabled(),true);assert.equal(await desk.locator('#stockOpenAI').isChecked(),false);
+   await desk.locator('#stockOpenRanking').filter({hasText:'Strict VWAP'}).waitFor();assert.equal(await desk.locator('#stockOpenRegister').isDisabled(),true);assert.equal(await desk.locator('#stockOpenAI').isChecked(),false);
    await page.screenshot({path:'test-screenshots/stock-open-'+viewport.width+'.png'});
    await desk.locator('#futuresLabTab').click();await desk.locator('#futuresStatusText').filter({hasText:'Worker key configured'}).waitFor();
    assert.match(await desk.locator('#futuresBudget').textContent(),/0 \/ 1000 downloads/);
