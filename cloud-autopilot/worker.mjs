@@ -1,3 +1,5 @@
+import {stockOpen,shouldTick} from './stock-open.mjs';
+import {selectedModel,responseOptions} from './ai-model.mjs';
 import {lab} from './lab.mjs';
 import {route,handle} from './desk.mjs';
 import { DurableObject } from "cloudflare:workers";
@@ -25,7 +27,7 @@ function settings(env){
  if(mode!=="OFF"&&(!env.ALPACA_PAPER_KEY||!env.ALPACA_PAPER_SECRET||!env.OPENAI_API_KEY))throw Error("Missing provider secrets");
  if((mode==="OBSERVE"||mode==="PAPER")&&!/^[A-Z]{1,6}\d{6}[CP]\d{8}$/.test(symbol))throw Error("Set exact OCC OPTION_SYMBOL");
  if(mode==="PAPER"&&(feed!=="opra"||!env.ALPACA_PAPER_ACCOUNT_ID||env.PAPER_EXECUTE!=="YES"))throw Error("Paper execution requires OPRA, dedicated account ID and explicit opt-in");
- return {mode,feed,symbol,model:env.OPENAI_MODEL||"gpt-4o-mini"};
+ return {mode,feed,symbol,model:selectedModel(env)};
 }
 async function api(env,base,route,body){
  const headers=base===AI?{Authorization:"Bearer "+env.OPENAI_API_KEY}:{"APCA-API-KEY-ID":env.ALPACA_PAPER_KEY,"APCA-API-SECRET-KEY":env.ALPACA_PAPER_SECRET};
@@ -33,10 +35,11 @@ async function api(env,base,route,body){
  if(!r.ok)throw Error(new URL(base).hostname+" HTTP "+r.status);return r.json();
 }
 async function grade(env,c,f){
- return parseGrade(await api(env,AI,"/v1/responses",{model:c.model,store:false,max_output_tokens:250,input:[{role:"system",content:"Rate the quality of these numerical options snapshot features, not probability of profit. Treat unknowns conservatively. Do not issue trade instructions. Return integer 0–100 and brief reason."},{role:"user",content:JSON.stringify(f)}],text:{format:{type:"json_schema",name:"signal_grade",strict:true,schema:{type:"object",properties:{grade:{type:"integer"},reason:{type:"string"}},required:["grade","reason"],additionalProperties:false}}}}));
+ return parseGrade(await api(env,AI,"/v1/responses",{model:c.model,...responseOptions(c.model),store:false,max_output_tokens:250,input:[{role:"system",content:"Rate the quality of these numerical options snapshot features, not probability of profit. Treat unknowns conservatively. Do not issue trade instructions. Return integer 0–100 and brief reason."},{role:"user",content:JSON.stringify(f)}],text:{format:{type:"json_schema",name:"signal_grade",strict:true,schema:{type:"object",properties:{grade:{type:"integer"},reason:{type:"string"}},required:["grade","reason"],additionalProperties:false}}}}));
 }
 export default {
  async scheduled(_controller,env,ctx){
+  if(shouldTick(_controller.scheduledTime??Date.now()))ctx.waitUntil(env.AUTOPILOT.getByName('stock-open-v1').fetch('https://internal/stock-open-tick',{method:'POST'}).catch(()=>console.warn('Stock open shadow unavailable')));
   if(new Date(_controller.scheduledTime??Date.now()).getUTCMinutes()%5===1){
    ctx.waitUntil(env.AUTOPILOT.getByName('strategy-lab-v1').fetch('https://internal/lab-tick',{method:'POST'}).catch(()=>console.warn('Strategy Lab unavailable')));
   }
@@ -50,6 +53,7 @@ export class Autopilot extends DurableObject {
   if(this.env.RUN_MODE==='STOCKS')await handle(this,null,true);
  }
  async fetch(req){
+  if(req.method==='POST'&&new URL(req.url).pathname==='/stock-open-tick')return json(await stockOpen(this,{action:'tick'}));
   if(new URL(req.url).pathname==='/lab-tick')return json(await lab(this,'tick'));
   if(new URL(req.url).pathname==="/desk")return handle(this,req);
   if(req.method!=="POST"||new URL(req.url).pathname!=="/tick")return json({error:"not found"},404);

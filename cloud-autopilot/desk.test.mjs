@@ -526,7 +526,7 @@ test('post-AI price drift skips a check without ending the entry window',async()
  assert.match(status.notice,/next scheduled check/);
  const d=await send('decisions');const hold=d.rows.find(x=>x.source==='Entry filter');
  assert.ok(hold.relatedDecision);const ai=d.rows.find(x=>x.id===hold.relatedDecision);
- assert.equal(ai.promptMeta.system,request.input[0].content);assert.equal(ai.promptMeta.temperature,0);
+ assert.equal(ai.promptMeta.system,request.input[0].content);assert.equal(ai.promptMeta.temperature,null);assert.equal(ai.promptMeta.reasoningEffort,'none');
  const state=await obj.deskReady;state.auto.next=0;
  global.fetch=original;data.fill=true;await send('tick');
  assert.equal(calls[0].type,'limit');assert.equal(calls[1].type,'stop');
@@ -574,4 +574,52 @@ test('private cache controls require desk authentication and route only to Futur
  const request=authorization=>new Request('https://test/desk',{method:'POST',headers:{origin,authorization,'content-type':'application/json'},body:JSON.stringify(body)});
  assert.equal((await route(request('Bearer wrong-desk-test-token-never-a-real-secret-1234567890'),env)).status,401);assert.equal(calls,0);
  assert.equal((await route(request('Bearer '+token),env)).status,200);assert.equal(calls,1);
+});
+
+test('Luna stock assist uses strict no-reasoning Responses and journals returned model and cost',async()=>{
+ const {send,calls}=setup(), fetchFixture=global.fetch;
+ let request;
+ global.fetch=async(url,opt)=>{
+  if(new URL(url).pathname!=='/v1/responses')return fetchFixture(url,opt);
+  request=JSON.parse(opt.body);
+  return Response.json({model:'gpt-6-luna',status:'completed',usage:{input_tokens:1000,output_tokens:100,input_tokens_details:{cached_tokens:300,cache_write_tokens:200}},output:[{content:[{type:'output_text',text:'{"side":"buy","reason":"fixture"}'}]}]});
+ };
+ const {ticket}=await send('assist');
+ assert.equal(ticket.reason,'fixture');assert.equal(calls.length,0);
+ assert.equal(request.model,'gpt-6-luna');assert.deepEqual(request.reasoning,{effort:'none'});
+ assert.equal(request.store,false);assert.ok(!('temperature' in request));
+ assert.equal(request.text.format.strict,true);
+ const journal=await send('decisions');
+ const row=journal.rows.find(d=>d.usage?.model==='gpt-6-luna');
+ assert.equal(row.promptMeta.reasoningEffort,'none');
+ assert.ok(Math.abs(row.usage.cost-.000128)<1e-12);
+});
+
+test('Luna refusals, incomplete responses, malformed JSON and provider errors cannot submit',async()=>{
+ for(const failed of [
+  {status:'completed',output:[{content:[{type:'refusal',refusal:'fixture'}]}]},
+  {status:'incomplete',output:[{content:[{type:'output_text',text:'{"side":"buy","reason":"fixture"}'}]}]},
+  {status:'completed',output:[{content:[{type:'output_text',text:'{'}]}]},
+  null
+ ]){
+  const {send,calls}=setup(), fetchFixture=global.fetch;
+  global.fetch=async(url,opt)=>new URL(url).pathname!=='/v1/responses'?fetchFixture(url,opt):
+   failed?Response.json(failed):new Response(null,{status:503});
+  assert.ok((await send('assist')).error);
+  await send('start',{confirm:true});await send('tick');
+  assert.equal(calls.length,0);
+ }
+});
+
+test('explicit legacy stock override preserves the original request shape',async()=>{
+ const {send,env}=setup(), fetchFixture=global.fetch;
+ env.OPENAI_MODEL='gpt-4o-mini-2024-07-18';
+ let request;
+ global.fetch=async(url,opt)=>{
+  if(new URL(url).pathname==='/v1/responses')request=JSON.parse(opt.body);
+  return fetchFixture(url,opt);
+ };
+ assert.ok((await send('assist')).ticket);
+ assert.equal(request.model,env.OPENAI_MODEL);assert.equal(request.temperature,0);
+ assert.ok(!('reasoning' in request));
 });

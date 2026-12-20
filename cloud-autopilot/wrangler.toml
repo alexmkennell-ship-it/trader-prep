@@ -11,7 +11,7 @@ preview_urls = false
 # keep_vars preserves their current values. Missing flags default to locked.
 OPTION_FEED = "indicative"
 OPTION_SYMBOL = ""
-OPENAI_MODEL = "gpt-4o-mini"
+OPENAI_MODEL = "gpt-6-luna"
 
 [triggers]
 crons = ["* * * * 1-5"]
