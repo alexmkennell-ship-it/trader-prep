@@ -150,7 +150,7 @@ function showStockClock(){
  label.dataset.state=state;
  const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
  if(next.textContent!==detail)next.textContent=detail;
- $('deskBuild').textContent='UI v76.5 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+ $('deskBuild').textContent='UI v76.6 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
 }
 let monitorServerAt=0,monitorReceivedAt=0;
 const monitorNow=()=>monitorServerAt?monitorServerAt+Math.max(0,Date.now()-monitorReceivedAt):Date.now();
@@ -430,7 +430,47 @@ function drawLab(data){
  }
  select(data.books[selection]);
 }
+// Prospective one-day SPY simulation; never uses desk order actions.
+let stockOpenBusy=false,stockOpenData=null;
+function stockOpenRender(d){
+ const auth=!!(connected&&ready&&token);if(!auth)d=null;stockOpenData=d;const study=d?.study,active=study&&['registered','running'].includes(study.status);
+ $('stockOpenStatus').textContent=!auth?'Connect to view the trial.':!d?'Checking trial…':study?study.date+' · '+study.status+' · SPY · $50 each':'No open trial registered.';
+ $('stockOpenModel').textContent=d?'Configured AI model: '+d.model:'';
+ $('stockOpenRegister').disabled=!auth||!d||!!active||stockOpenBusy;
+ $('stockOpenAI').disabled=!auth||!d||!!active||stockOpenBusy||d?.model!=='gpt-6-luna';
+ if(!auth||!d||active||d?.model!=='gpt-6-luna')$('stockOpenAI').checked=false;
+ $('stockOpenRefresh').disabled=!auth||stockOpenBusy;
+ $('stockOpenCancel').hidden=!active;$('stockOpenCancel').disabled=stockOpenBusy;
+ $('stockOpenCheckModel').disabled=!auth||stockOpenBusy||d?.model!=='gpt-6-luna';
+ $('stockOpenResults').hidden=!study;
+ if(!study)return;
+ $('stockOpenCoverage').textContent=[study.observed+' observed quote minutes / 120',study.missed+' failed quote minutes',study.barsAvailable+' completed bars',study.ai?study.aiAttempts+' AI attempts · estimated '+Number(study.aiCost||0).toFixed(6)+' USD'+(study.aiUnknown?' · '+study.aiUnknown+' unknown cost':''):'AI shadow off',study.note].filter(Boolean).join(' · ');
+ $('stockOpenRanking').replaceChildren();
+ for(const p of study.portfolios){
+  item($('stockOpenRanking'),p.name,p.net===null?'Unresolved':money(p.net),'Drawdown '+money(p.drawdown)+' · '+p.trades.length+' closed · '+p.signals+' signals'+(p.position?' · virtual position open':'')+(p.reserve?' · reserve '+money(p.reserve):''));
+  if(p.trades.length){const dt=document.createElement('details'),title=document.createElement('summary');title.textContent=p.name+' trade history';dt.append(title);
+   for(const t of p.trades)item(dt,t.reason,money(t.net),stamp(t.entryAt)+' → '+stamp(t.exitAt));$('stockOpenRanking').append(dt);}
+ }
+}
+async function stockOpenRequest(action,params={}){
+ if(stockOpenBusy||!connected||!ready||!token)return;
+ const sessionToken=token;stockOpenBusy=true;stockOpenRender(stockOpenData);$('stockOpenMessage').textContent='';
+ try{const d=await api(action,params);
+  if(token!==sessionToken||!connected||!ready)return;
+  if(d.stockOpenVersion!==1)throw Error('V76.6 backend update required.');
+  if(d.modelCheck){$('stockOpenMessage').textContent='Luna synthetic check passed · estimated '+(d.usage?.cost==null?'cost unknown':Number(d.usage.cost).toFixed(6)+' USD');}
+  else stockOpenData=d;
+ }catch(e){$('stockOpenMessage').textContent=e.message}
+ finally{stockOpenBusy=false;stockOpenRender(stockOpenData);}
+}
+$('stockOpenRefresh').onclick=()=>stockOpenRequest('stockOpenStatus');
+$('stockOpenRegister').onclick=()=>{const includeAI=$('stockOpenAI').checked;if(confirm('Register the next weekday SPY open trial? No broker orders.'+(includeAI?' Includes up to 24 metered OpenAI calls.':' No AI calls.')))stockOpenRequest('stockOpenRegister',{confirm:true,includeAI});};
+$('stockOpenCancel').onclick=()=>{if(confirm('Stop this virtual trial? Open virtual positions will be unresolved and the date cannot be restarted.'))stockOpenRequest('stockOpenCancel');};
+$('stockOpenCheckModel').onclick=()=>{if(confirm('Send one synthetic Luna request? This uses your OpenAI API balance but no broker or market data.'))stockOpenRequest('stockOpenModelCheck',{confirm:true});};
+setInterval(()=>{if(currentPage==='lab'&&labKind==='stocks'&&connected&&ready&&!document.hidden)stockOpenRequest('stockOpenStatus')},60000);
+
 async function loadLab(){
+ if(connected&&ready&&token)stockOpenRequest('stockOpenStatus');else {stockOpenData=null;stockOpenRender(null);}
  const seq=++labSeq,auth=connected&&ready&&!!token;
  const replay=labMode==='labReplay';
  $('replay').setAttribute('aria-pressed',replay);$('forward').setAttribute('aria-pressed',!replay);

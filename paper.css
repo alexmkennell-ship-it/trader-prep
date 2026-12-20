@@ -206,3 +206,6 @@ a,summary{color:var(--tp-accent)}
 #futuresCampaignPanel select{display:block;width:100%;min-width:0;max-width:100%;font-size:16px;background:var(--tp-input);color:var(--tp-text);border:1px solid var(--tp-line);border-radius:11px;padding:10px;margin:6px 0;min-height:44px}
 #campaignEndDate{appearance:none;-webkit-appearance:none;min-width:0;max-width:100%;width:100%}
 .campaign-metrics strong{font-size:20px}
+
+#stockOpenCard input[type=checkbox]{display:inline-block;width:20px;min-height:20px;height:20px;margin:0 8px 0 0;vertical-align:middle}
+#stockOpenCard .row{flex-wrap:wrap}

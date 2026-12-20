@@ -172,7 +172,7 @@ test('V76.1 cache opt-in, honest free/paid labels, explicit approval and signal-
 });
 
 test('V76.2 capacity is visible, preserves revision 7, and bounds approval to the next 30 dates',()=>{
- assert.match(html,/id="appVersion">v76\.5/);
+ assert.match(html,/id="appVersion">v76\.6/);
  for(const count of [50,75,100])assert.match(paper,new RegExp('<option value="'+count+'">'+count+' sessions'));
  assert.match(paper,/\$1\.00 per UTC day/);
  assert.match(js,/studyCounts=\[5,10,20,30,50,75,100\],batchSize=30/);
@@ -184,7 +184,7 @@ test('V76.2 capacity is visible, preserves revision 7, and bounds approval to th
 });
 
 test('V76.3 distinguishes daily-reset evidence from carried equity and shows the causal selector',()=>{
- assert.match(html,/id="appVersion">v76\.5/);
+ assert.match(html,/id="appVersion">v76\.6/);
  assert.match(paper,/Sum of session P&amp;L, not an account balance/);
  assert.match(paper,/30-session lookback \/ 20-session minimum with 1, 2 or 2.5/);
  assert.match(paper,/60-session lookback \/ 50-session minimum with 2 SE/);
@@ -211,7 +211,7 @@ test('V76.4 marks the registered limit variant separately from exploratory resul
 });
 
 test('V76.5 registers a locked future open plan without data requests; existing studies remain supported',()=>{
- assert.match(html,/id="appVersion">v76\.5/);
+ assert.match(html,/id="appVersion">v76\.6/);
  assert.match(paper,/US-open forward study/);
  assert.match(paper,/delayed prospective historical simulation, not live trading/);
  assert.match(js,/forwardAvailable=d\.forwardStudyVersion===1/);
@@ -231,4 +231,12 @@ test('forward primary assessments use both fixed rules across all prospective se
  assert.match(js,/x.fixedAssessments/);
  assert.match(js,/No trade · full study benchmark/);
  assert.match(js,/Selector · secondary validation/);
+});
+
+test('V76.6 stock open experiment requires confirmation and never submits orders',()=>{
+ assert.match(paper,/id="stockOpenRegister" class="primary" disabled/);
+ assert.match(paper,/id="stockOpenAI" disabled/);
+ const block=js.slice(js.indexOf('// Prospective one-day SPY'),js.indexOf('async function loadLab'));
+ assert.match(block,/confirm\('Register/);assert.match(block,/stockOpenRegister',{confirm:true,includeAI}/);
+ assert.doesNotMatch(block,/api\('(?:start|confirm|buy|sell)'/);
 });
