@@ -1,3 +1,5 @@
+import {stockOpen,stockOpenActions} from './stock-open.mjs';
+import {selectedModel,responseOptions} from './ai-model.mjs';
 import {protect,stream,disconnect} from './guard.mjs';
 import {init,saveDip,usage,record,attempt,reconcile,sync,report} from './decisions.mjs';
 import {lab} from './lab.mjs';
@@ -28,7 +30,7 @@ export async function route(req,env){
  if(body.length>1024)return response({error:'Request too large'},400);
  let action;
  try{action=JSON.parse(body)?.action}catch{return response({error:'Invalid request'},400)}
- const dest=futuresActions.has(action)?'futures-lab-v1':action==='labReplay'||action==='labForward'?'strategy-lab-v1':'singleton';
+ const dest=stockOpenActions.has(action)?'stock-open-v1':futuresActions.has(action)?'futures-lab-v1':action==='labReplay'||action==='labForward'?'strategy-lab-v1':'singleton';
  return env.AUTOPILOT.getByName(dest).fetch('https://internal/desk',{method:'POST',body});
 }
 async function api(env,path,body,method=body?'POST':'GET'){
@@ -99,15 +101,16 @@ async function propose(env,symbol,snap,budget=25){
  try{input=features({symbol,q,bars:bars.bars,benchmark:symbol==='SPY'?bars.bars:benchmark?.bars,close:snap.close,budget,shares:Number(p?.qty||0),now})}
  catch{throw new EntrySkipped('Entry filter · need recent completed regular-session IEX minute bars.')}
  const system='Paper stock simulation only. Compare completed minute OHLCV bars, rolling 30-minute VWAP if available, price range, spread cost, minutes to close and SPY context if available. Missing features are unknown, never invent them. Prefer hold unless evidence supports an entry after estimated spread cost. Avoid chasing a move or assuming a rising price will continue. Choose buy when flat, sell only an existing long, or hold. Give a short factual reason, no forecasts.';
- const model=env.OPENAI_MODEL||'gpt-4o-mini';
- const sampling=/^gpt-4o-mini(?:-\d{4}-\d{2}-\d{2})?$/.test(model)?{temperature:0}:{};
- const promptMeta={system,requestedModel:model,temperature:sampling.temperature??null};
+ const model=selectedModel(env);
+ const sampling=responseOptions(model,{legacyTemperature:true});
+ const promptMeta={system,requestedModel:model,temperature:sampling.temperature??null,
+  ...(sampling.reasoning?{reasoningEffort:sampling.reasoning.effort}:{})};
  let result;
  try{result=await api(env,'/v1/responses',{model,...sampling,store:false,max_output_tokens:240,
  input:[{role:'system',content:system},{role:'user',content:JSON.stringify(input)}],
  text:{format:{type:'json_schema',name:'paper',strict:true,schema:{type:'object',additionalProperties:false,properties:{side:{type:'string',enum:['buy','sell','hold']},reason:{type:'string'}},required:['side','reason']}}}})}
  catch(e){e.strategyInput=input;e.promptMeta=promptMeta;throw e}
- const tokens=usage(result,env.OPENAI_MODEL||'gpt-4o-mini');
+ const tokens=usage(result,model);
  let choice;
  try{choice=JSON.parse(result.output?.flatMap(o=>o.content||[]).find(c=>c.type==='output_text')?.text||'{}')}catch{}
  const context={usage:tokens,strategyInput:input,promptVersion:2,promptMeta};
@@ -535,6 +538,7 @@ async function run(obj,body,tick){
 export async function handle(obj,req,tick=false){
  let body={};
  if(!tick)try{body=await req.json();if(!body?.action)throw Error()}catch{return response({error:'Invalid request.'},400)}
+ if(stockOpenActions.has(body.action)){const result=await stockOpen(obj,body);return response(result,result.error?400:200);}
  if(futuresActions.has(body.action)){
   const result=await futuresLab(obj,body);return response(result,result.error?400:200);
  }

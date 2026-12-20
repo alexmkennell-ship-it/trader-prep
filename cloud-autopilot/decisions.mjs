@@ -1,3 +1,4 @@
+import {isLuna,is4oMini} from './ai-model.mjs';
 // Private SQLite ledger, scoped to the authenticated paper account.
 const eastern=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'});
 const day=ms=>{
@@ -13,7 +14,14 @@ export function usage(result,model){
  const u=result?.usage, input=u?.input_tokens,output=u?.output_tokens,cached=u?.input_tokens_details?.cached_tokens??0;
  model=result?.model||model;
  if(![input,output,cached].every(n=>Number.isSafeInteger(n)&&n>=0)||cached>input)return {model,cost:null};
- const cost=/^gpt-4o-mini(-\d{4}-\d{2}-\d{2})?$/.test(model)?((input-cached)*.15+cached*.075+output*.60)/1e6:null;
+ // Standard short-context text rates, USD per million tokens. No paid tools or tier override.
+ if(isLuna(model)){
+  const written=u?.input_tokens_details?.cache_write_tokens??0;
+  if(!Number.isSafeInteger(written)||written<0||written>input-cached||input>272000)return {model,input,output,cached,cost:null};
+  const cost=((input-cached-written)*.10+cached*.01+written*.125+output*.50)/1e6;
+  return {model,input,output,cached,written,cost};
+ }
+ const cost=is4oMini(model)?((input-cached)*.15+cached*.075+output*.60)/1e6:null;
  return {model,input,output,cached,cost};
 }
 export function record(db,snap,symbol,idea,source,budget){
