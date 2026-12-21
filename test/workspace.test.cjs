@@ -249,3 +249,14 @@ test('stock open decision journal distinguishes unrecorded minutes, filters and 
  assert.match(js,/d.aiReason/);
  assert.match(js,/traderprep-stock-journal-/);
 });
+
+test('journal incremental sync retains earlier rows, corrects latest row and resets across registrations',()=>{
+ const merge=Function('return '+js.slice(js.indexOf('function mergeStockOpenStatus('),js.indexOf('function stockOpenRender(')))();
+ const base={study:{date:'2026-12-21',registeredAt:1,journal:[{code:'first'},{code:'pending'}]}};
+ const update={study:{date:'2026-12-21',registeredAt:1,journal:[{code:'hold'},{code:'next'}]},journalSync:{offset:1,total:3}};
+ assert.deepEqual(merge(base,update).study.journal,[{code:'first'},{code:'hold'},{code:'next'}]);
+ assert.throws(()=>merge(base,{...update,study:{...update.study,date:'2026-12-22'}}));
+ assert.throws(()=>merge(base,{...update,journalSync:{offset:1,total:4}}));
+ assert.deepEqual(merge(base,{study:{date:'2026-12-22',registeredAt:2,journal:[]},journalSync:{offset:0,total:0}}).study.journal,[]);
+ assert.match(paper,/id="stockOpenHistoryOpen"/);assert.match(js,/stockOpenArchive/);
+});

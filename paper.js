@@ -431,10 +431,13 @@ function drawLab(data){
  select(data.books[selection]);
 }
 // Prospective one-day SPY simulation; never uses desk order actions.
-let stockOpenBusy=false,stockOpenData=null;
+let stockOpenBusy=false,stockOpenData=null,stockOpenArchived=null,stockOpenHistoryBefore=null,stockOpenHistoryBusy=false,stockOpenHistorySeq=0;
 const stockJournalClock=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',hour:'numeric',minute:'2-digit'});
 const stockJournalLabel=code=>({bar_gap:'Missing opening-window bars',ai_hold:'AI chose hold',ai_not_scheduled:'AI not scheduled',quote_stale:'Stale quote',position_open:'Holding position',vwap_trend:'VWAP trend rejected',vwap_retest:'VWAP retest rejected',vwap_rejection:'VWAP confirmation rejected',no_signal:'No entry signal',regime_no_signal:'Routed strategy did not signal',benchmark:'No-trade benchmark',entry:'Virtual entry',exit:'Virtual exit',window_exit:'Window exit'}[code]||String(code).replace(/_/g,' '));
+const stockJournalStudy=()=>stockOpenArchived||stockOpenData?.study;
 function stockOpenJournalRender(study){
+ $('stockOpenJournalTitle').textContent='Decision journal'+(study?' · '+study.date:'')+(stockOpenArchived?' (archived)':'');
+ $('stockOpenHistoryCurrent').hidden=!stockOpenArchived;
  const rows=Array.isArray(study?.journal)?study.journal:[];
  const session=rows.filter(r=>r.phase==='session');
  const elapsed=study?.status==='complete'||study?.status==='incomplete'?120:session.length?Math.max(...session.map(r=>r.minute))-510+1:0;
@@ -463,11 +466,56 @@ function stockOpenJournalRender(study){
   item('stockOpenJournalRows',stockJournalClock.format(r.at)+' CT',stockJournalLabel(d.code),context);
  }
 }
-$('stockOpenJournalPortfolio').onchange=()=>{$('stockOpenJournalFilter').value='';stockOpenJournalRender(stockOpenData?.study)};
-$('stockOpenJournalFilter').onchange=()=>stockOpenJournalRender(stockOpenData?.study);
-$('stockOpenJournalExport').onclick=()=>{const s=stockOpenData?.study;if(!s?.journal?.length)return;downloadStudyJSON({journalVersion:1,date:s.date,symbol:s.symbol,status:s.status,journalStartedAt:s.journalStartedAt,observed:s.observed,missed:s.missed,portfolios:s.portfolios.map(({id,name})=>({id,name})),journal:s.journal},'traderprep-stock-journal-'+s.date+'.json')};
+$('stockOpenJournalPortfolio').onchange=()=>{$('stockOpenJournalFilter').value='';stockOpenJournalRender(stockJournalStudy())};
+$('stockOpenJournalFilter').onchange=()=>stockOpenJournalRender(stockJournalStudy());
+$('stockOpenJournalExport').onclick=()=>{const s=stockJournalStudy();if(!s?.journal?.length)return;downloadStudyJSON({journalVersion:1,date:s.date,symbol:s.symbol,status:s.status,journalStartedAt:s.journalStartedAt,observed:s.observed,missed:s.missed,portfolios:s.portfolios.map(({id,name})=>({id,name})),journal:s.journal},'traderprep-stock-journal-'+s.date+'.json')};
+function stockOpenHistoryControls(){
+ const enabled=!!(connected&&ready&&token&&stockOpenData?.journalHistoryVersion===1&&!stockOpenHistoryBusy);
+ $('stockOpenHistoryLoad').disabled=!enabled;
+ $('stockOpenHistoryDate').disabled=!enabled||$('stockOpenHistoryDate').options.length<=1;
+ $('stockOpenHistoryOpen').disabled=!enabled||!$('stockOpenHistoryDate').value;
+ $('stockOpenHistoryMore').hidden=!stockOpenHistoryBefore;
+ $('stockOpenHistoryMore').disabled=!enabled;
+}
+function clearStockOpenHistory(){
+ stockOpenHistorySeq++;stockOpenHistoryBusy=false;stockOpenArchived=null;stockOpenHistoryBefore=null;
+ const select=$('stockOpenHistoryDate');select.replaceChildren(new Option('Choose an archived date',''));
+ $('stockOpenHistoryMessage').textContent='';stockOpenHistoryControls();
+}
+async function stockOpenHistoryRequest(action,params={}){
+ if(stockOpenHistoryBusy||!connected||!ready||!token||stockOpenData?.journalHistoryVersion!==1)return;
+ const t=token,seq=++stockOpenHistorySeq;stockOpenHistoryBusy=true;stockOpenHistoryControls();$('stockOpenHistoryMessage').textContent='Loading…';
+ try{
+  const d=await api(action,params);
+  if(seq!==stockOpenHistorySeq||t!==token||!connected||!ready)return;
+  if(d.journalHistoryVersion!==1)throw Error('Journal history unavailable.');
+  if(action==='stockOpenHistory'){
+   const select=$('stockOpenHistoryDate');if(!params.before)select.replaceChildren(new Option('Choose an archived date',''));
+   for(const entry of d.entries||[])if(!Array.from(select.options).some(o=>o.value===entry.date))select.append(new Option(entry.date+' · '+entry.status+' · '+entry.journalMinutes+' recorded minutes',entry.date));
+   stockOpenHistoryBefore=d.nextBefore||null;
+   $('stockOpenHistoryMessage').textContent=select.options.length>1?'Choose a saved date.':'No previous trials archived yet.';
+  }else{
+   stockOpenArchived=d.archive;
+   $('stockOpenHistoryMessage').textContent='Viewing archived journal: '+d.archive.date+'. Live trial results above are unchanged.';
+   stockOpenJournalRender(stockJournalStudy());
+  }
+ }catch(e){if(seq===stockOpenHistorySeq&&t===token)$('stockOpenHistoryMessage').textContent=e.message}
+ finally{if(seq===stockOpenHistorySeq){stockOpenHistoryBusy=false;stockOpenHistoryControls()}}
+}
+$('stockOpenHistoryLoad').onclick=()=>stockOpenHistoryRequest('stockOpenHistory');
+$('stockOpenHistoryMore').onclick=()=>{if(stockOpenHistoryBefore)stockOpenHistoryRequest('stockOpenHistory',{before:stockOpenHistoryBefore})};
+$('stockOpenHistoryDate').onchange=stockOpenHistoryControls;
+$('stockOpenHistoryOpen').onclick=()=>stockOpenHistoryRequest('stockOpenArchive',{date:$('stockOpenHistoryDate').value});
+$('stockOpenHistoryCurrent').onclick=()=>{stockOpenHistorySeq++;stockOpenHistoryBusy=false;stockOpenArchived=null;$('stockOpenHistoryMessage').textContent='Viewing current trial.';stockOpenJournalRender(stockJournalStudy());stockOpenHistoryControls()};
+function mergeStockOpenStatus(previous,d){
+ if(!d.journalSync||!d.study)return d; // backward-compatible full response
+ const {offset,total}=d.journalSync,base=previous?.study,rows=d.study.journal;
+ if(!Number.isInteger(offset)||offset<0||!Number.isInteger(total)||!Array.isArray(rows)||offset+rows.length!==total)throw Error('Invalid journal update; refresh again.');
+ if(offset&&(base?.date!==d.study.date||base?.registeredAt!==d.study.registeredAt||!Array.isArray(base.journal)||base.journal.length<offset))throw Error('Journal changed; refresh again.');
+ return {...d,study:{...d.study,journal:[...(offset?base.journal.slice(0,offset):[]),...rows]}};
+}
 function stockOpenRender(d){
- const auth=!!(connected&&ready&&token);if(!auth)d=null;stockOpenData=d;const study=d?.study,active=study&&['registered','running'].includes(study.status);
+ const auth=!!(connected&&ready&&token);if(!auth){d=null;clearStockOpenHistory()}stockOpenData=d;const study=d?.study,active=study&&['registered','running'].includes(study.status);
  $('stockOpenStatus').textContent=!auth?'Connect to view the trial.':!d?'Checking trial…':study?study.date+' · '+study.status+' · SPY · $50 each':'No open trial registered.';
  $('stockOpenModel').textContent=d?'Configured AI model: '+d.model:'';
  $('stockOpenRegister').disabled=!auth||!d||!!active||stockOpenBusy;
@@ -477,8 +525,9 @@ function stockOpenRender(d){
  $('stockOpenCancel').hidden=!active;$('stockOpenCancel').disabled=stockOpenBusy;
  $('stockOpenCheckModel').disabled=!auth||stockOpenBusy||d?.model!=='gpt-6-luna';
  $('stockOpenResults').hidden=!study;
+ stockOpenHistoryControls();
  if(!study)return;
- stockOpenJournalRender(study);
+ stockOpenJournalRender(stockJournalStudy());
  $('stockOpenCoverage').textContent=[study.observed+' observed quote minutes / 120',study.missed+' failed quote minutes',study.barsAvailable+' completed bars',study.ai?study.aiAttempts+' AI attempts · estimated '+Number(study.aiCost||0).toFixed(6)+' USD'+(study.aiUnknown?' · '+study.aiUnknown+' unknown cost':''):'AI shadow off',study.note].filter(Boolean).join(' · ');
  $('stockOpenRanking').replaceChildren();
  for(const p of study.portfolios){
@@ -490,11 +539,22 @@ function stockOpenRender(d){
 async function stockOpenRequest(action,params={}){
  if(stockOpenBusy||!connected||!ready||!token)return;
  const sessionToken=token;stockOpenBusy=true;stockOpenRender(stockOpenData);$('stockOpenMessage').textContent='';
- try{const d=await api(action,params);
+ try{
+  const previous=stockOpenData,study=previous?.study;
+  const cursor=action==='stockOpenStatus'&&study&&Array.isArray(study.journal)?{date:study.date,registeredAt:study.registeredAt,count:study.journal.length}:null;
+  let d=await api(action,cursor?{...params,cursor}:params);
   if(token!==sessionToken||!connected||!ready)return;
   if(d.stockOpenVersion!==1)throw Error('V76.6 backend update required.');
   if(d.modelCheck){$('stockOpenMessage').textContent='Luna synthetic check passed · estimated '+(d.usage?.cost==null?'cost unknown':Number(d.usage.cost).toFixed(6)+' USD');}
-  else stockOpenData=d;
+  else {
+   try{stockOpenData=mergeStockOpenStatus(previous,d)}
+   catch(e){
+    if(action!=='stockOpenStatus'||!cursor)throw e;
+    d=await api('stockOpenStatus');if(token!==sessionToken||!connected||!ready)return;
+    stockOpenData=mergeStockOpenStatus(null,d);
+   }
+   if(action==='stockOpenRegister'){clearStockOpenHistory()}
+  }
  }catch(e){$('stockOpenMessage').textContent=e.message}
  finally{stockOpenBusy=false;stockOpenRender(stockOpenData);}
 }

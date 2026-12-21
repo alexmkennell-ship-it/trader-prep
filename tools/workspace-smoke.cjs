@@ -17,7 +17,7 @@ const server=http.createServer((req,res)=>{
   for(const viewport of [{width:390,height:844},{width:1280,height:900}]){
    const context=await browser.newContext({viewport,serviceWorkers:'block'});
    const page=await context.newPage(),actions=[],errors=[];
-   let fixture='idle',acceptDialog=false,dialogs=0,quotedSpec=null,study=null,studyQuote=false,pairedStudy=null,openTrial=null;const studies=new Map();let cache={enabled:false,count:0,capacity:500},singleCached=false;
+   let fixture='idle',acceptDialog=false,dialogs=0,quotedSpec=null,study=null,studyQuote=false,pairedStudy=null,openTrial=null,syncStage=0;const studies=new Map();let cache={enabled:false,count:0,capacity:500},singleCached=false;
    page.on('pageerror',e=>errors.push(e.message));
    page.on('dialog',d=>{dialogs++;return acceptDialog?d.accept():d.dismiss()});
    await page.route('**/*',async route=>{
@@ -28,14 +28,21 @@ const server=http.createServer((req,res)=>{
      const headers={'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type'};
      if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
      const request=JSON.parse(req.postData()||'{}'),action=request.action;actions.push(action);
-     if(!['status','decisions','labReplay','labForward','stockOpenStatus','stockOpenRegister','futuresStatus','futuresCacheConfigure','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresBatchQuote','futuresRunSkip'].includes(action))return route.fulfill({status:403,headers,json:{error:'Test disallows trading actions'}});
+     if(!['status','decisions','labReplay','labForward','stockOpenStatus','stockOpenRegister','stockOpenHistory','stockOpenArchive','futuresStatus','futuresCacheConfigure','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresBatchQuote','futuresRunSkip'].includes(action))return route.fulfill({status:403,headers,json:{error:'Test disallows trading actions'}});
      const now=Date.now();
      const signalRoute={kind:'signalFirst',regime:'pullback',strategy:'vwapBounce',candidates:2,estimatedRisk:18.25,netRatio:1.47,entryRisk:18.25,entryNetRatio:1.47};
      const mockRoute={kind:'pullback',strategy:'vwapBounce',efficiency:.35,volatilityRatio:1.1,direction:1};
      let body=action==='status'?{deskVersion:71,strategyVersion:1,recoveryVersion:1,monitorVersion:1,guardVersion:1,fractionalVersion:1,enabled:true,accountIdStatus:'matched',paperAccountId:'12345678-1234-1234-1234-123456789abc',accountAsOf:now,monitor:{at:now},market:{open:true,at:now,next:now+3600000},risk:{dailyBuyMax:250,dailyLossMax:25},riskUsed:0,lossUsed:0,equity:100000.49,cash:100000.49,power:200000.98,day:.46,positions:[],orders:[],journalRealized:{count:0,pnl:0}}:action==='decisions'?{start:'2026-12-17',end:'2026-12-18',summary:{n:0},groups:[],rows:[],page:0}:{warning:'No fixture results',labels:['Start'],books:[],gaps:0,updated:now};
      if(action==='stockOpenStatus'||action==='stockOpenRegister'){
-      if(action==='stockOpenRegister'){assert.equal(request.confirm,true);assert.equal(request.includeAI,false);openTrial={date:'2026-12-21',status:'registered',observed:0,missed:0,barsAvailable:0,ai:false,symbol:'SPY',journalStartedAt:Date.parse('2026-12-21T14:35:00Z'),journal:[{at:Date.parse('2026-12-21T14:35:00Z'),minute:515,phase:'session',bars:{actual:4,expected:5},quote:{spreadBps:2},decisions:{vwapBounce:{code:'bar_gap',detail:'Missing IEX bars'},none:{code:'benchmark',detail:'No trading'}}}],portfolios:[{id:'vwapBounce',name:'Strict VWAP',net:0,drawdown:0,trades:[],signals:0},{id:'none',name:'No trade',net:0,drawdown:0,trades:[],signals:0}]};}
-      body={stockOpenVersion:1,model:'gpt-6-luna',study:openTrial};
+      if(action==='stockOpenRegister'){assert.equal(request.confirm,true);assert.equal(request.includeAI,false);openTrial={date:'2026-12-21',registeredAt:Date.parse('2026-12-20T22:00:00Z'),status:'registered',observed:0,missed:0,barsAvailable:0,ai:false,symbol:'SPY',journalStartedAt:Date.parse('2026-12-21T14:35:00Z'),journal:[{at:Date.parse('2026-12-21T14:35:00Z'),minute:515,phase:'session',bars:{actual:4,expected:5},quote:{spreadBps:2},decisions:{vwapBounce:{code:'bar_gap',detail:'Missing IEX bars'},none:{code:'benchmark',detail:'No trading'}}}],portfolios:[{id:'vwapBounce',name:'Strict VWAP',net:0,drawdown:0,trades:[],signals:0},{id:'none',name:'No trade',net:0,drawdown:0,trades:[],signals:0}]};}
+      if(action==='stockOpenStatus'&&openTrial&&syncStage>0&&openTrial.journal.length<syncStage+1){
+       const i=syncStage;openTrial.journal.push({...openTrial.journal[0],at:openTrial.journal[0].at+i*60000,minute:515+i,decisions:{vwapBounce:{code:'warmup',detail:'Warmup check '+i},none:{code:'benchmark',detail:'No trading'}}});
+      }
+      const offset=request.cursor&&openTrial&&request.cursor.date===openTrial.date&&request.cursor.registeredAt===openTrial.registeredAt?Math.max(0,request.cursor.count-1):0;
+      body={stockOpenVersion:1,journalHistoryVersion:1,model:'gpt-6-luna',study:openTrial?{...openTrial,journal:openTrial.journal.slice(offset)}:null,...(openTrial?{journalSync:{offset,total:openTrial.journal.length}}:{})};
+     }
+     if(action==='stockOpenHistory')body={stockOpenVersion:1,journalHistoryVersion:1,entries:[{date:'2026-12-18',status:'complete',journalMinutes:1}],nextBefore:null};
+     if(action==='stockOpenArchive'){assert.equal(request.date,'2026-12-18');body={stockOpenVersion:1,journalHistoryVersion:1,archive:{...openTrial,date:'2026-12-18',status:'complete',journal:[{...openTrial.journal[0],at:Date.parse('2026-12-18T14:35:00Z'),decisions:{vwapBounce:{code:'vwap_trend',detail:'Archived trend rejection'},none:{code:'benchmark',detail:'No trading'}}}]}};
      }
      if(action==='futuresStatus')body={futuresVersion:1,comparisonVersion:1,campaignVersion:1,strategyRevision:9,forwardStudyVersion:1,configured:true,cache,estimatedReserved:0,downloads:0,limits:{maxDownloadsPerDay:1000,maxEstimatedPerDay:1,maxEstimatedPerRun:.10,maxStudySessions:100,maxBatchSessions:30}};
      if(action==='futuresCacheConfigure'){assert.equal(request.confirm,true);cache={...cache,enabled:request.enabled,count:request.enabled?cache.count:0};body={campaignVersion:1,strategyRevision:9,cache}}
@@ -163,6 +170,13 @@ const server=http.createServer((req,res)=>{
    acceptDialog=true;await desk.locator('#stockOpenRegister').click();await desk.locator('#stockOpenStatus').filter({hasText:'registered'}).waitFor();
    await desk.locator('#stockOpenRanking').filter({hasText:'Strict VWAP'}).waitFor();assert.equal(await desk.locator('#stockOpenRegister').isDisabled(),true);assert.equal(await desk.locator('#stockOpenAI').isChecked(),false);
    await desk.locator('#stockOpenJournalCounts').filter({hasText:'Missing opening-window bars'}).waitFor();await desk.locator('#stockOpenJournalCoverage').filter({hasText:'5 elapsed minutes unrecorded'}).waitFor();await desk.locator('#stockOpenJournalDetails summary').click();await desk.locator('#stockOpenJournalRows').filter({hasText:'Missing IEX bars'}).waitFor();await desk.locator('#stockOpenJournalPortfolio').selectOption('none');await desk.locator('#stockOpenJournalCounts').filter({hasText:'No-trade benchmark'}).waitFor();
+   syncStage=1;await desk.locator('#stockOpenRefresh').click();await desk.locator('#stockOpenJournalCoverage').filter({hasText:'2 recorded decision minutes'}).waitFor();
+   syncStage=2;await desk.locator('#stockOpenRefresh').click();await desk.locator('#stockOpenJournalCoverage').filter({hasText:'3 recorded decision minutes'}).waitFor();
+   await desk.locator('#stockOpenHistory summary').click();await desk.locator('#stockOpenHistoryLoad').click();
+   await desk.locator('#stockOpenHistoryDate').locator('option[value="2026-12-18"]').waitFor({state:'attached'});
+   await desk.locator('#stockOpenHistoryDate').selectOption('2026-12-18');await desk.locator('#stockOpenHistoryOpen').click();
+   await desk.locator('#stockOpenJournalTitle').filter({hasText:'2026-12-18 (archived)'}).waitFor();await desk.locator('#stockOpenJournalPortfolio').selectOption('vwapBounce');await desk.locator('#stockOpenJournalRows').filter({hasText:'Archived trend rejection'}).waitFor();
+   await desk.locator('#stockOpenHistoryCurrent').click();await desk.locator('#stockOpenJournalCoverage').filter({hasText:'3 recorded decision minutes'}).waitFor();
    await page.screenshot({path:'test-screenshots/stock-open-'+viewport.width+'.png'});
    await desk.locator('#futuresLabTab').click();await desk.locator('#futuresStatusText').filter({hasText:'Worker key configured'}).waitFor();
    assert.match(await desk.locator('#futuresBudget').textContent(),/0 \/ 1000 downloads/);
@@ -304,7 +318,7 @@ const server=http.createServer((req,res)=>{
    await page.screenshot({path:'test-screenshots/demo-'+viewport.width+'.png'});
    assert.ok(actions.includes('status')&&actions.includes('decisions'));
    await page.locator('[data-page="lab"]').click();await desk.locator('#futuresLabPage').waitFor({state:'visible'});assert.equal(await desk.locator('#futuresEstimate').isDisabled(),true);assert.equal(await desk.locator('#futuresResults').isVisible(),false);assert.equal(await desk.locator('#campaignRun').isVisible(),false);assert.equal(await desk.locator('#campaignCreate').isDisabled(),true);assert.equal(await desk.locator('#campaignExportAll').isDisabled(),true);
-   assert.ok(actions.every(a=>['status','decisions','labReplay','labForward','stockOpenStatus','stockOpenRegister','futuresStatus','futuresCacheConfigure','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresBatchQuote','futuresRunSkip'].includes(a)));
+   assert.ok(actions.every(a=>['status','decisions','labReplay','labForward','stockOpenStatus','stockOpenRegister','stockOpenHistory','stockOpenArchive','futuresStatus','futuresCacheConfigure','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresBatchQuote','futuresRunSkip'].includes(a)));
    assert.deepEqual(errors,[]);
    await context.close();console.log('Browser smoke passed: '+viewport.width+'px');
   }

@@ -35,14 +35,21 @@
 <button id="stockOpenCheckModel" disabled>Test configured Luna · one API call</button>
 <p id="stockOpenMessage" role="status" aria-live="polite"></p>
 <div id="stockOpenResults" hidden><p id="stockOpenCoverage"></p><div id="stockOpenRanking"></div>
-<h3>Decision journal</h3><p id="stockOpenJournalCoverage" role="status"></p>
+<h3 id="stockOpenJournalTitle">Decision journal</h3>
+<details id="stockOpenHistory"><summary>Previous trials</summary>
+<p class="futures-note">Finished trials are archived when you register the next one.</p>
+<button id="stockOpenHistoryLoad" disabled>Load previous trials</button>
+<label>Archived date <select id="stockOpenHistoryDate" disabled><option value="">Choose an archived date</option></select></label>
+<div class="row"><button id="stockOpenHistoryOpen" disabled>View archived journal</button><button id="stockOpenHistoryMore" hidden>Load older trials</button><button id="stockOpenHistoryCurrent" hidden>Return to current journal</button></div>
+<p id="stockOpenHistoryMessage" role="status" aria-live="polite"></p>
+</details><p id="stockOpenJournalCoverage" role="status"></p>
 <div id="stockOpenJournalContent" hidden>
 <label>Portfolio <select id="stockOpenJournalPortfolio"></select></label>
 <div id="stockOpenJournalCounts"></div>
 <details id="stockOpenJournalDetails"><summary>Minute-by-minute decisions (Central)</summary><label>Reason <select id="stockOpenJournalFilter"><option value="">All reasons</option></select></label><div id="stockOpenJournalRows"></div></details>
 <button id="stockOpenJournalExport">Export decision journal JSON</button>
 </div></div>
-<details><summary>Trial assumptions</summary><p>Stock adaptation, not a MES replay. Long-only, no leverage, three trades maximum, $1 modeled entry loss gate, fixed 0.5-basis-point price grid at the first opening bar, same closed-bar VWAP and SMA rules. Fractional buys at observed ask + 1 bp and sells at observed bid − 1 bp; sampled stops and targets are not broker fills. A missed quote cannot trigger a fill; gaps can exceed stops. Incomplete closing quotes leave open positions unresolved. Reserves sweep only at the end of the trial. The optional AI shadow uses the stock prompt with shared virtual exits, not the broker execution engine. Only the latest trial is retained. This one-day result is exploratory, not evidence of profitability.</p></details>
+<details><summary>Trial assumptions</summary><p>Stock adaptation, not a MES replay. Long-only, no leverage, three trades maximum, $1 modeled entry loss gate, fixed 0.5-basis-point price grid at the first opening bar, same closed-bar VWAP and SMA rules. Fractional buys at observed ask + 1 bp and sells at observed bid − 1 bp; sampled stops and targets are not broker fills. A missed quote cannot trigger a fill; gaps can exceed stops. Incomplete closing quotes leave open positions unresolved. Reserves sweep only at the end of the trial. The optional AI shadow uses the stock prompt with shared virtual exits, not the broker execution engine. Previous finished trials are saved automatically before a replacement trial is registered. Earlier unrecorded decisions cannot be reconstructed. This one-day result is exploratory, not evidence of profitability.</p></details>
 </section>
 
 <div class="row" id="labTabs"><button id="replay">Replay</button><button id="forward">Forward test</button><button id="labReload">↻ Refresh</button></div>
