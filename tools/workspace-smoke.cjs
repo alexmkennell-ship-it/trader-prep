@@ -34,7 +34,7 @@ const server=http.createServer((req,res)=>{
      const mockRoute={kind:'pullback',strategy:'vwapBounce',efficiency:.35,volatilityRatio:1.1,direction:1};
      let body=action==='status'?{deskVersion:71,strategyVersion:1,recoveryVersion:1,monitorVersion:1,guardVersion:1,fractionalVersion:1,enabled:true,accountIdStatus:'matched',paperAccountId:'12345678-1234-1234-1234-123456789abc',accountAsOf:now,monitor:{at:now},market:{open:true,at:now,next:now+3600000},risk:{dailyBuyMax:250,dailyLossMax:25},riskUsed:0,lossUsed:0,equity:100000.49,cash:100000.49,power:200000.98,day:.46,positions:[],orders:[],journalRealized:{count:0,pnl:0}}:action==='decisions'?{start:'2026-12-17',end:'2026-12-18',summary:{n:0},groups:[],rows:[],page:0}:{warning:'No fixture results',labels:['Start'],books:[],gaps:0,updated:now};
      if(action==='stockOpenStatus'||action==='stockOpenRegister'){
-      if(action==='stockOpenRegister'){assert.equal(request.confirm,true);assert.equal(request.includeAI,false);openTrial={date:'2026-12-21',status:'registered',observed:0,missed:0,barsAvailable:0,ai:false,portfolios:[{name:'Strict VWAP',net:0,drawdown:0,trades:[],signals:0},{name:'No trade',net:0,drawdown:0,trades:[],signals:0}]};}
+      if(action==='stockOpenRegister'){assert.equal(request.confirm,true);assert.equal(request.includeAI,false);openTrial={date:'2026-12-21',status:'registered',observed:0,missed:0,barsAvailable:0,ai:false,symbol:'SPY',journalStartedAt:Date.parse('2026-12-21T14:35:00Z'),journal:[{at:Date.parse('2026-12-21T14:35:00Z'),minute:515,phase:'session',bars:{actual:4,expected:5},quote:{spreadBps:2},decisions:{vwapBounce:{code:'bar_gap',detail:'Missing IEX bars'},none:{code:'benchmark',detail:'No trading'}}}],portfolios:[{id:'vwapBounce',name:'Strict VWAP',net:0,drawdown:0,trades:[],signals:0},{id:'none',name:'No trade',net:0,drawdown:0,trades:[],signals:0}]};}
       body={stockOpenVersion:1,model:'gpt-6-luna',study:openTrial};
      }
      if(action==='futuresStatus')body={futuresVersion:1,comparisonVersion:1,campaignVersion:1,strategyRevision:9,forwardStudyVersion:1,configured:true,cache,estimatedReserved:0,downloads:0,limits:{maxDownloadsPerDay:1000,maxEstimatedPerDay:1,maxEstimatedPerRun:.10,maxStudySessions:100,maxBatchSessions:30}};
@@ -89,7 +89,7 @@ const server=http.createServer((req,res)=>{
    await desk.locator('#balance').waitFor({state:'visible'});
    assert.match(await desk.locator('#deskBuild').textContent(),/UI v76.*Engine v71/);
    assert.equal(await desk.locator('#deskBuild').isVisible(),false);
-   assert.equal(await page.locator('#appVersion').innerText(),'v76.6');
+   assert.equal(await page.locator('#appVersion').innerText(),'v76.7');
    assert.equal(await desk.locator('#demoBanner').isVisible(),false);
    await page.locator('[data-page="journal"]').click();
    await desk.locator('#historyModal').waitFor({state:'visible'});
@@ -162,6 +162,7 @@ const server=http.createServer((req,res)=>{
    acceptDialog=false;await desk.locator('#stockOpenRegister').click();assert.equal(actions.includes('stockOpenRegister'),false);
    acceptDialog=true;await desk.locator('#stockOpenRegister').click();await desk.locator('#stockOpenStatus').filter({hasText:'registered'}).waitFor();
    await desk.locator('#stockOpenRanking').filter({hasText:'Strict VWAP'}).waitFor();assert.equal(await desk.locator('#stockOpenRegister').isDisabled(),true);assert.equal(await desk.locator('#stockOpenAI').isChecked(),false);
+   await desk.locator('#stockOpenJournalCounts').filter({hasText:'Missing opening-window bars'}).waitFor();await desk.locator('#stockOpenJournalCoverage').filter({hasText:'5 elapsed minutes unrecorded'}).waitFor();await desk.locator('#stockOpenJournalDetails summary').click();await desk.locator('#stockOpenJournalRows').filter({hasText:'Missing IEX bars'}).waitFor();await desk.locator('#stockOpenJournalPortfolio').selectOption('none');await desk.locator('#stockOpenJournalCounts').filter({hasText:'No-trade benchmark'}).waitFor();
    await page.screenshot({path:'test-screenshots/stock-open-'+viewport.width+'.png'});
    await desk.locator('#futuresLabTab').click();await desk.locator('#futuresStatusText').filter({hasText:'Worker key configured'}).waitFor();
    assert.match(await desk.locator('#futuresBudget').textContent(),/0 \/ 1000 downloads/);
