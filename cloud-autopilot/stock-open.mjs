@@ -8,7 +8,7 @@ const minute=60000, start=510,end=630, capital=50,slip=.0001;
 const key='stock-open-v1';
 const lines=[['vwapBounce','Strict VWAP'],['vwapBounceRelaxed','Relaxed VWAP'],['adaptive','SMA + ATR'],['regime','Regime selector'],['regimeReserve','Regime + reserve'],['none','No trade']];
 const active=s=>s&&['registered','running'].includes(s.status);
-export const stockOpenActions=new Set(['stockOpenStatus','stockOpenRegister','stockOpenCancel','stockOpenModelCheck']);
+export const stockOpenActions=new Set(['stockOpenStatus','stockOpenRegister','stockOpenCancel','stockOpenModelCheck','stockOpenHistory','stockOpenArchive']);
 export function central(ts){const p=Object.fromEntries(clock.formatToParts(ts).map(x=>[x.type,x.value]));return {date:p.year+'-'+p.month+'-'+p.day,m:+p.hour*60+ +p.minute}}
 export function nextWeekday(ts){let d=new Date(central(ts).date+'T00:00:00Z');do{d=new Date(+d+86400000)}while([0,6].includes(d.getUTCDay()));return d.toISOString().slice(0,10)}
 export function shouldTick(ts){const {date,m}=central(ts);return ![0,6].includes(new Date(date+'T00:00:00Z').getUTCDay())&&m>=start&&m<=end+5}
@@ -203,9 +203,46 @@ function publicState(s){
  if(!s)return null;
  const {bars,...summary}=s;return {...summary,barsAvailable:bars.length,portfolios:s.portfolios.map(p=>{const equity=p.position?(['incomplete','canceled'].includes(s.status)?null:(p.lastMark??null)):p.cash+p.reserve;return {...p,equity,net:equity===null?null:equity-capital}})}
 }
+// Archive each previous terminal trial under its date before replacing it.
+// Only derived trial results and recorded decisions; never raw bars or quotes.
+const archivePrefix='stock-open-archive:',indexPrefix='stock-open-history:',historyPage=20;
+const validDate=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d+'T00:00:00Z'))&&new Date(d+'T00:00:00Z').toISOString().slice(0,10)===d;
+async function archiveBeforeReplace(storage,s){
+ if(!s)return;
+ if(active(s)||!validDate(s.date))throw Error('Cannot archive this trial.');
+ const {lastQuote,lastQuoteAt,...record}=publicState(s);
+ const archiveKey=archivePrefix+s.date,metaKey=indexPrefix+s.date;
+ const existing=await storage.get(archiveKey);
+ if(existing&&existing.registeredAt!==s.registeredAt)throw Error('Archived date conflict; current trial preserved.');
+ if(!existing)await storage.put(archiveKey,record);
+ await storage.put(metaKey,{date:s.date,status:s.status,registeredAt:s.registeredAt,journalMinutes:(s.journal||[]).filter(r=>r.phase==='session').length});
+}
+// Client sends its date, registration timestamp and row count. Always resend the
+// final cached row: an interrupted/pending minute can finish after a status read.
+function statusPayload(s,cursor,model){
+ const study=publicState(s);
+ if(!study)return {stockOpenVersion:1,journalHistoryVersion:1,model,study:null};
+ const journal=study.journal||[];
+ const offset=cursor&&cursor.date===s.date&&cursor.registeredAt===s.registeredAt&&Number.isInteger(cursor.count)&&cursor.count>=0&&cursor.count<=journal.length?Math.max(0,cursor.count-1):0;
+ return {stockOpenVersion:1,journalHistoryVersion:1,model,study:{...study,journal:journal.slice(offset)},journalSync:{offset,total:journal.length}};
+}
 export async function stockOpen(obj,body,now=Date.now()){
  const storage=obj.ctx.storage,model=selectedModel(obj.env);
- if(body.action==='stockOpenStatus')return {stockOpenVersion:1,model,study:publicState(await storage.get(key))};
+ if(body.action==='stockOpenStatus')return statusPayload(await storage.get(key),body.cursor,model);
+ // Read-only historical requests never acquire the tick/registration lock.
+ if(body.action==='stockOpenHistory'){
+  if(Object.keys(body).some(k=>!['action','before'].includes(k))||body.before!==undefined&&!validDate(body.before))return {error:'Invalid history cursor.'};
+  try{
+   const records=[...((await storage.list({prefix:indexPrefix,reverse:true,limit:historyPage+1,...(body.before?{end:indexPrefix+body.before}:{})})).values())];
+   const entries=records.slice(0,historyPage);
+   return {stockOpenVersion:1,journalHistoryVersion:1,entries,nextBefore:records.length>historyPage?entries.at(-1).date:null};
+  }catch{return {error:'Trial history unavailable.'}}
+ }
+ if(body.action==='stockOpenArchive'){
+  if(Object.keys(body).some(k=>!['action','date'].includes(k))||!validDate(body.date))return {error:'Invalid archived trial date.'};
+  try{const archive=await storage.get(archivePrefix+body.date);return archive?{stockOpenVersion:1,journalHistoryVersion:1,archive}:{error:'Archived trial not found.'};}
+  catch{return {error:'Trial archive unavailable.'}}
+ }
  if(obj.stockOpenBusy)return {error:'Stock open lab busy. Refresh and try again.'};
  obj.stockOpenBusy=true;
  try{
@@ -217,11 +254,14 @@ export async function stockOpen(obj,body,now=Date.now()){
    if(!obj.env.ALPACA_PAPER_KEY||!obj.env.ALPACA_PAPER_SECRET)throw Error('Alpaca data credentials missing.');
    const study=register(now,body.includeAI);study.model=model;
    if(body.includeAI&&model!=='gpt-6-luna')throw Error('Luna must be configured before enabling the AI shadow.');
-   await storage.put(key,study);return {stockOpenVersion:1,model,study:publicState(study)};
+   // Verify the new registration first; archive failure refuses replacement.
+   if(await storage.get(archivePrefix+study.date))throw Error('A trial is already archived for this date.');
+   await archiveBeforeReplace(storage,s);
+   await storage.put(key,study);return statusPayload(study,null,model);
   }
   if(body.action==='stockOpenCancel'){
    if(!active(s))throw Error('No active trial.');
-   s.status='canceled';s.note='Canceled; remaining virtual positions are unresolved.';await storage.put(key,s);return {stockOpenVersion:1,model,study:publicState(s)};
+   s.status='canceled';s.note='Canceled; remaining virtual positions are unresolved.';await storage.put(key,s);return statusPayload(s,null,model);
   }
   if(body.action==='stockOpenModelCheck'){
    if(body.confirm!==true||model!=='gpt-6-luna')throw Error('Configure Luna and confirm one synthetic API call.');
