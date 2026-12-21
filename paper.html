@@ -10,7 +10,7 @@
 <script defer src="paper.js"></script>
 </head>
 <body>
-<header class="standalone-header"><a href="./index.html">‹ Markets</a><strong>TraderPrep <small class="app-version">v76.6</small></strong><span id="standaloneMode">PAPER ONLY</span></header>
+<header class="standalone-header"><a href="./index.html">‹ Markets</a><strong>TraderPrep <small class="app-version">v76.7</small></strong><span id="standaloneMode">PAPER ONLY</span></header>
 <main>
 <div class="row page-heading"><div><small class="eyebrow">TRADING WORKSPACE</small><h1 id="pageTitle">Autopilot</h1></div><button id="refresh" hidden>↻ Refresh</button></div>
 <div class="row" id="standaloneLinks"><button id="historyOpen">Journal</button><button id="labOpen">Strategy Lab</button><button id="settingsOpen">Settings</button><button id="backAutopilot">Autopilot</button></div>
@@ -34,8 +34,22 @@
 <button id="stockOpenCancel" hidden>Stop virtual trial</button>
 <button id="stockOpenCheckModel" disabled>Test configured Luna · one API call</button>
 <p id="stockOpenMessage" role="status" aria-live="polite"></p>
-<div id="stockOpenResults" hidden><p id="stockOpenCoverage"></p><div id="stockOpenRanking"></div></div>
-<details><summary>Trial assumptions</summary><p>Stock adaptation, not a MES replay. Long-only, no leverage, three trades maximum, $1 modeled entry loss gate, fixed 0.5-basis-point price grid at the first opening bar, same closed-bar VWAP and SMA rules. Fractional buys at observed ask + 1 bp and sells at observed bid − 1 bp; sampled stops and targets are not broker fills. A missed quote cannot trigger a fill; gaps can exceed stops. Incomplete closing quotes leave open positions unresolved. Reserves sweep only at the end of the trial. The optional AI shadow uses the stock prompt with shared virtual exits, not the broker execution engine. Only the latest trial is retained. This one-day result is exploratory, not evidence of profitability.</p></details>
+<div id="stockOpenResults" hidden><p id="stockOpenCoverage"></p><div id="stockOpenRanking"></div>
+<h3 id="stockOpenJournalTitle">Decision journal</h3>
+<details id="stockOpenHistory"><summary>Previous trials</summary>
+<p class="futures-note">Finished trials are archived when you register the next one.</p>
+<button id="stockOpenHistoryLoad" disabled>Load previous trials</button>
+<label>Archived date <select id="stockOpenHistoryDate" disabled><option value="">Choose an archived date</option></select></label>
+<div class="row"><button id="stockOpenHistoryOpen" disabled>View archived journal</button><button id="stockOpenHistoryMore" hidden>Load older trials</button><button id="stockOpenHistoryCurrent" hidden>Return to current journal</button></div>
+<p id="stockOpenHistoryMessage" role="status" aria-live="polite"></p>
+</details><p id="stockOpenJournalCoverage" role="status"></p>
+<div id="stockOpenJournalContent" hidden>
+<label>Portfolio <select id="stockOpenJournalPortfolio"></select></label>
+<div id="stockOpenJournalCounts"></div>
+<details id="stockOpenJournalDetails"><summary>Minute-by-minute decisions (Central)</summary><label>Reason <select id="stockOpenJournalFilter"><option value="">All reasons</option></select></label><div id="stockOpenJournalRows"></div></details>
+<button id="stockOpenJournalExport">Export decision journal JSON</button>
+</div></div>
+<details><summary>Trial assumptions</summary><p>Stock adaptation, not a MES replay. Long-only, no leverage, three trades maximum, $1 modeled entry loss gate, fixed 0.5-basis-point price grid at the first opening bar, same closed-bar VWAP and SMA rules. Fractional buys at observed ask + 1 bp and sells at observed bid − 1 bp; sampled stops and targets are not broker fills. A missed quote cannot trigger a fill; gaps can exceed stops. Incomplete closing quotes leave open positions unresolved. Reserves sweep only at the end of the trial. The optional AI shadow uses the stock prompt with shared virtual exits, not the broker execution engine. Previous finished trials are saved automatically before a replacement trial is registered. Earlier unrecorded decisions cannot be reconstructed. This one-day result is exploratory, not evidence of profitability.</p></details>
 </section>
 
 <div class="row" id="labTabs"><button id="replay">Replay</button><button id="forward">Forward test</button><button id="labReload">↻ Refresh</button></div>
@@ -218,7 +232,7 @@
 <label>ATR target / stop ratio<input id="tick_atrRewardRatio" type="number" min="0.5" max="4" step="0.25" value="2"></label>
 <label>CRT maximum risk (ticks)<input id="tick_crtMaxStop" type="number" min="1" max="200" step="1" value="24"></label>
 <label>CRT maximum target (0 = uncapped)<input id="tick_crtMaxTarget" type="number" min="0" max="400" step="1" value="0"></label><label>Daily modeled loss gate (USD)<input id="tick_maxDailyLoss" type="number" min="1" max="1000" step="1" value="50"></label><label>Maximum trades per session<input id="tick_maxTrades" type="number" min="1" max="10" step="1" value="3"></label></div><p class="futures-note">CRT skips setups outside its risk or target caps rather than moving its structural stop or target. The modeled loss gate can override a wide stop at the minute close; slippage and gaps can exceed the gate or planned stop.</p><div class="row"><button id="tickSettingsSave" class="primary">Save tick settings</button><button id="tickSettingsReset">Restore Preset A</button><button id="tickSettingsOriginal">Use original preset</button></div><p id="tickGateWarning" class="futures-note"></p><p id="tickSettingsSummary"></p><p id="tickSettingsStatus" role="status" aria-live="polite"></p></section>
-<section><h2>About</h2><p id="deskBuild">UI v76.6 · Paper v71</p><p> Supervised paper trading only. No live trading or futures execution. Databento historical replay is separate from the stock engine.</p></section>
+<section><h2>About</h2><p id="deskBuild">UI v76.7 · Paper v71</p><p> Supervised paper trading only. No live trading or futures execution. Databento historical replay is separate from the stock engine.</p></section>
 </div>
 <div id="autopilotPage" class="workspace-page">
 <section id="login" hidden>
