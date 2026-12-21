@@ -75,3 +75,37 @@ test('SMA signal fills only at a second observed quote, exits on later observed 
  await advance(env,obj.ctx.storage,later,{get:async(_e,path)=>path.includes('/bars?')?{bars:bars(100)}:quote(later,500)});
  out=await getStudy(obj);p=out.portfolios.find(p=>p.id==='adaptive');assert.equal(p.position,null);assert.equal(p.trades.length,1);assert.equal(p.trades[0].reason,'observed stop');assert.ok(p.trades[0].net<0);
 });
+
+test('decision journal distinguishes unobserved history, stale quote, data gap, spread, warmup, and benchmark',async()=>{
+ const obj=fixture(),s=register(open-86400000,false);s.observed=10;s.lastMinute=Math.floor((open+9*m)/m);await putStudy(obj,s);
+ const run=async(n,qs,bs)=>advance(env,obj.ctx.storage,open+n*m,{get:async(_e,path)=>path.includes('/bars?')?{bars:bs}:qs});
+ await run(10,quote(open),[]);
+ await run(11,quote(open+11*m),bars(10));
+ const wide=quote(open+12*m);wide.quote.bp=499;
+ await run(12,wide,bars(12));
+ await run(13,quote(open+13*m),bars(13));
+ await run(13,quote(open+13*m),bars(13)); // duplicate never recorded
+ const out=await getStudy(obj),j=out.journal;
+ assert.equal(j.length,4);assert.equal(out.journalStartedAt,open+10*m);
+ assert.deepEqual(j.map(r=>r.decisions.vwapBounce.code),['quote_stale','bar_gap','spread_wide','warmup']);
+ assert.deepEqual(j[1].bars,{code:'bar_gap',actual:10,expected:11});
+ assert.ok(j.every(r=>r.decisions.none.code==='benchmark'));
+ assert.deepEqual((await stockOpen(obj,{action:'stockOpenStatus'})).study.journal,j);
+ assert.ok(!('bars' in (await stockOpen(obj,{action:'stockOpenStatus'})).study));
+});
+test('AI journal preserves exact hold reason and does not add paid calls; minute schedule is explicit',async()=>{
+ const obj=fixture(),s=register(open-86400000,true);s.model='gpt-6-luna';await putStudy(obj,s);let asks=0,quotes=0,barCalls=0;
+ for(const n of [5,6,10])await advance(env,obj.ctx.storage,open+n*m,{get:async(_e,path)=>{if(path.includes('/bars?')){barCalls++;return {bars:bars(n)}}quotes++;return quote(open+n*m)},ask:async()=>{asks++;return {side:'hold',reason:'No clean setup after spread.',tokens:{cost:.001}}}});
+ const out=await getStudy(obj);assert.equal(asks,2);assert.equal(quotes,5);assert.equal(barCalls,3);
+ assert.deepEqual(out.journal.map(r=>r.decisions.ai.code),['ai_hold','ai_not_scheduled','ai_hold']);
+ assert.equal(out.journal[0].decisions.ai.aiReason,'No clean setup after spread.');
+ assert.equal(out.aiAttempts,2);assert.equal(out.aiCost,.002);
+});
+test('journal records entry and observed stop, plus exact no-signal and short-only checks',async()=>{
+ const obj=fixture(),s=register(open-86400000,false);await putStudy(obj,s);
+ for(const n of [16,18,19]){let q=0;await advance(env,obj.ctx.storage,open+n*m,{get:async(_e,path)=>path.includes('/bars?')?{bars:bars(n)}:quote(open+n*m,n===18&&++q===2?501:500)})}
+ const j=(await getStudy(obj)).journal;
+ assert.equal(j[0].decisions.regime.code,'regime_warmup');
+ assert.equal(j[1].decisions.adaptive.code,'entry');assert.equal(j[2].decisions.adaptive.code,'exit');
+ assert.equal(j[2].decisions.adaptive.detail,'observed stop');
+});
