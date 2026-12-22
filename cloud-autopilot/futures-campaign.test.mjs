@@ -258,8 +258,8 @@ test('50-study capacity preserves existing results, refuses the 51st and exports
  assert.deepEqual([...data],before);assert.equal(calls,0);
 });
 
-test('extended 50/75/100 session plans remain fixed and chronological across DST',()=>{
- for(const count of [50,75,100]){
+test('extended session plans remain fixed and chronological across DST',()=>{
+ for(const count of [50,75,100,250,500,750,1000]){
   const r=campaignPlan({...plan,count},now);
   assert.equal(r.sessions.length,count);
   assert.equal(r.split,Math.floor(count*.7));
@@ -271,7 +271,7 @@ test('extended 50/75/100 session plans remain fixed and chronological across DST
   assert.ok(r.sessions.some(s=>s.start.slice(11,16)==='13:30'));
   assert.ok(r.sessions.some(s=>s.start.slice(11,16)==='14:30'));
  }
- for(const count of [31,99,101,1000,'100'])assert.throws(()=>campaignPlan({...plan,count},now),/Select/);
+ for(const count of [31,99,101,1001,'100'])assert.throws(()=>campaignPlan({...plan,count},now),/supported study size/);
 });
 
 test('100-session study completes in four explicit approvals, reserves one download per session and exports 70/30 results',async t=>{

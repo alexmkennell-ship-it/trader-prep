@@ -27,7 +27,7 @@ export const isForwardOpen=r=>r?.mode==='forwardOpen'&&r.forwardStudyVersion===f
 export const resetStrategies=Object.freeze(campaignStrategies.filter(x=>!isReserveStrategy(x.id)));
 const policyId=id=>id==='expectancyReserve'?'expectancy':id;
 
-export const studyCounts=Object.freeze([5,10,20,30,50,75,100]);
+export const studyCounts=Object.freeze([5,10,20,30,50,75,100,250,500,750,1000]);
 export const campaignActions=['futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresRunSkip','futuresRunDelete'];
 const DAY=86400000,MAX_RUNS=50;
 const check=(ok,msg)=>{if(!ok)throw Error(msg)};
@@ -64,7 +64,7 @@ export function campaignPlan(body,now=Date.now()){
  const tickSettings=normalizeTickSettings(body.tickSettings);
  check(Number.isInteger(capital)&&capital>=250&&capital<=100000,'Choose whole-dollar simulated starting equity from $250 to $100,000.');
  check(['MES','MNQ','MYM','M2K'].includes(product),'Unsupported contract.');
- check(studyCounts.includes(count),'Select 5, 10, 20, 30, 50, 75 or 100 sessions.');
+ check(studyCounts.includes(count),'Choose a supported study size from 5 to 1,000 sessions.');
  const last=typeof endDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(endDate)?Date.parse(endDate+'T00:00:00Z'):NaN;
  check(Number.isFinite(last)&&dayStamp(last)===endDate&&last>=now-366*DAY&&last<now,'Choose an end date within the past year.');
  let dates=[];for(let t=last;dates.length<count;t-=DAY){const d=new Date(t).getUTCDay();if(d!==0&&d!==6)dates.push(dayStamp(t))}
@@ -82,11 +82,27 @@ export function campaignPlan(body,now=Date.now()){
 }
 const key=id=>'futuresRun:'+id;
 const indexKey='futuresRunIndex';
+const sessionPrefix=id=>key(id)+':session:';
+const sessionKey=(id,i)=>sessionPrefix(id)+String(i).padStart(4,'0');
 export async function loadRun(storage,id){
  check(typeof id==='string'&&/^[0-9a-f-]{36}$/.test(id),'Invalid saved run.');
- const r=await storage.get(key(id));check(r,'Saved run not found.');return r;
+ const r=await storage.get(key(id));check(r,'Saved run not found.');
+ if(r.segmented){
+  const rows=await storage.list({prefix:sessionPrefix(id)});
+  for(const [name,session] of rows)r.sessions[Number(name.slice(-4))]=session;
+ }
+ return r;
 }
-export async function saveRun(storage,r){await storage.put(key(r.id),r)}
+export function runUpdate(r,i){
+ if(r.count<=100)return {[key(r.id)]:r};
+ // Keep the immutable plan separate from results so writes stay bounded at 1,000 sessions.
+ if(i===undefined)return {[key(r.id)]:{...r,segmented:true}};
+ return {[sessionKey(r.id,i)]:r.sessions[i]};
+}
+export async function saveRun(storage,r,i){
+ if(r.count<=100)await storage.put(key(r.id),r);
+ else await storage.put(runUpdate(r,i));
+}
 export function nextSession(r){return r.sessions.findIndex(s=>!['done','excluded'].includes(s.state))}
 export function runLabel(r){return {...(isForwardOpen(r)?{mode:r.mode,forwardStudyVersion}:{}),id:r.id,product:r.product,count:r.count,endDate:r.endDate,window:r.window??'open',capital:r.capital??500,tickSettings:settingsFor(r),modelRevision:r.modelRevision,created:r.created,completed:r.sessions.filter(s=>s.state==='done').length,excluded:r.sessions.filter(s=>s.state==='excluded').length}}
 export async function campaignManage(storage,body){
@@ -94,7 +110,7 @@ export async function campaignManage(storage,body){
   const ids=await storage.get(indexKey)||[],runs=[],bulk=body.action==='futuresRunsExport';
   // Futures Lab serializes all campaign actions. Export a consistent set of derived
   // reports without changing the studies, reserving data, or reaching any provider.
-  for(const id of ids){const r=await storage.get(key(id));if(r)runs.push(bulk?reportRun(r):runLabel(r))}
+  for(const id of ids){const meta=await storage.get(key(id));if(meta){const r=meta.segmented?await loadRun(storage,id):meta;runs.push(bulk?reportRun(r):runLabel(r))}}
   if(bulk)return {campaignVersion,exportVersion:1,exportedAt:new Date().toISOString(),studyCount:runs.length,studies:runs};
   return {campaignVersion,maxSavedStudies:MAX_RUNS,runs};
  }
@@ -110,7 +126,12 @@ export async function campaignManage(storage,body){
  if(body.action==='futuresRunDelete'){
   check(body.confirm===true,'Explicitly confirm saved study deletion.');
   // Delete data first; stale index references are filtered and pruned on next create.
-  await storage.delete(key(r.id));const ids=await storage.get(indexKey)||[];await storage.put(indexKey,ids.filter(id=>id!==r.id));return {campaignVersion,deleted:r.id};
+  await storage.delete(key(r.id));
+  if(r.segmented){
+   const keys=[...(await storage.list({prefix:sessionPrefix(r.id)})).keys()];
+   for(let i=0;i<keys.length;i+=128)await storage.delete(keys.slice(i,i+128));
+  }
+  const ids=await storage.get(indexKey)||[];await storage.put(indexKey,ids.filter(id=>id!==r.id));return {campaignVersion,deleted:r.id};
  }
  check(r.modelRevision===modelRevision,'This run uses an earlier strategy revision and is read-only.');
  const i=nextSession(r);check(i>=0,'This run is complete.');
@@ -119,7 +140,7 @@ export async function campaignManage(storage,body){
   check(body.confirm===true&&body.date===s.date&&['pending','failed','reserved'].includes(s.state),'Explicitly confirm exclusion of the next planned session.');
   // Exclusions are visible; no replacement dates or post-result exclusions.
   if(isForwardOpen(r)){check(Date.now()>=Date.parse(s.end)+DAY,'Wait until the forward session is at least 24 hours old.');s.excludedAt=Date.now();}
-  s.state='excluded';s.reason='Operator marked unavailable; may have incurred data cost.';await saveRun(storage,r);return {campaignVersion,run:reportRun(r)};
+  s.state='excluded';s.reason='Operator marked unavailable; may have incurred data cost.';await saveRun(storage,r,i);return {campaignVersion,run:reportRun(r)};
  }
  throw Error('Unknown campaign action.');
 }
@@ -153,7 +174,7 @@ export function reportRun(r){
   const validation=metrics(r.sessions.filter(s=>s.phase==='validation'),meta.id,research.end,research.protectedReserve??0);
   return {id:meta.id,name:meta.id==='adaptive'?'SMA + ATR stops':meta.name,overall:metrics(r.sessions,meta.id,r.capital??500),research,validation};
  });
- const {sessions,...rest}=r;
+ const {sessions,segmented,...rest}=r;
  const dailyReset=[modelRevision,'v76-model1-r8'].includes(r.modelRevision)?list.filter(x=>!isReserveStrategy(x.id)).map(meta=>({id:meta.id,name:meta.id==='adaptive'?'SMA + ATR stops':meta.name,overall:resetMetrics(sessions,meta.id),research:resetMetrics(sessions.filter(s=>s.phase==='research'),meta.id),validation:resetMetrics(sessions.filter(s=>s.phase==='validation'),meta.id)})):undefined;
  return {...rest,window:r.window??'open',capital:r.capital??500,tickSettings:settingsFor(r),editable:r.modelRevision===modelRevision,sessions:sessions.map(({results,shadow,...s})=>s),portfolios,...(dailyReset?{dailyReset,expectancyPolicies:isForwardOpen(r)?{expectancyConservative:expectancyPolicies.expectancyConservative}:expectancyPolicies}:{}),...(isForwardOpen(r)?{forwardOpen:forwardOpenReport(r,portfolios)}:r.modelRevision===modelRevision?{limitExperiment:limitExperimentReport(r,portfolios,dailyReset)}:{}),next:nextSession(r)};
 }
