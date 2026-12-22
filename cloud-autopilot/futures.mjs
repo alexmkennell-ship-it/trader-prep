@@ -1,7 +1,7 @@
-// Historical-data only. No brokerage API, trading credentials, scheduled downloads or automatic retries.
+// Historical-data only. No brokerage API, trading credentials, broker access or automatic retries of failed downloads.
 import {compareFutures} from './futures-replay.mjs';
 import {strategyRevision,normalizeTickSettings,defaultTickSettings} from './futures-rules.mjs';
-import {campaignVersion,studyCounts,campaignActions,campaignManage,loadRun,saveRun,nextSession,reportRun,completeSession,modelRevision,forwardStudyVersion,isForwardOpen} from './futures-campaign.mjs';
+import {campaignVersion,studyCounts,campaignActions,campaignManage,loadRun,runUpdate,nextSession,reportRun,completeSession,modelRevision,forwardStudyVersion,isForwardOpen} from './futures-campaign.mjs';
 import {cacheControl,cacheInfo,configureCache,readCache,storeCache,fingerprint} from './futures-cache.mjs';
 const products=['MES','MNQ','MYM','M2K'],minute=60000;
 export const limits=Object.freeze({maxEstimatedPerRun:.10,maxEstimatedPerDay:1,maxDownloadsPerDay:1000,maxStudySessions:studyCounts.at(-1),maxBatchSessions:30,maxMinutes:360,quoteLifetimeMs:120000});
@@ -17,12 +17,11 @@ async function pairedRun(storage,primary,id){
  need(JSON.stringify(tickConfig(primary.tickSettings))!==JSON.stringify(tickConfig(paired.tickSettings)),'Paired studies must use different settings.');
  return paired;
 }
-async function savePair(storage,run,pair){
- if(!pair)return saveRun(storage,run);
- // A multi-key durable-object put is atomic; neither study advances alone.
- await storage.put({['futuresRun:'+run.id]:run,['futuresRun:'+pair.id]:pair});
+async function savePair(storage,run,pair,index,extra={}){
+ // Persist both study rows and any budget reservation atomically.
+ await storage.put({...runUpdate(run,index),...(pair?runUpdate(pair,index):{}),...extra});
 }
-const day=()=>new Date().toISOString().slice(0,10);
+const day=()=>new Date(Date.now()).toISOString().slice(0,10);
 const queryTime=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\.000Z$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString()===s?Date.parse(s):NaN;
 // Conservative regular-window validation: avoid weekend, daily halt and overnight
 // illiquidity. Not a holiday calendar; extraordinary closures can still reject data.
@@ -89,16 +88,102 @@ export function decodeBars(text,s){
  need(missingEdges<=3,'Historical window is incomplete at its boundaries.');
  return {source:'databento',product:s.product,bars,missingEdges};
 }
-export async function futuresLab(obj,body){
- if(obj.futuresBusy)return {error:'Futures Lab busy. Wait for the current request to finish.'};
- obj.futuresBusy=true;
+export const futuresObjectName='futures-lab-v1';
+export const studyActions=['futuresStudyStatus','futuresStudyAuthorize','futuresStudyPause','futuresStudyResume'];
+const activeKey='futuresStudyActive';
+const jobKey=id=>'futuresStudy:'+id;
+const stopKey=id=>'futuresStudyStop:'+id;
+const maxStudyCents=10000;
+const studyId=id=>typeof id==='string'&&/^[0-9a-f-]{36}$/.test(id);
+const progress=run=>({
+ completed:run.sessions.filter(s=>s.state==='done').length,
+ excluded:run.sessions.filter(s=>s.state==='excluded').length,
+ count:run.count,nextDate:run.sessions[nextSession(run)]?.date??null
+});
+const untilTomorrow=()=>Date.parse(day()+'T00:00:00Z')+86400000+1000;
+const moreThan=(a,b)=>a-b>1e-12; // Provider quotes are decimal dollars.
+async function studyStatus(storage,id){
+ const activeRunId=(await storage.get(activeKey))??null;
+ const job=await storage.get(jobKey(id));
+ const stopping=activeRunId===id&&await storage.get(stopKey(id));
+ return {studyAutomationVersion:1,activeRunId,job:stopping&&job?{...job,status:'stopping'}:job??null};
+}
+async function saveJob(storage,job){
+ const active=['running','waiting'].includes(job.status);
+ await storage.put({[jobKey(job.runId)]:job,[activeKey]:active?job.runId:null});
+}
+async function scheduleJob(storage,job,time){
+ // Set the alarm first so a crash cannot strand a newly activated authorization.
+ await storage.setAlarm(time);
+ job.nextAt=time;
+ await saveJob(storage,job);
+}
+async function manageStudy(storage,body,activeId){
+ const id=body.runId,key=jobKey(id);
+ let job=await storage.get(key);
+ if(body.action==='futuresStudyPause'){
+  need(activeId===id&&job,'This study is not running.');
+  job.status='paused';job.message='Paused by operator.';job.nextAt=null;
+  await saveJob(storage,job);
+  await storage.deleteAlarm();
+  return studyStatus(storage,id);
+ }
+ need(body.strategyRevision===strategyRevision&&body.confirm===true,'Explicitly confirm the current historical study.');
+ need(!activeId,'Pause the active historical study first.');
+ let run;try{run=await loadRun(storage,id)}catch(e){throw new LabError(e.message)}
+ const i=nextSession(run);
+ need(!isForwardOpen(run)&&run.modelRevision===modelRevision&&i>=0,'Choose an unfinished current historical study.');
+ need(run.sessions[i].state==='pending','Resolve the failed or reserved session before continuing.');
+ const resuming=body.action==='futuresStudyResume';
+ if(resuming)need(job?.status==='paused'&&job.strategyRevision===strategyRevision,'Authorize this study before continuing.');
+ const pair=await pairedRun(storage,run,resuming?job.pairedRunId:body.pairedRunId);
+ if(!resuming){
+  need(Number.isInteger(body.maxCents)&&body.maxCents>=0&&body.maxCents<=maxStudyCents,'Enter a study budget from $0 to $100 in whole cents.');
+  need(!moreThan(job?.reserved??0,body.maxCents/100),'The allowance cannot be lower than estimates already reserved.');
+  job={runId:id,pairedRunId:pair?.id??null,strategyRevision,maxCents:body.maxCents,reserved:job?.reserved??0};
+ }
+ Object.assign(job,progress(run),{status:'running',message:null});
+ await storage.delete(stopKey(id));
+ await scheduleJob(storage,job,Date.now()+1000);
+ return studyStatus(storage,id);
+}
+export async function futuresLab(obj,body,alarm=false){
  const storage=obj.ctx.storage;
+ if(studyActions.includes(body.action)&&!studyId(body.runId))return {error:'Invalid saved run.'};
+ if(body.action==='futuresStudyStatus')return studyStatus(storage,body.runId);
+ if(obj.futuresBusy){
+  if(alarm){await storage.setAlarm(Date.now()+5000);return}
+  if(body.action==='futuresStudyPause'&&await storage.get(activeKey)===body.runId){
+   await storage.put(stopKey(body.runId),true);
+   return studyStatus(storage,body.runId);
+  }
+  return {error:'Futures Lab busy. Wait for the current request to finish.'};
+ }
+ obj.futuresBusy=true;
+ let job=null;
  try{
+  const activeId=await storage.get(activeKey);
+  if(studyActions.includes(body.action))return await manageStudy(storage,body,activeId);
+  const active=activeId?await storage.get(jobKey(activeId)):null;
+  if(alarm){
+   if(!active)return;
+   job=active;
+   if(await storage.get(stopKey(job.runId))){
+    job.status='paused';job.message='Paused by operator.';job.nextAt=null;
+    await saveJob(storage,job);
+    return;
+   }
+   // A running alarm may be interrupted. Reload durable state before doing work again.
+   await storage.setAlarm(Date.now()+60000);
+  }else if(active&&['futuresRunSkip','futuresRunDelete','futuresRunQuote','futuresBatchQuote','futuresBatchStep'].includes(body.action)){
+   const locked=[active.runId,active.pairedRunId].filter(Boolean);
+   need(!locked.includes(body.runId)&&!locked.includes(body.pairedRunId),'Pause the active authorization before changing this study.');
+  }
   const env=obj.env,cache=await cacheControl(storage);
   const cached=async spec=>{try{return await readCache(storage,cache,spec)}catch(e){throw new LabError(e.message)}};
   const state=await storage.get('futuresBudget')||{};
   if(state.day!==day()){state.day=day();state.estimated=0;state.downloads=0;state.ticket=null}
-  if(body.action==='futuresStatus')return {futuresVersion:1,comparisonVersion:1,strategyRevision,campaignVersion,forwardStudyVersion,configured:!!env.DATABENTO_API_KEY,cache:cacheInfo(cache),defaultTickSettings,limits,estimatedReserved:state.estimated,downloads:state.downloads};
+  if(body.action==='futuresStatus')return {futuresVersion:1,comparisonVersion:1,strategyRevision,campaignVersion,forwardStudyVersion,studyAutomationVersion:1,maxStudyCents,configured:!!env.DATABENTO_API_KEY,cache:cacheInfo(cache),defaultTickSettings,limits,estimatedReserved:state.estimated,downloads:state.downloads};
   if(body.action==='futuresCacheConfigure'){
    need(body.strategyRevision===strategyRevision&&body.confirm===true&&typeof body.enabled==='boolean','Explicitly confirm the current private cache setting.');
    state.ticket=null;await storage.put('futuresBudget',state);
@@ -111,13 +196,13 @@ export async function futuresLab(obj,body){
    const pair=await pairedRun(storage,run,body.pairedRunId),i=nextSession(run);
    need(pair&&body.confirm===true&&i>=0&&run.sessions[i].date===body.date&&['pending','failed','reserved'].includes(run.sessions[i].state),'Explicitly confirm exclusion of the next session in both matching studies.');
    for(const r of [run,pair]){r.sessions[i].state='excluded';r.sessions[i].reason='Operator marked unavailable in both paired studies; previous data cost may have been billed.'}
-   await savePair(storage,run,pair);
+   await savePair(storage,run,pair,i);
    return {campaignVersion,run:reportRun(run),pairedRun:reportRun(pair)};
   }
   if(campaignActions.includes(body.action)&&body.action!=='futuresRunQuote'){
    try{return await campaignManage(storage,body)}catch(e){throw new LabError(e.message)}
   }
-  need(['futuresQuote','futuresRunQuote','futuresReplay','futuresBatchQuote','futuresBatchStep'].includes(body.action),'Unknown futures lab action.');
+  need(alarm||['futuresQuote','futuresRunQuote','futuresReplay','futuresBatchQuote','futuresBatchStep'].includes(body.action),'Unknown futures lab action.');
   if(body.action==='futuresBatchQuote'){
    let run;try{run=await loadRun(storage,body.runId)}catch(e){throw new LabError(e.message)}
    const pair=await pairedRun(storage,run,body.pairedRunId);
@@ -176,18 +261,60 @@ export async function futuresLab(obj,body){
    return {futuresVersion:1,comparisonVersion:1,strategyRevision,campaignVersion,quote:state.ticket,cache:cacheInfo(cache),estimatedReserved:state.estimated,downloads:state.downloads,limits};
   }
   const ticket=state.ticket,batch=body.action==='futuresBatchStep'?ticket:null;
-  if(batch){
-   need(Array.isArray(batch.items)&&batch.runId===body.runId&&body.index===batch.offset,'Batch changed. Get a new estimate.');
-  }else need(body.action==='futuresReplay'&&!ticket?.items,'Use the approved batch action or request a new estimate.');
-  const t=batch?{...batch.items[batch.offset],id:batch.id,expires:batch.expires,strategyRevision:batch.strategyRevision,tickSettings:batch.tickSettings,pairedTickSettings:batch.pairedTickSettings}:ticket;
-  need(body.confirm===true&&typeof body.id==='string'&&t?.id===body.id&&Date.now()<t.expires,'Get a fresh estimate and explicitly confirm the download.');
-  need(t.strategyRevision===strategyRevision,'Strategy revision changed. Request a fresh estimate.');
+  let t,autoRun=null,autoPair=null;
+  if(job){
+   need(job.strategyRevision===strategyRevision,'Strategy revision changed. Authorize the study again.');
+   autoRun=await loadRun(storage,job.runId);
+   const i=nextSession(autoRun);
+   Object.assign(job,progress(autoRun));
+   if(i<0){
+    Object.assign(job,{status:'complete',message:null,nextAt:null});
+    await saveJob(storage,job);await storage.deleteAlarm();return;
+   }
+   need(!isForwardOpen(autoRun)&&autoRun.modelRevision===modelRevision,'Study revision changed.');
+   const session=autoRun.sessions[i];
+   need(session.state==='pending','Resolve the failed or reserved session before continuing. Check Databento usage.');
+   autoPair=await pairedRun(storage,autoRun,job.pairedRunId);
+   const spec=requestSpec({product:autoRun.product,start:session.start,end:session.end});
+   const hit=await cached(spec);
+   if(!hit){
+    need(job.maxCents>0,'The next session is missing from the cache. Authorize a download allowance or mark it unavailable.');
+    if(state.downloads>=limits.maxDownloadsPerDay){
+     Object.assign(job,{status:'waiting',message:'Daily download limit reached. Resumes after midnight UTC.'});
+     await scheduleJob(storage,job,untilTomorrow());return;
+    }
+    const nextQuote=(state.lastQuote||0)+5000;
+    if(Date.now()<nextQuote){await scheduleJob(storage,job,nextQuote);return}
+    state.lastQuote=Date.now();await storage.put('futuresBudget',state);
+   }
+   const cost=hit?0:await estimate(env,spec);
+   if(state.day!==day()){await scheduleJob(storage,job,Date.now()+1000);return}
+   need(cost<=limits.maxEstimatedPerRun,'The next session exceeds the $0.10 per-download estimate cap.');
+   need(!moreThan(job.reserved+cost,job.maxCents/100),'The next estimate exceeds the remaining study allowance. Set a new total allowance to continue.');
+   if(!hit&&state.estimated+cost>limits.maxEstimatedPerDay){
+    Object.assign(job,{status:'waiting',message:'Daily estimated spending limit reached. Resumes after midnight UTC.'});
+    await scheduleJob(storage,job,untilTomorrow());return;
+   }
+   t={spec,cost,cached:!!hit,cacheId:hit?.dataId,expires:Date.now()+limits.quoteLifetimeMs,campaign:snapshot(autoRun,i),
+    tickSettings:autoRun.tickSettings,...(autoPair?{paired:snapshot(autoPair,i),pairedTickSettings:autoPair.tickSettings}:{})};
+  }else{
+   if(batch){
+    need(Array.isArray(batch.items)&&batch.runId===body.runId&&body.index===batch.offset,'Batch changed. Get a new estimate.');
+   }else need(body.action==='futuresReplay'&&!ticket?.items,'Use the approved batch action or request a new estimate.');
+   t=batch?{...batch.items[batch.offset],id:batch.id,expires:batch.expires,strategyRevision:batch.strategyRevision,tickSettings:batch.tickSettings,pairedTickSettings:batch.pairedTickSettings}:ticket;
+   need(body.confirm===true&&typeof body.id==='string'&&t?.id===body.id&&Date.now()<t.expires,'Get a fresh estimate and explicitly confirm the download.');
+   need(t.strategyRevision===strategyRevision,'Strategy revision changed. Request a fresh estimate.');
+   if(active){
+    const locked=[active.runId,active.pairedRunId].filter(Boolean);
+    need(!locked.includes(t.campaign?.runId)&&!locked.includes(t.paired?.runId),'Pause the active authorization before changing this study.');
+   }
+  }
   const tickSettings=tickConfig(t.tickSettings);
   let run=null,pair=null,index=-1;
-  if(t.campaign){try{run=await loadRun(storage,t.campaign.runId)}catch(e){throw new LabError(e.message)}index=t.campaign.index;const session=run.sessions[index];need(run.modelRevision===modelRevision&&nextSession(run)===index&&session?.state===t.campaign.state&&session.date===t.campaign.date&&JSON.stringify(tickConfig(run.tickSettings))===JSON.stringify(tickSettings),'Saved run changed; request a new estimate.')}
+  if(t.campaign){try{run=autoRun??await loadRun(storage,t.campaign.runId)}catch(e){throw new LabError(e.message)}index=t.campaign.index;const session=run.sessions[index];need(run.modelRevision===modelRevision&&nextSession(run)===index&&session?.state===t.campaign.state&&session.date===t.campaign.date&&JSON.stringify(tickConfig(run.tickSettings))===JSON.stringify(tickSettings),'Saved run changed; request a new estimate.')}
   if(t.paired){
    need(run&&t.paired.index===index,'Paired approval changed. Request a fresh estimate.');
-   pair=await pairedRun(storage,run,t.paired.runId);
+   pair=autoPair??await pairedRun(storage,run,t.paired.runId);
    need(pair&&JSON.stringify(snapshot(pair,index))===JSON.stringify(t.paired)&&JSON.stringify(tickConfig(pair.tickSettings))===JSON.stringify(tickConfig(t.pairedTickSettings)),'Paired study changed. Request a fresh estimate.');
   }
   const hit=t.cached?await cached(t.spec):null;
@@ -197,14 +324,21 @@ export async function futuresLab(obj,body){
   const cost=t.cached?0:await estimate(env,t.spec);
   need(Date.now()<t.expires&&state.day===day(),'Quote expired or UTC day changed. Request a new estimate.');
   need(t.cached||cost<=t.cost&&cost<=limits.maxEstimatedPerRun&&state.estimated+t.cost<=limits.maxEstimatedPerDay&&state.downloads<limits.maxDownloadsPerDay,'Estimate changed or budget exhausted. Request a new estimate.');
-  // Reserve original approved estimate and consume ID durably BEFORE paid request.
-  if(!t.cached){state.estimated+=t.cost;state.downloads++}state.ticket=null;await storage.put('futuresBudget',state);
+  // Reserve the approved estimate and session together before any paid request.
+  if(job&&await storage.get(stopKey(job.runId))){
+   Object.assign(job,{status:'paused',message:'Paused by operator.',nextAt:null});
+   await saveJob(storage,job);await storage.deleteAlarm();return;
+  }
+  if(!t.cached){state.estimated+=t.cost;state.downloads++}
+  if(!job)state.ticket=null;
+  if(job)job.reserved+=t.cost;
+  const reservation={futuresBudget:state,...(job?{[jobKey(job.runId)]:job}:{})};
   if(run){
    for(const r of [run,pair].filter(Boolean)){
     r.sessions[index].state='reserved';r.sessions[index].estimate=r===pair?0:t.cost;r.sessions[index].reason=t.cached?'Cached replay reserved; no new data charge.':'Download reserved; if interrupted, actual billing is unknown.';
    }
-   await savePair(storage,run,pair);
-  }
+   await savePair(storage,run,pair,index,reservation);
+  }else await storage.put(reservation);
   try{
   const input=hit?.input??decodeBars(await provider(env,'timeseries.get_range',t.spec,{encoding:'json',compression:'none',pretty_px:'true',pretty_ts:'true',map_symbols:'false',limit:String(limits.maxMinutes+1)},true),t.spec);
   const dataId=hit?.dataId??await fingerprint(input);
@@ -213,7 +347,11 @@ export async function futuresLab(obj,body){
   const retain=async()=>{try{return !!hit||await storeCache(storage,cache,t.spec,input,dataId)}catch{return false}};
   if(run){
    // Simulate copies so any validation failure leaves both original reservations intact.
-   const completed=structuredClone(run),pairedCompleted=pair?structuredClone(pair):null;
+   const copySession=r=>{
+    const sessions=r.sessions.slice();sessions[index]={...sessions[index]};
+    return {...r,sessions};
+   };
+   const completed=copySession(run),pairedCompleted=pair?copySession(pair):null;
    try{
     completeSession(completed,index,input,cost,input.missingEdges);
     if(pairedCompleted){completeSession(pairedCompleted,index,input,0,input.missingEdges);pairedCompleted.sessions[index].sharedDownload=true;pairedCompleted.sessions[index].sharedWith=completed.id;completed.sessions[index].sharedDownload=true;completed.sessions[index].sharedWith=pairedCompleted.id}
@@ -222,8 +360,16 @@ export async function futuresLab(obj,body){
    for(const r of [completed,pairedCompleted].filter(Boolean)){
     Object.assign(r.sessions[index],{...(isForwardOpen(r)?{completedAt:Date.now()}:{}),dataId,dataSource:t.cached?'cache':'download',cacheStored});
    }
-   await savePair(storage,completed,pairedCompleted);
+   await savePair(storage,completed,pairedCompleted,index);
    run=completed;pair=pairedCompleted;
+   if(job){
+    Object.assign(job,progress(run));
+    const stopping=await storage.get(stopKey(job.runId));
+    Object.assign(job,{status:job.nextDate===null?'complete':stopping?'paused':'running',message:stopping&&job.nextDate!==null?'Paused by operator.':null,nextAt:null});
+    if(job.status==='running')await scheduleJob(storage,job,Date.now()+(t.cached?1000:5000));
+    else{await saveJob(storage,job);await storage.deleteAlarm()}
+    return;
+   }
    // Reissue only the next offset after a fully saved result; an interrupted request loses approval, never repeats a paid download.
    if(batch&&batch.offset+1<batch.items.length&&state.day===day()&&Date.now()<batch.expires){state.ticket={...batch,offset:batch.offset+1};await storage.put('futuresBudget',state)}
    return {futuresVersion:1,comparisonVersion:1,strategyRevision,campaignVersion,run:reportRun(run),...(pair?{pairedRun:reportRun(pair)}:{}),batchNext:state.ticket?.items?state.ticket.offset:null,cache:cacheInfo(cache),cacheStored,cached:!!t.cached,estimatedReserved:state.estimated,downloads:state.downloads,limits};}
@@ -232,7 +378,17 @@ export async function futuresLab(obj,body){
   // Only derived simulation and cache metadata are sent to the client.
   const summary=comparison.portfolios[0];
   return {futuresVersion:1,comparisonVersion:1,strategyRevision,spec:t.spec,tickSettings,estimate:cost,dataId,cache:cacheInfo(cache),cacheStored,cached:!!t.cached,estimatedReserved:state.estimated,downloads:state.downloads,missingEdges:input.missingEdges,result:summary,comparison,limits};
-  }catch(e){if(run&&run.sessions[index].state==='reserved'){for(const r of [run,pair].filter(Boolean)){r.sessions[index].state='failed';r.sessions[index].reason=t.cached?'Cached simulation failed; no new download.':'Download or simulation failed; data cost may have been billed.'}await savePair(storage,run,pair)}throw e}
- }catch(e){return {error:e instanceof LabError?e.message:'Futures Lab unavailable. Check Databento usage before retrying.'}}
+  }catch(e){if(run&&run.sessions[index].state==='reserved'){for(const r of [run,pair].filter(Boolean)){r.sessions[index].state='failed';r.sessions[index].reason=t.cached?'Cached simulation failed; no new download.':'Download or simulation failed; data cost may have been billed.'}await savePair(storage,run,pair,index)}throw e}
+ }catch(e){
+  const error=e instanceof LabError?e.message:'Futures Lab unavailable. Check Databento usage before retrying.';
+  if(job){
+   // Reload the authorization so a failed write never reports money as reserved.
+   const saved=await storage.get(jobKey(job.runId));
+   if(saved){Object.assign(saved,{status:'paused',message:error,nextAt:null});await saveJob(storage,saved)}
+   await storage.deleteAlarm();
+   return;
+  }
+  return {error};
+ }
  finally{obj.futuresBusy=false}
 }

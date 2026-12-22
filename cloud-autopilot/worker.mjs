@@ -2,6 +2,7 @@ import {stockOpen,shouldTick} from './stock-open.mjs';
 import {selectedModel,responseOptions} from './ai-model.mjs';
 import {lab} from './lab.mjs';
 import {route,handle} from './desk.mjs';
+import {futuresLab,futuresObjectName} from './futures.mjs';
 import { DurableObject } from "cloudflare:workers";
 const PAPER="https://paper-api.alpaca.markets",DATA="https://data.alpaca.markets",AI="https://api.openai.com";
 const finite=n=>typeof n==="number"&&Number.isFinite(n);
@@ -44,12 +45,16 @@ export default {
    ctx.waitUntil(env.AUTOPILOT.getByName('strategy-lab-v1').fetch('https://internal/lab-tick',{method:'POST'}).catch(()=>console.warn('Strategy Lab unavailable')));
   }
   ctx.waitUntil((async()=>{const r=await env.AUTOPILOT.getByName("singleton").fetch("https://internal/tick",{method:"POST"});if(!r.ok)throw Error("Autopilot tick failed; see private Worker logs")})())},
- async fetch(req,env){return route(req,env)}
+ async fetch(req,env){
+  if(req.method==='GET'&&new URL(req.url).pathname==='/health')return json({version:'76.8',studyAutomationVersion:1});
+  return route(req,env);
+ }
 };
 export class Autopilot extends DurableObject {
  constructor(ctx,env){super(ctx,env);this.running=false;this.db=ctx.storage.sql;this.db.exec("CREATE TABLE IF NOT EXISTS journal (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, event TEXT NOT NULL, payload TEXT NOT NULL)");this.db.exec("CREATE INDEX IF NOT EXISTS journal_ts ON journal(ts)")}
  log(event,data={}){this.db.exec("INSERT INTO journal (ts,event,payload) VALUES (?,?,?)",Date.now(),event,JSON.stringify(data));console.log("Autopilot:",event,event==="error"?String(data.message).slice(0,180):"")}
  async alarm(){
+  if(this.ctx.id?.name===futuresObjectName)return futuresLab(this,{},true);
   if(this.env.RUN_MODE==='STOCKS')await handle(this,null,true);
  }
  async fetch(req){
