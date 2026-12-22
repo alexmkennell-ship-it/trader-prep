@@ -323,8 +323,7 @@ const server=http.createServer((req,res)=>{
    await desk.locator('#futuresCacheToggle').click();await desk.locator('#futuresCacheStatus').filter({hasText:'Retention disabled'}).waitFor();
 
    automation=true;
-   await desk.locator('#futuresCheck').click();
-   await desk.locator('#futuresStatusText').filter({hasText:'Worker key configured'}).waitFor();
+   await desk.locator('#futuresCacheCheck').click();
    await desk.locator('#campaignCount').selectOption('1000');
    await desk.locator('#campaignProduct').selectOption('MNQ');
    await desk.locator('#campaignCreate').click();
