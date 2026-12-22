@@ -150,7 +150,7 @@ function showStockClock(){
  label.dataset.state=state;
  const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
  if(next.textContent!==detail)next.textContent=detail;
- $('deskBuild').textContent='UI v76.7 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+ $('deskBuild').textContent='UI v76.8 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
 }
 let monitorServerAt=0,monitorReceivedAt=0;
 const monitorNow=()=>monitorServerAt?monitorServerAt+Math.max(0,Date.now()-monitorReceivedAt):Date.now();
@@ -673,8 +673,12 @@ async function futuresStatus(){
  const seq=++futuresSeq;futuresBusy=true;futuresConfigured=false;clearFuturesQuote();
  $('futuresStatusText').textContent='Checking historical lab…';
  try{const d=await api('futuresStatus');if(seq!==futuresSeq)return;
-  if(d.futuresVersion!==1||d.comparisonVersion!==1||d.strategyRevision!==9||d.limits?.maxStudySessions!==100||d.limits?.maxBatchSessions!==30)throw Error('V76.5 futures backend update required.');
-  futuresProviderReady=d.configured===true;futuresConfigured=futuresProviderReady||d.cache?.enabled===true;campaignAvailable=d.campaignVersion===1;forwardAvailable=d.forwardStudyVersion===1;futuresBudgetText(d);
+  if(d.futuresVersion!==1||d.comparisonVersion!==1||d.strategyRevision!==9||![100,1000].includes(d.limits?.maxStudySessions)||d.limits?.maxBatchSessions!==30)throw Error('V76.5 futures backend update required.');
+  futuresProviderReady=d.configured===true;futuresConfigured=futuresProviderReady||d.cache?.enabled===true;campaignAvailable=d.campaignVersion===1;forwardAvailable=d.forwardStudyVersion===1;
+  studyAutomationAvailable=d.studyAutomationVersion===1&&d.limits?.maxStudySessions===1000&&d.maxStudyCents===10000;
+  for(const option of $('campaignCount').options)if(Number(option.value)>100)option.disabled=!studyAutomationAvailable;
+  if(!studyAutomationAvailable&&Number($('campaignCount').value)>100)$('campaignCount').value='100';
+  futuresBudgetText(d);
   $('futuresStatusText').textContent=d.configured===true?'Historical lab available · Worker key configured (provider access not yet tested).':d.cache?.enabled?'Private cache available; key missing for new downloads.':'Databento key missing in Cloudflare.';
  }catch(e){if(seq===futuresSeq)$('futuresStatusText').textContent=e.message}
  finally{if(seq===futuresSeq){futuresBusy=false;futuresControls();if(campaignMode&&campaignAvailable)listCampaigns()}}
@@ -786,7 +790,7 @@ const revision8CampaignIds=[...revision7CampaignIds,'expectancy','expectancyRese
 const campaignIds=[...revision8CampaignIds,'vwapBounceLimit'];
 const forwardIds=['vwapBounce','adaptive','expectancyConservative','noTrade'];
 const isForwardOpen=r=>r?.mode==='forwardOpen'&&r.forwardStudyVersion===1;
-const studyCounts=[5,10,20,30,50,75,100],batchSize=30;
+const studyCounts=[5,10,20,30,50,75,100,250,500,750,1000],batchSize=30;
 const isReserve=id=>id==='regimeReserve'||id==='signalFirstReserve'||id==='expectancyReserve';
 const isSelector=id=>['regime','regimeReserve','signalFirst','signalFirstReserve','expectancyReserve',...expectancyIds].includes(id);
 const windowNames={open:'US open · 8:30–10:30 AM CT',midday:'Midday · 11 AM–1 PM CT',afternoon:'Afternoon · 1–3 PM CT'};
@@ -794,6 +798,8 @@ const windowName=w=>windowNames[w??'open']??'Unknown window';
 const revision2CampaignIds=revision5CampaignIds.filter(id=>!['vwapBounceRelaxed','crt'].includes(id));
 const legacyCampaignIds=revision2CampaignIds.map(id=>id==='vwapBounce'?'breakout':id);
 let batchQuote=null,batchRunning=false,batchStop=false;
+let studyAutomationAvailable=false,studyInfo=null,studyTimer=null,studyBusy=false,studyNeedsReport=false;
+const currentStudyInfo=()=>studyInfo?.runId===campaignRun?.id?studyInfo:null;
 function pairedStudyOptions(){
  const select=$('campaignPair'),old=select.value,r=campaignRun;
  select.replaceChildren(new Option('None — one study',''));
@@ -820,6 +826,17 @@ function campaignControls(){
  $('campaignForwardNote').textContent=available&&!forwardAvailable?'V76.5 backend required to register a forward study.':campaignList.some(r=>isForwardOpen(r)&&r.completed+(r.excluded??0)<r.count)?'An unfinished forward study is available in Saved studies.':'';
  $('campaignPairRow').hidden=forward;
  $('campaignBatchEstimate').hidden=forward;
+ if(studyAutomationAvailable)$('campaignBatchEstimate').hidden=true;
+ const automation=auth&&studyAutomationAvailable&&!!campaignRun&&!forward&&writable;
+ const info=currentStudyInfo(),job=info?.job,active=!!info?.activeRunId,own=info?.activeRunId===campaignRun?.id&&active;
+ $('studyAutomation').hidden=!automation;
+ $('studyAllowance').disabled=active||studyBusy||!info;
+ $('studyAuthorize').disabled=!automation||!info||active||studyBusy||!available||!futuresConfigured||next?.state!=='pending';
+ $('studyAuthorize').textContent=job?'Update allowance & run':'Authorize study & run';
+ $('studyResume').hidden=job?.status!=='paused'||active;
+ $('studyResume').disabled=!available||studyBusy||next?.state!=='pending';
+ $('studyPause').hidden=!own;
+ $('studyPause').disabled=studyBusy||job?.status==='stopping';
  $('campaignPair').disabled=forward||!available||!writable||!next;
  $('campaignExport').disabled=!campaignRun;
  $('campaignExportAll').disabled=!available;
@@ -833,10 +850,13 @@ function campaignControls(){
  $('campaignBatchEstimate').disabled=forward||!available||!futuresConfigured||!writable||!next||campaignRun.sessions.slice(campaignRun.next).filter(s=>!['done','excluded'].includes(s.state)).slice(0,batchSize).some(s=>s.state!=='pending');
  $('campaignBatchDownload').disabled=!available||!futuresConfigured||!batchQuote;
  $('campaignBatchStop').hidden=!batchRunning;
+ if(own)for(const id of ['campaignPair','campaignEstimate','campaignSkip','campaignDownload'])$(id).disabled=true;
  for(const id of ['campaignProduct','campaignCount','campaignCapital','campaignEndDate','campaignWindow','campaignSaved','campaignReference','futuresSingleTab','futuresCampaignTab'])$(id).disabled=futuresBusy||batchRunning;
 }
 function clearCampaignQuote(){batchQuote=null;hide('campaignBatchApproval');campaignQuote=null;hide('campaignApproval');$('campaignQuoteText').textContent='';campaignControls()}
 function resetCampaign(){
+ clearTimeout(studyTimer);studyAutomationAvailable=false;studyInfo=null;studyBusy=false;studyNeedsReport=false;
+ $('studyState').textContent='';$('studyAllowance').value='1.00';
  batchStop=true;batchRunning=false;batchQuote=null;hide('campaignBatchApproval');
  campaignAvailable=false;forwardAvailable=false;campaignRun=null;campaignList=[];campaignMaxSaved=12;campaignPhase='overall';campaignSelected='sma';$('campaignWalkPolicy').value='expectancy';clearCampaignQuote();
  hide('campaignRun');hide('campaignResults');hide('campaignLimitExperiment');hide('campaignForwardReport');
@@ -922,7 +942,9 @@ function normalizeStudyReport(r){
 }
 function renderCampaign(r){
  r=normalizeStudyReport(r);
+ if(campaignRun?.id!==r.id){studyInfo=null;studyNeedsReport=false;$('studyAllowance').value='1.00';$('studyState').textContent='Checking study authorization…';}
  campaignRun=r;clearCampaignQuote();rememberCampaign(r);
+ if(studyAutomationAvailable)scheduleStudyPoll(0);
  const done=r.sessions.filter(s=>s.state==='done').length,excluded=r.sessions.filter(s=>s.state==='excluded').length,next=r.sessions[r.next];
  $('campaignTitle').textContent=(isForwardOpen(r)?'Forward US open · ':'')+r.product+' · '+r.count+' sessions · '+money(r.capital??500)+' start · '+windowName(r.window);$('campaignRevision').textContent=r.modelRevision;
  $('campaignProgress').textContent=done+' completed · '+excluded+' excluded · '+(r.count-done-excluded)+' remaining';
@@ -1097,8 +1119,68 @@ function diagnosticText(d){
 async function deleteCampaign(){
  const id=$('campaignSaved').value,r=campaignList.find(x=>x.id===id);if(!r||batchRunning||!confirm('Permanently delete '+r.product+' study ending '+r.endDate+' ('+r.completed+'/'+r.count+' completed)? This cannot be undone and does not refund data charges.'))return;
  clearCampaignQuote();clearFuturesQuote();
- await campaignRequest('futuresRunDelete',{runId:id,confirm:true},d=>{if(d.deleted!==id)throw Error('Unexpected deletion response.');if(campaignRun?.id===id){campaignRun=null;hide('campaignRun');hide('campaignResults')}campaignList=campaignList.filter(x=>x.id!==id);updateCampaignLists()},'campaignListNote');
+ await campaignRequest('futuresRunDelete',{runId:id,confirm:true},d=>{if(d.deleted!==id)throw Error('Unexpected deletion response.');if(campaignRun?.id===id){campaignRun=null;studyInfo=null;studyNeedsReport=false;hide('campaignRun');hide('campaignResults')}campaignList=campaignList.filter(x=>x.id!==id);updateCampaignLists()},'campaignListNote');
 }
+function scheduleStudyPoll(delay=6000){
+ clearTimeout(studyTimer);
+ if(studyAutomationAvailable&&campaignRun&&!isForwardOpen(campaignRun))studyTimer=setTimeout(refreshStudyProgress,delay);
+}
+function showStudyProgress(id,d){
+ if(d.studyAutomationVersion!==1||d.job&&d.job.runId!==id)throw Error('Unexpected study authorization response.');
+ const previous=currentStudyInfo()?.job;
+ studyInfo={runId:id,activeRunId:d.activeRunId,job:d.job};
+ const job=d.job;
+ if(job&&!previous)$('studyAllowance').value=(job.maxCents/100).toFixed(2);
+ let status=d.activeRunId&&d.activeRunId!==id?'Another historical study is active.':'Ready for authorization.';
+ if(job){
+  const labels={running:'Running',waiting:'Waiting for daily reset',stopping:'Pausing after the current session',paused:'Paused',complete:'Complete'};
+  status=[labels[job.status],job.completed+'/'+job.count+' completed',job.excluded+' excluded',
+   '$'+job.reserved.toFixed(6)+' estimated reserved of '+money(job.maxCents/100),job.nextDate?'Next '+job.nextDate:null,job.message].filter(Boolean).join(' · ');
+ }
+ if($('studyState').textContent!==status)$('studyState').textContent=status;
+ const session=campaignRun.sessions[campaignRun.next];
+ if(job&&['complete','paused'].includes(job.status)&&(previous?.status!==job.status||job.nextDate!==(session?.date??null)))studyNeedsReport=true;
+ campaignControls();
+}
+async function refreshStudyProgress(){
+ const r=campaignRun,auth=token;
+ if(!r||isForwardOpen(r)||!connected||!ready||!auth||!studyAutomationAvailable)return;
+ if(document.hidden||window.frameElement?.hidden||currentPage!=='lab'||labKind!=='futures'||!campaignMode||studyBusy||futuresBusy||batchRunning){scheduleStudyPoll();return}
+ try{
+  const d=await api('futuresStudyStatus',{runId:r.id});
+  if(campaignRun?.id!==r.id||token!==auth||studyBusy)return;
+  showStudyProgress(r.id,d);
+  if(studyNeedsReport&&!futuresBusy){
+   studyNeedsReport=false;
+   if(!await campaignRequest('futuresRunGet',{runId:r.id},result=>renderCampaign(result.run),'campaignListNote'))studyNeedsReport=true;
+  }
+ }catch(e){if(campaignRun?.id===r.id&&token===auth)$('studyState').textContent=e.message}
+ finally{scheduleStudyPoll()}
+}
+async function manageStudy(action){
+ const r=campaignRun,auth=token;
+ if(!r||!auth||!studyAutomationAvailable||studyBusy||!currentStudyInfo())return;
+ const params={runId:r.id,strategyRevision:9,confirm:true};
+ if(action==='futuresStudyAuthorize'){
+  const amount=$('studyAllowance').valueAsNumber,cents=Math.round(amount*100);
+  if(!Number.isFinite(amount)||amount<0||amount>100||Math.abs(amount*100-cents)>1e-7){
+   $('studyState').textContent='Enter a dollar amount from $0 to $100, with up to two decimals.';return;
+  }
+  const pair=$('campaignPair').value;
+  if(!confirm('Authorize automatic '+r.product+' historical replays for this '+r.count+'-session study'+(pair?' and paired study '+pair.slice(0,8):'')+'? '+(cents?'Total estimated allowance '+money(amount)+', with existing per-session and daily limits. Actual charges may differ.':'Cached windows only. No Databento downloads.')+' The study can keep running when you leave this page.'))return;
+  params.maxCents=cents;
+  if(pair)params.pairedRunId=pair;
+ }
+ clearCampaignQuote();clearFuturesQuote();studyBusy=true;campaignControls();
+ try{
+  const d=await api(action,params);
+  if(campaignRun?.id===r.id&&token===auth)showStudyProgress(r.id,d);
+ }catch(e){if(campaignRun?.id===r.id&&token===auth)$('studyState').textContent=e.message}
+ finally{studyBusy=false;campaignControls();scheduleStudyPoll()}
+}
+$('studyAuthorize').onclick=()=>manageStudy('futuresStudyAuthorize');
+$('studyResume').onclick=()=>manageStudy('futuresStudyResume');
+$('studyPause').onclick=()=>manageStudy('futuresStudyPause');
 async function estimateBatch(){
  const r=campaignRun,pairedRunId=$('campaignPair').value;if(!r||!r.editable||futuresBusy||batchRunning)return;
  clearCampaignQuote();clearFuturesQuote();
