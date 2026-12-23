@@ -12,6 +12,8 @@ preview_urls = false
 OPTION_FEED = "indicative"
 OPTION_SYMBOL = ""
 OPENAI_MODEL = "gpt-6-luna"
+# User-authorized V77 launch: cached historical research only; no paid calls.
+V77_RESEARCH_AUTOSTART = "YES"
 
 [triggers]
 crons = ["* * * * 1-5"]

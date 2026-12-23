@@ -40,13 +40,14 @@ async function grade(env,c,f){
 }
 export default {
  async scheduled(_controller,env,ctx){
+  ctx.waitUntil(env.AUTOPILOT.getByName(futuresObjectName).fetch('https://internal/discovery-tick',{method:'POST'}).catch(()=>console.warn('Futures discovery unavailable')));
   if(shouldTick(_controller.scheduledTime??Date.now()))ctx.waitUntil(env.AUTOPILOT.getByName('stock-open-v1').fetch('https://internal/stock-open-tick',{method:'POST'}).catch(()=>console.warn('Stock open shadow unavailable')));
   if(new Date(_controller.scheduledTime??Date.now()).getUTCMinutes()%5===1){
    ctx.waitUntil(env.AUTOPILOT.getByName('strategy-lab-v1').fetch('https://internal/lab-tick',{method:'POST'}).catch(()=>console.warn('Strategy Lab unavailable')));
   }
   ctx.waitUntil((async()=>{const r=await env.AUTOPILOT.getByName("singleton").fetch("https://internal/tick",{method:"POST"});if(!r.ok)throw Error("Autopilot tick failed; see private Worker logs")})())},
  async fetch(req,env){
-  if(req.method==='GET'&&new URL(req.url).pathname==='/health')return json({version:'76.8',studyAutomationVersion:1});
+  if(req.method==='GET'&&new URL(req.url).pathname==='/health')return json({version:'77.0',studyAutomationVersion:1,discoveryVersion:1});
   return route(req,env);
  }
 };
@@ -58,6 +59,7 @@ export class Autopilot extends DurableObject {
   if(this.env.RUN_MODE==='STOCKS')await handle(this,null,true);
  }
  async fetch(req){
+  if(req.method==='POST'&&new URL(req.url).pathname==='/discovery-tick'&&this.ctx.id?.name===futuresObjectName)return json(await futuresLab(this,{action:'futuresDiscoveryTick'}));
   if(req.method==='POST'&&new URL(req.url).pathname==='/stock-open-tick')return json(await stockOpen(this,{action:'tick'}));
   if(new URL(req.url).pathname==='/lab-tick')return json(await lab(this,'tick'));
   if(new URL(req.url).pathname==="/desk")return handle(this,req);

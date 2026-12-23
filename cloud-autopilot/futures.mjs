@@ -3,6 +3,7 @@ import {compareFutures} from './futures-replay.mjs';
 import {strategyRevision,normalizeTickSettings,defaultTickSettings} from './futures-rules.mjs';
 import {campaignVersion,studyCounts,campaignActions,campaignManage,loadRun,runUpdate,nextSession,reportRun,completeSession,modelRevision,forwardStudyVersion,isForwardOpen} from './futures-campaign.mjs';
 import {cacheControl,cacheInfo,configureCache,readCache,storeCache,fingerprint} from './futures-cache.mjs';
+import {discoveryActions,discoveryCommand,discoveryTick,discoveryBlocksPurge} from './futures-discovery.mjs';
 const products=['MES','MNQ','MYM','M2K'],minute=60000;
 export const limits=Object.freeze({maxEstimatedPerRun:.10,maxEstimatedPerDay:1,maxDownloadsPerDay:1000,maxStudySessions:studyCounts.at(-1),maxBatchSessions:30,maxMinutes:360,quoteLifetimeMs:120000});
 class LabError extends Error {}
@@ -162,6 +163,8 @@ export async function futuresLab(obj,body,alarm=false){
  obj.futuresBusy=true;
  let job=null;
  try{
+  if(discoveryActions.includes(body.action)){try{return await discoveryCommand(storage,body)}catch(e){throw new LabError(e.message)}}
+  if(body.action==='futuresDiscoveryTick')return await discoveryTick(storage,{autoStart:obj.env.V77_RESEARCH_AUTOSTART==='YES'});
   const activeId=await storage.get(activeKey);
   if(studyActions.includes(body.action))return await manageStudy(storage,body,activeId);
   const active=activeId?await storage.get(jobKey(activeId)):null;
@@ -185,6 +188,7 @@ export async function futuresLab(obj,body,alarm=false){
   if(state.day!==day()){state.day=day();state.estimated=0;state.downloads=0;state.ticket=null}
   if(body.action==='futuresStatus')return {futuresVersion:1,comparisonVersion:1,strategyRevision,campaignVersion,forwardStudyVersion,studyAutomationVersion:1,maxStudyCents,configured:!!env.DATABENTO_API_KEY,cache:cacheInfo(cache),defaultTickSettings,limits,estimatedReserved:state.estimated,downloads:state.downloads};
   if(body.action==='futuresCacheConfigure'){
+   need(!await discoveryBlocksPurge(storage),'Cancel the registered discovery campaign before changing its cache.');
    need(body.strategyRevision===strategyRevision&&body.confirm===true&&typeof body.enabled==='boolean','Explicitly confirm the current private cache setting.');
    state.ticket=null;await storage.put('futuresBudget',state);
    try{await configureCache(storage,cache,body.enabled)}catch(e){throw new LabError('Cache setting or purge failed. Check status and retry before using the cache.')}

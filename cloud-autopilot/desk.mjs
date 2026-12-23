@@ -4,7 +4,8 @@ import {protect,stream,disconnect} from './guard.mjs';
 import {init,saveDip,usage,record,attempt,reconcile,sync,report} from './decisions.mjs';
 import {lab} from './lab.mjs';
 import {futuresLab,futuresObjectName,studyActions} from './futures.mjs';
-const futuresActions=new Set([...studyActions,'futuresStatus','futuresCacheConfigure','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresRunSkip','futuresRunDelete','futuresBatchQuote','futuresBatchStep']);
+import {discoveryActions} from './futures-discovery.mjs';
+const futuresActions=new Set([...discoveryActions,...studyActions,'futuresStatus','futuresCacheConfigure','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresRunSkip','futuresRunDelete','futuresBatchQuote','futuresBatchStep']);
 import {strategy,entryEligible,spreadBps,features} from './strategy.mjs';
 // Only this module handles the stock paper desk. Broker credentials stay here.
 const origin='https://trader-prep.alexmkennell.workers.dev';
@@ -30,6 +31,7 @@ export async function route(req,env){
  if(body.length>1024)return response({error:'Request too large'},400);
  let action;
  try{action=JSON.parse(body)?.action}catch{return response({error:'Invalid request'},400)}
+ if(action==='futuresDiscoveryTick')return response({error:'Internal action'},404);
  const dest=stockOpenActions.has(action)?'stock-open-v1':futuresActions.has(action)?futuresObjectName:action==='labReplay'||action==='labForward'?'strategy-lab-v1':'singleton';
  return env.AUTOPILOT.getByName(dest).fetch('https://internal/desk',{method:'POST',body});
 }
