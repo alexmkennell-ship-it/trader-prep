@@ -150,7 +150,7 @@ function showStockClock(){
  label.dataset.state=state;
  const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
  if(next.textContent!==detail)next.textContent=detail;
- $('deskBuild').textContent='UI v76.8 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+ $('deskBuild').textContent='UI v77.0 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
 }
 let monitorServerAt=0,monitorReceivedAt=0;
 const monitorNow=()=>monitorServerAt?monitorServerAt+Math.max(0,Date.now()-monitorReceivedAt):Date.now();
@@ -639,6 +639,7 @@ function futuresControls(){
 }
 function clearFuturesQuote(){futuresQuote=null;hide('futuresApproval');$('futuresQuoteText').textContent='';futuresControls()}
 function resetFutures(){
+ discoverySeq++;discoveryJob=null;discoveryBusy=false;$('discoveryResults').replaceChildren();$('discoveryStatus').textContent='Connect and refresh to see the research campaign.';discoveryControls();
  futuresSeq++;futuresBusy=false;futuresConfigured=false;futuresDailyLimit=null;futuresDailyBudget=null;futuresCache=null;futuresProviderReady=false;renderCache(null);resetCampaign();clearFuturesQuote();
  hide('futuresResults');futuresResult=null;$('futuresRanking').replaceChildren();$('futuresLedger').replaceChildren();$('futuresCurve').replaceChildren();
  for(const id of ['futuresMessage','futuresStatusText','futuresBudget','futuresWindow','futuresNet','futuresDip','futuresEquity','futuresTrades','futuresCosts','futuresGaps','futuresBaseline','futuresResultSymbol'])$(id).textContent='';
@@ -690,7 +691,41 @@ function selectLab(kind){
  $('stockLabPage').hidden=kind!=='stocks';$('futuresLabPage').hidden=kind!=='futures';
  loadSelectedLab();
 }
-function loadSelectedLab(){if(labKind==='futures'){futuresControls();if(!futuresBusy&&(!futuresConfigured||campaignMode&&!campaignAvailable))futuresStatus();else if(campaignMode&&!futuresBusy)listCampaigns()}else loadLab()}
+let discoveryJob=null,discoveryBusy=false,discoverySeq=0;
+function discoveryControls(){
+ const auth=connected&&ready&&!!token, status=discoveryJob?.status;
+ $('discoveryRefresh').disabled=!auth||discoveryBusy;
+ $('discoveryStart').disabled=!auth||discoveryBusy||!!status&&status!=='insufficient-cache';
+ $('discoveryPause').disabled=!auth||discoveryBusy||status!=='running';
+ $('discoveryResume').disabled=!auth||discoveryBusy||status!=='paused';
+ $('discoveryCancel').disabled=!auth||discoveryBusy||!['running','paused'].includes(status);
+}
+function renderDiscovery(data){
+ if(data.discoveryVersion!==1)throw Error('V77 research backend not available yet.');
+ discoveryJob=data.job;const target=$('discoveryResults');target.replaceChildren();
+ if(!discoveryJob){$('discoveryStatus').textContent='No campaign registered. Start a zero-download campaign from the retained cache.';return}
+ const j=discoveryJob;
+ $('discoveryStatus').textContent=j.status.replaceAll('-',' ')+' · '+j.candidates+' hypotheses · $0 new data or AI-provider charges. '+(j.message||'');
+ for(const p of j.products){
+  const title=p.product+' · '+p.status.replaceAll('-',' '),detail=p.next+' / '+p.count+' windows processed · '+(p.excluded??0)+' excluded'+(p.selected?' · Frozen candidate: '+p.selected:'');
+  item(target,title,detail,p.selected?'Historical candidate evaluation only':'Training uses fixed candidate grid; no strategy selected yet.');
+  if(p.leaders?.length&&p.leaders.some(x=>x.trades))for(const [i,x] of p.leaders.slice(0,3).entries())item(target,'Training #'+(i+1)+' · '+x.id,money(x.pnl),x.trades+' trades · PF '+(x.profitFactor==null?'—':x.profitFactor.toFixed(2))+' · conservative daily score '+(x.score==null?'—':money(x.score)));
+  if(p.selected)for(const [label,m] of [['Validation',p.validation],['Validation · stressed',p.validationStress],['Holdout',p.holdout],['Holdout · stressed',p.holdoutStress]])if(m?.sessions)item(target,label,money(m.pnl),m.trades+' trades · '+m.sessions+' sessions · max closing drawdown '+money(m.drawdown)+' · risk-limit overshoots '+m.overshoots);
+ }
+}
+async function refreshDiscovery(action='futuresDiscoveryStatus'){
+ if(discoveryBusy||!connected||!ready||!token){discoveryControls();return}
+ const change=action!=='futuresDiscoveryStatus';
+ if(change&&!confirm(action==='futuresDiscoveryStart'?'Register a cache-only discovery campaign? No paid downloads or orders will be made.':action==='futuresDiscoveryCancel'?'Cancel this frozen campaign? Its historical holdout cannot be reused by restarting.':'Confirm discovery campaign '+action.slice('futuresDiscovery'.length).toLowerCase()+'?'))return;
+ const seq=++discoverySeq;discoveryBusy=true;discoveryControls();
+ try{const params=change?{discoveryVersion:1,confirm:true,...(discoveryJob?{id:discoveryJob.id}:{})}:{};const d=await api(action,params);if(seq===discoverySeq)renderDiscovery(d)}
+ catch(e){if(seq===discoverySeq)$('discoveryStatus').textContent=e.message}
+ finally{if(seq===discoverySeq){discoveryBusy=false;discoveryControls()}}
+}
+$('discoveryRefresh').onclick=()=>refreshDiscovery();
+for(const kind of ['Start','Pause','Resume','Cancel'])$('discovery'+kind).onclick=()=>refreshDiscovery('futuresDiscovery'+kind);
+setInterval(()=>{if(currentPage==='lab'&&labKind==='futures'&&!document.hidden&&!futuresBusy&&!batchRunning)refreshDiscovery()},30000);
+function loadSelectedLab(){if(labKind==='futures'){refreshDiscovery();futuresControls();if(!futuresBusy&&(!futuresConfigured||campaignMode&&!campaignAvailable))futuresStatus();else if(campaignMode&&!futuresBusy)listCampaigns()}else loadLab()}
 function utcField(id){const v=$(id).value;if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v))throw Error('Enter both UTC times.');return v+':00.000Z'}
 const futureClock=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
 function futuresTime(s){const t=new Date(s);return Number.isFinite(+t)?futureClock.format(t):'—'}
