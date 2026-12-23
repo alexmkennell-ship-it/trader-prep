@@ -1,5 +1,6 @@
 "use strict";
 import {ruleFor,strategies,strategyRevision,normalizeTickSettings,isReserveStrategy,isSignalFirstStrategy,candidateEconomics} from "./futures-rules.mjs";
+import {normalizeHypothesis,directorSignal} from './director-rules.mjs';
 export const limitStrategyId="vwapBounceLimit";
 export function futuresReplay(input,settings={}) {
  const specs={MES:{tick:.25,multiplier:5},MNQ:{tick:.25,multiplier:2},MYM:{tick:1,multiplier:.5},M2K:{tick:.1,multiplier:5}};
@@ -11,7 +12,8 @@ export function futuresReplay(input,settings={}) {
  // and all stock paths remain unchanged.
  const research=settings.research??null;
  if(research&&(!['both','long','short'].includes(research.direction)||!['all','early','late'].includes(research.period)||!Number.isInteger(research.range)||research.range<15||research.range>45))throw Error('Invalid research filter');
- const extraRule=research&&['openingRange','rangeReversion'].includes(strategyId);
+ const hypothesis=research&&strategyId==='director'?normalizeHypothesis(research.hypothesis):null;
+ const extraRule=research&&['openingRange','rangeReversion','director'].includes(strategyId);
  if(!limitEntry&&!extraRule&&!strategies.some(x=>x.id===strategyId))throw Error("Unknown strategy");
  if(!spec||!["databento","synthetic"].includes(input?.source))throw Error("Select a supported product and source");
  if(![capital,margin,commission,slipTicks,stopTicks,targetTicks,maxDailyLoss,maxTrades,fast,slow].every(Number.isFinite)||capital<=0||margin<=0||commission<0||!Number.isInteger(slipTicks)||slipTicks<0||!Number.isInteger(stopTicks)||stopTicks<1||!Number.isInteger(targetTicks)||targetTicks<1||maxDailyLoss<=0||!Number.isInteger(maxTrades)||maxTrades<1||!Number.isInteger(fast)||!Number.isInteger(slow)||fast<1||slow<=fast||slow>100)throw Error("Invalid replay settings");
@@ -51,6 +53,7 @@ export function futuresReplay(input,settings={}) {
   const b=bars[i],last=i===bars.length-1;
   if(b.synthetic){audit(pending,'entryGap');if(limitEntry&&pending)count('limitExpiredGap');pending=null;equity.push({time:b.time,value:mark(b.close),synthetic:true});continue;}
   observe(mark(b.open));
+  if(research&&pending){count('discoveryEntryAttempts');if(pos||entryDisabled||last||trades.length>=maxTrades||cash<margin+commission)count('discoveryEntryBlocked');}
   if(pending&&!pos&&!entryDisabled&&!last&&trades.length<maxTrades&&cash<margin+commission)count('capitalBlockedSignals');
   if(pending?.stopLevel!==undefined){
    const fill=b.open+pending.side*slipTicks,risk=pending.side*(fill-pending.stopLevel),reward=pending.side*(pending.targetLevel-fill);
@@ -111,11 +114,14 @@ export function futuresReplay(input,settings={}) {
    else if(last)close(b,b.close,"end of replay");
   }
   const value=mark(b.close);observe(value);equity.push({time:b.time,value});
+  if(research){if(last)count('discoveryEndBars');else if(pos)count('discoveryPositionBars');else if(entryDisabled)count('discoveryLossGateBars');else if(trades.length>=maxTrades)count('discoveryTradeCapBars');else if(i<slow||bars.slice(i-slow,i+1).some(b=>b.synthetic))count('discoveryWarmupBars');else count('discoveryEligibleBars');}
   if(!pos&&!last&&!entryDisabled&&i>=slow&&trades.length<maxTrades&&!bars.slice(i-slow,i+1).some(b=>b.synthetic)){
    if(strategyId==='sma'){
     const a=mean(i,fast)-mean(i,slow),p=mean(i-1,fast)-mean(i-1,slow);
     const side=p<=0&&a>0?1:p>=0&&a<0?-1:0;
     if(side){pending={side,stopTicks:cfg.fixedStop,targetTicks:cfg.fixedTarget};count('signals')}
+   }else if(hypothesis){
+    const side=directorSignal(bars,i,hypothesis);if(side){pending={side,stopTicks:cfg.fixedStop,targetTicks:cfg.fixedTarget};count('signals')}
    }else if(extraRule){
     const n=research.range, b=bars[i], prev=bars[i-1];
     if(i>=n){
@@ -128,6 +134,7 @@ export function futuresReplay(input,settings={}) {
     }
    }else pending=rule(i,context());
    if(research&&pending){
+    count('discoveryRawSignals');
     if((research.direction==='long'&&pending.side!==1)||(research.direction==='short'&&pending.side!==-1)||(research.period==='early'&&i>=60)||(research.period==='late'&&i<60)){count('discoveryFilterRejected');pending=null}
    }
    if(limitEntry&&pending){pending={...pending,limit:b.close-pending.side,signalTime:b.time};count("limitOrders")}

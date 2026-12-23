@@ -14,6 +14,9 @@ OPTION_SYMBOL = ""
 OPENAI_MODEL = "gpt-6-luna"
 # User-authorized V77 launch: cached historical research only; no paid calls.
 V77_RESEARCH_AUTOSTART = "YES"
+# User approved a one-time $1 AI research allowance. No paid data.
+V771_DIRECTOR_AUTOSTART = "YES"
+V771_DIRECTOR_BUDGET_CENTS = "100"
 
 [triggers]
 crons = ["* * * * 1-5"]

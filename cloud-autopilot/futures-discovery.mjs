@@ -173,3 +173,15 @@ export async function discoveryTick(storage,{autoStart=false}={}){
   return report(j);
  }catch(e){const durable=await storage.get(KEY);durable.status='failed';durable.message='Discovery stopped: '+String(e.message).slice(0,160);await storage.put(KEY,durable);return report(durable)}
 }
+
+export async function discoveryTrainingSeed(storage){
+ const j=await storage.get(KEY);
+ if(!j||!['completed','insufficient-cache','failed','cancelled'].includes(j.status))return null;
+ const plans=await storage.get(PREFIX+j.id+':plans');
+ if(!plans)return null;
+ return {id:j.id,status:j.status,plans,products:Object.fromEntries(products.map(product=>{
+  const p=j.jobs[product],trainingCount=plans[product].filter(x=>x.phase==='training').length;
+  const leaders=Object.entries(p.training).map(([id,m])=>({id,...metrics(m,limits.trainingSE)})).sort((a,b)=>(b.score??-Infinity)-(a.score??-Infinity)||a.id.localeCompare(b.id)).slice(0,8);
+  return [product,{leaders,status:p.status,evaluationTouched:p.next>trainingCount||!!p.selected}];
+ }))};
+}
