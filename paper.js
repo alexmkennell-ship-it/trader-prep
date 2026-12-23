@@ -150,7 +150,7 @@ function showStockClock(){
  label.dataset.state=state;
  const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
  if(next.textContent!==detail)next.textContent=detail;
- $('deskBuild').textContent='UI v77.0 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+ $('deskBuild').textContent='UI v77.1 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
 }
 let monitorServerAt=0,monitorReceivedAt=0;
 const monitorNow=()=>monitorServerAt?monitorServerAt+Math.max(0,Date.now()-monitorReceivedAt):Date.now();
@@ -639,6 +639,7 @@ function futuresControls(){
 }
 function clearFuturesQuote(){futuresQuote=null;hide('futuresApproval');$('futuresQuoteText').textContent='';futuresControls()}
 function resetFutures(){
+ directorSeq++;directorJob=null;directorBusy=false;$('directorResults').replaceChildren();$('directorStatus').textContent='Connect and refresh to see the director.';$('directorBudget').textContent='';directorControls();
  discoverySeq++;discoveryJob=null;discoveryBusy=false;$('discoveryResults').replaceChildren();$('discoveryStatus').textContent='Connect and refresh to see the research campaign.';discoveryControls();
  futuresSeq++;futuresBusy=false;futuresConfigured=false;futuresDailyLimit=null;futuresDailyBudget=null;futuresCache=null;futuresProviderReady=false;renderCache(null);resetCampaign();clearFuturesQuote();
  hide('futuresResults');futuresResult=null;$('futuresRanking').replaceChildren();$('futuresLedger').replaceChildren();$('futuresCurve').replaceChildren();
@@ -725,7 +726,48 @@ async function refreshDiscovery(action='futuresDiscoveryStatus'){
 $('discoveryRefresh').onclick=()=>refreshDiscovery();
 for(const kind of ['Start','Pause','Resume','Cancel'])$('discovery'+kind).onclick=()=>refreshDiscovery('futuresDiscovery'+kind);
 setInterval(()=>{if(currentPage==='lab'&&labKind==='futures'&&!document.hidden&&!futuresBusy&&!batchRunning)refreshDiscovery()},30000);
-function loadSelectedLab(){if(labKind==='futures'){refreshDiscovery();futuresControls();if(!futuresBusy&&(!futuresConfigured||campaignMode&&!campaignAvailable))futuresStatus();else if(campaignMode&&!futuresBusy)listCampaigns()}else loadLab()}
+function loadSelectedLab(){if(labKind==='futures'){refreshDirector();refreshDiscovery();futuresControls();if(!futuresBusy&&(!futuresConfigured||campaignMode&&!campaignAvailable))futuresStatus();else if(campaignMode&&!futuresBusy)listCampaigns()}else loadLab()}
+let directorJob=null,directorBusy=false,directorSeq=0;
+function directorControls(){
+ const auth=connected&&ready&&!!token,status=directorJob?.status;
+ $('directorRefresh').disabled=!auth||directorBusy;
+ $('directorStart').disabled=!auth||directorBusy||!!status&&status!=='insufficient-cache';
+ $('directorPause').disabled=!auth||directorBusy||status!=='running';
+ $('directorResume').disabled=!auth||directorBusy||status!=='paused';
+ $('directorCancel').disabled=!auth||directorBusy||!['running','paused'].includes(status);
+}
+function renderDirector(data){
+ if(data.directorVersion!==1)throw Error('V77.1 research director backend not available yet.');
+ directorJob=data.job;const target=$('directorResults');target.replaceChildren();
+ if(!directorJob){$('directorStatus').textContent='Waiting for the original V77 campaign to finish, or start the director.';$('directorBudget').textContent='';return}
+ const j=directorJob,a=j.ai;
+ $('directorStatus').textContent=j.status.replaceAll('-',' ')+' · '+(j.message||'Historical research only; no trading.');
+ $('directorBudget').textContent='AI allowance '+money(a.maxCents/100)+' total · '+money(a.reservedCents/100)+' reserved · known usage estimate '+(a.estimatedCost==null?'unknown':'$'+a.estimatedCost.toFixed(4))+(a.attempts.some(x=>x.status!=='completed')?' (unconfirmed charges possible)':'')+' · '+a.attempts.length+'/6 attempts'+(a.blocked?' · AI paused; adaptive fallback active':'')+' · $0 new data charges';
+ for(const p of j.products){
+  const stage=p.phase.replaceAll('-',' '),next=p.phase==='training'?p.next+' / '+p.trainingCount+' training windows':p.next+' / '+p.count+' windows';
+  item(target,p.product+' · '+stage,'Round '+p.round+'/3 · '+next,p.hypotheses+' new hypotheses registered · '+p.excluded+' excluded windows'+(p.selected?' · Frozen candidate: '+p.selected:''));
+  const past=p.journal?.at(-1);if(past)item(target,'Latest research decision',past.source,past.analysis);
+  if(p.leaders?.length)for(const [i,x] of p.leaders.slice(0,3).entries())item(target,'Candidate '+(i+1)+' · '+x.id,money(x.pnl),x.trades+' trades · '+x.sessions+' sessions · score '+(x.score==null?'—':money(x.score))+' · '+(x.rejections?.join(', ')||'Training gate passed'));
+  if(p.baselines?.length){
+   const d=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Legacy baseline diagnostics ('+p.baselines.length+')';d.append(summary);target.append(d);
+   for(const b of p.baselines){const x=b.diagnostics||{};item(d,b.id,b.trades+' trades', 'Signals '+(x.discoveryRawSignals||0)+' · filter rejects '+(x.discoveryFilterRejected||0)+' · risk rejects '+(x.discoveryRiskRejected||0)+' · unfilled limits '+(x.limitExpiredUntouched||0)+' · eligible minutes '+(x.discoveryEligibleBars||0))}
+  }
+  if(p.selected)for(const [label,m] of [['Validation',p.validation],['Validation stressed',p.validationStress],['Holdout',p.holdout],['Holdout stressed',p.holdoutStress]])if(m?.sessions)item(target,label,money(m.pnl),m.trades+' trades · '+m.sessions+' sessions · risk overshoots '+m.overshoots);
+  if(p.journal?.length){const d=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Experiment journal ('+p.journal.length+' rounds)';d.append(summary);target.append(d);for(const r of p.journal){item(d,'Round '+r.round,r.source,r.analysis);for(const x of r.summary||[])item(d,x.id,money(x.pnl),x.trades+' trades · '+(x.rejections.join(', ')||'Training gate passed'))}}
+ }
+}
+async function refreshDirector(action='futuresDirectorStatus'){
+ if(directorBusy||!connected||!ready||!token){directorControls();return}
+ const change=action!=='futuresDirectorStatus';
+ if(change&&!confirm(action==='futuresDirectorStart'?'Start a one-time cache-only director with a maximum $1 OpenAI allowance and no paid data downloads or orders?':action==='futuresDirectorCancel'?'Cancel the frozen director campaign? The budget and campaign cannot be reset.':'Confirm director '+action.slice('futuresDirector'.length).toLowerCase()+'?'))return;
+ const seq=++directorSeq;directorBusy=true;directorControls();
+ try{const d=await api(action,change?{directorVersion:1,confirm:true,...(directorJob?{id:directorJob.id}:{}),...(action==='futuresDirectorStart'?{maxCents:100}:{})}:{});if(seq===directorSeq)renderDirector(d)}
+ catch(e){if(seq===directorSeq)$('directorStatus').textContent=e.message}
+ finally{if(seq===directorSeq){directorBusy=false;directorControls()}}
+}
+$('directorRefresh').onclick=()=>refreshDirector();
+for(const kind of ['Start','Pause','Resume','Cancel'])$('director'+kind).onclick=()=>refreshDirector('futuresDirector'+kind);
+setInterval(()=>{if(currentPage==='lab'&&labKind==='futures'&&!document.hidden&&!futuresBusy&&!batchRunning)refreshDirector()},30000);
 function utcField(id){const v=$(id).value;if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v))throw Error('Enter both UTC times.');return v+':00.000Z'}
 const futureClock=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
 function futuresTime(s){const t=new Date(s);return Number.isFinite(+t)?futureClock.format(t):'—'}
