@@ -44,3 +44,13 @@ export async function storeCache(storage,c,spec,input,dataId){
  await storage.put({[key]:{spec,input,dataId},[controlKey]:updated});
  c.keys=updated.keys;return true;
 }
+
+// Enumerate exact retained window specifications from the immutable cache index.
+// No raw bars or provider request is required to register a discovery plan.
+export function discoveryCacheSpecs(control){
+ if(!control.enabled)return [];
+ return control.keys.map(key=>{
+  const match=key.startsWith(prefix)&&key.slice(prefix.length).match(/^(MES|MNQ):(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\.000Z):(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\.000Z)$/);
+  return match?{product:match[1],start:match[2],end:match[3]}:null;
+ }).filter(Boolean);
+}

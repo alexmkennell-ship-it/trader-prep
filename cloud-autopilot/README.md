@@ -68,3 +68,32 @@ The Worker defaults to `gpt-6-luna` for stock AI and the options snapshot grader
 ### Prospective SPY market-open shadow (V76.6)
 
 Register one fixed next weekday, 8:30–10:30 Central, before the session. Independent $50 long-only virtual portfolios use the existing closed-bar VWAP/ATR/regime rules on a fixed half-basis-point grid and sampled IEX bid/ask plus 1 bp per side. The optional AI shadow is separately authorized at registration (up to 24 requests, shared virtual exit assumptions, immutable requested model). The private stock-open Durable Object only reads market data; it has no brokerage order path. No-trade is the benchmark. Missing quotes are never filled retrospectively; an unresolved position at window close is labeled incomplete. The latest trial is retained, and stopping prevents new observations. Tests do not contact providers. Its results are exploratory and independent of the existing stock desk and registered MES study. The synthetic Luna check requires separate explicit approval and is limited to one attempt per Central day.
+
+### V77.0 autonomous cache-only futures discovery
+
+V77 registers an immutable set of retained, exact US-open MES/MNQ sessions,
+one window per market/date. It evaluates 146 bounded, authored research
+hypotheses per eligible product using the same conservative minute-bar replay,
+with an additional pre-entry maximum modeled stop-loss check. A gap can still
+exceed a stop; overshoots disqualify a candidate. The existing V76.8 studies
+and stock paper desk are not changed. The research campaign is daily-reset
+simulation, not an investable equity curve.
+
+A weekday Worker cron processes one cached session per tick, with atomic
+session/progress checkpoints. The initial launch registers automatically when
+`V77_RESEARCH_AUTOSTART=YES`. If the cache is insufficient, add sessions through
+the existing explicitly authorized V76.8 runner and start discovery in the lab.
+A registered campaign has a 60/20/20 chronological training/validation/holdout
+split; candidates and thresholds are frozen before replay. Only one eligible
+training candidate is carried forward per product. Validation and holdout use
+the base and higher-slippage replay independently; insufficient sample,
+negative lower-bound score, risk overshoot or drawdown rejects qualification.
+The later historical partition may already have been viewed by earlier studies;
+passing is an exploratory candidate ONLY and requires prospectively registered
+paper testing. No live or paper orders are submitted by this module.
+
+The module makes zero new provider or model API calls, does not change existing
+Databento budgets or cache limits, and cannot download missing data. Its fixed
+hypothesis grid is the first phase, not an autonomous LLM strategy-authoring
+service. Cache disabling requires cancellation of an active/paused campaign.
+Cancellation retains the record and prevents resetting the same frozen test.

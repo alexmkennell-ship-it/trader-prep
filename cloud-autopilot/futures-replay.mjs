@@ -7,7 +7,12 @@ export function futuresReplay(input,settings={}) {
  const cfg=normalizeTickSettings({...settings.tickSettings??{fixedStop:stopTicks,fixedTarget:targetTicks},maxDailyLoss,maxTrades});
  const spec=specs[input?.product];
  const limitEntry=strategyId===limitStrategyId;
- if(!limitEntry&&!strategies.some(x=>x.id===strategyId))throw Error("Unknown strategy");
+ // V77 discovery mode is deliberately opt-in; existing saved-study semantics
+ // and all stock paths remain unchanged.
+ const research=settings.research??null;
+ if(research&&(!['both','long','short'].includes(research.direction)||!['all','early','late'].includes(research.period)||!Number.isInteger(research.range)||research.range<15||research.range>45))throw Error('Invalid research filter');
+ const extraRule=research&&['openingRange','rangeReversion'].includes(strategyId);
+ if(!limitEntry&&!extraRule&&!strategies.some(x=>x.id===strategyId))throw Error("Unknown strategy");
  if(!spec||!["databento","synthetic"].includes(input?.source))throw Error("Select a supported product and source");
  if(![capital,margin,commission,slipTicks,stopTicks,targetTicks,maxDailyLoss,maxTrades,fast,slow].every(Number.isFinite)||capital<=0||margin<=0||commission<0||!Number.isInteger(slipTicks)||slipTicks<0||!Number.isInteger(stopTicks)||stopTicks<1||!Number.isInteger(targetTicks)||targetTicks<1||maxDailyLoss<=0||!Number.isInteger(maxTrades)||maxTrades<1||!Number.isInteger(fast)||!Number.isInteger(slow)||fast<1||slow<=fast||slow>100)throw Error("Invalid replay settings");
  const {tick,multiplier}=spec;
@@ -28,7 +33,7 @@ export function futuresReplay(input,settings={}) {
  let cash=capital,peak=capital,trough=capital,drawdown=0,pos=null,pending=null,entryDisabled=false;
  const trades=[],equity=[],decisions=[],diagnostics={};
  const count=k=>diagnostics[k]=(diagnostics[k]||0)+1;
- const tickValue=tick*multiplier,rule=ruleFor(limitEntry?"vwapBounce":strategyId,bars,diagnostics,cfg),signalFirst=isSignalFirstStrategy(strategyId);
+ const tickValue=tick*multiplier,rule=extraRule?null:ruleFor(limitEntry?"vwapBounce":strategyId,bars,diagnostics,cfg),signalFirst=isSignalFirstStrategy(strategyId);
  const context=()=>({tickValue,commission,slipTicks,remainingRisk:Math.min(cash,Math.max(0,maxDailyLoss+cash-capital))});
  const audit=(signal,reason)=>{if(signalFirst&&signal?.route)count('candidate_'+signal.route.strategy+'_'+reason)};
  const mark=ticks=>cash+(pos?(ticks-pos.entry)*pos.side*tickValue-commission:0);
@@ -66,6 +71,12 @@ export function futuresReplay(input,settings={}) {
   if(limitEntry&&pending){
    if(pos||entryDisabled||last||trades.length>=maxTrades||cash<margin+commission){count('limitRejectedRisk');pending=null}
    else if(!(pending.side===1?b.low<=pending.limit-1:b.high>=pending.limit+1)){count('limitExpiredUntouched');pending=null}
+  }
+  if(research&&pending){
+   // Risk is measured from the slipped fill, with exit slippage, round-trip
+   // fees and adverse limit-entry allowance. Opening gaps can still exceed a stop.
+   const loss=(pending.stopTicks+slipTicks)*tickValue+2*commission+entryPenalty;
+   if(!Number.isFinite(loss)||loss>context().remainingRisk+1e-9){count('discoveryRiskRejected');pending=null}
   }
   let filledLimit=false;
   if(pending&&!pos&&!entryDisabled&&!last&&trades.length<maxTrades&&cash>=margin+commission){
@@ -105,7 +116,20 @@ export function futuresReplay(input,settings={}) {
     const a=mean(i,fast)-mean(i,slow),p=mean(i-1,fast)-mean(i-1,slow);
     const side=p<=0&&a>0?1:p>=0&&a<0?-1:0;
     if(side){pending={side,stopTicks:cfg.fixedStop,targetTicks:cfg.fixedTarget};count('signals')}
+   }else if(extraRule){
+    const n=research.range, b=bars[i], prev=bars[i-1];
+    if(i>=n){
+     const ref=strategyId==='openingRange'?bars.slice(0,n):bars.slice(i-n,i);
+     if(ref.length===n&&!ref.some(x=>x.synthetic)){
+      const hi=Math.max(...ref.map(x=>x.high)),lo=Math.min(...ref.map(x=>x.low));
+      const side=strategyId==='openingRange'?(prev.close<=hi&&b.close>hi?1:prev.close>=lo&&b.close<lo?-1:0):(b.low<lo&&b.close>lo&&b.close<hi?1:b.high>hi&&b.close<hi&&b.close>lo?-1:0);
+      if(side){pending={side,stopTicks:cfg.fixedStop,targetTicks:cfg.fixedTarget};count('signals')}
+     }
+    }
    }else pending=rule(i,context());
+   if(research&&pending){
+    if((research.direction==='long'&&pending.side!==1)||(research.direction==='short'&&pending.side!==-1)||(research.period==='early'&&i>=60)||(research.period==='late'&&i<60)){count('discoveryFilterRejected');pending=null}
+   }
    if(limitEntry&&pending){pending={...pending,limit:b.close-pending.side,signalTime:b.time};count("limitOrders")}
    if(pending)decisions.push({time:b.time,action:"signal after close",side:pending.side===1?"long":"short",...(pending.route?{route:pending.route}:{})});
   }
