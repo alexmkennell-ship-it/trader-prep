@@ -5,7 +5,8 @@ import {init,saveDip,usage,record,attempt,reconcile,sync,report} from './decisio
 import {lab} from './lab.mjs';
 import {futuresLab,futuresObjectName,studyActions} from './futures.mjs';
 import {discoveryActions} from './futures-discovery.mjs';
-const futuresActions=new Set([...discoveryActions,...studyActions,'futuresStatus','futuresCacheConfigure','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresRunSkip','futuresRunDelete','futuresBatchQuote','futuresBatchStep']);
+import {directorActions} from './futures-director.mjs';
+const futuresActions=new Set([...directorActions,...discoveryActions,...studyActions,'futuresStatus','futuresCacheConfigure','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresRunSkip','futuresRunDelete','futuresBatchQuote','futuresBatchStep']);
 import {strategy,entryEligible,spreadBps,features} from './strategy.mjs';
 // Only this module handles the stock paper desk. Broker credentials stay here.
 const origin='https://trader-prep.alexmkennell.workers.dev';
