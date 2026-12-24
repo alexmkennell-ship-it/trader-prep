@@ -1,5 +1,5 @@
 // Only cache the app shell. Market data and personal requests use the network.
-const CACHE = 'trader-prep-v107';
+const CACHE = 'trader-prep-v108';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest', './icon-192.png',
   './icon-512.png', './favicon-32.png', './theme.css', './style.css', './main.js', './market.js', './journal.js'

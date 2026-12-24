@@ -150,7 +150,7 @@ function showStockClock(){
  label.dataset.state=state;
  const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
  if(next.textContent!==detail)next.textContent=detail;
- $('deskBuild').textContent='UI v77.5 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+ $('deskBuild').textContent='UI v77.6 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
 }
 let monitorServerAt=0,monitorReceivedAt=0;
 const monitorNow=()=>monitorServerAt?monitorServerAt+Math.max(0,Date.now()-monitorReceivedAt):Date.now();
@@ -691,9 +691,9 @@ function selectLab(kind,section='research'){
  if(batchRunning){batchStop=true;}
  labKind=kind;if(kind==='futures')futuresView=section;labSeq++;selection=null;
  $('stockLabTab').setAttribute('aria-pressed',kind==='stocks');
- for(const [id,key] of [['futuresLabTab','research'],['futuresResultsTab','results'],['futuresTradeTab','trades'],['futuresToolsTab','tests'],['futuresArchiveTab','archive']])$(id).setAttribute('aria-pressed',kind==='futures'&&section===key);
+ for(const [id,key] of [['futuresLabTab','research'],['futuresResultsTab','results'],['futuresTradeTab','trades'],['futuresPracticeTab','practice'],['futuresToolsTab','tests'],['futuresArchiveTab','archive']])$(id).setAttribute('aria-pressed',kind==='futures'&&section===key);
  $('stockLabPage').hidden=kind!=='stocks';$('futuresLabPage').hidden=kind!=='futures';
- $('directorV2Panel').hidden=futuresView!=='research';$('researchAuditPanel').hidden=!['results','trades'].includes(futuresView);$('researchIntel').hidden=futuresView!=='results';$('researchTradeHistory').hidden=futuresView!=='trades';$('researchAuditTitle').textContent=futuresView==='results'?'Research results':'Trade history';$('futuresToolsPanel').hidden=futuresView!=='tests';$('futuresArchivePanel').hidden=futuresView!=='archive';
+ $('practicePanel').hidden=futuresView!=='practice';$('directorV2Panel').hidden=futuresView!=='research';$('researchAuditPanel').hidden=!['results','trades'].includes(futuresView);$('researchIntel').hidden=futuresView!=='results';$('researchTradeHistory').hidden=futuresView!=='trades';$('researchAuditTitle').textContent=futuresView==='results'?'Research results':'Trade history';$('futuresToolsPanel').hidden=futuresView!=='tests';$('futuresArchivePanel').hidden=futuresView!=='archive';
  loadSelectedLab();if(kind==='futures'&&['results','trades'].includes(section)&&!researchAuditChoices.length&&!researchAuditBusy)loadResearchAudit();window.scrollTo(0,0);
 }
 let discoveryJob=null,discoveryBusy=false,discoverySeq=0;
@@ -730,7 +730,7 @@ async function refreshDiscovery(action='futuresDiscoveryStatus'){
 $('discoveryRefresh').onclick=()=>refreshDiscovery();
 for(const kind of ['Start','Pause','Resume','Cancel'])$('discovery'+kind).onclick=()=>refreshDiscovery('futuresDiscovery'+kind);
 setInterval(()=>{if(currentPage==='lab'&&labKind==='futures'&&!document.hidden&&!futuresBusy&&!batchRunning)refreshDiscovery()},30000);
-function loadSelectedLab(){if(labKind==='futures'){refreshDirectorV2();refreshDirector();refreshDiscovery();futuresControls();if(!futuresBusy&&(!futuresConfigured||campaignMode&&!campaignAvailable))futuresStatus();else if(campaignMode&&!futuresBusy)listCampaigns()}else loadLab()}
+function loadSelectedLab(){if(labKind==='futures'&&futuresView==='practice')return;if(labKind==='futures'){refreshDirectorV2();refreshDirector();refreshDiscovery();futuresControls();if(!futuresBusy&&(!futuresConfigured||campaignMode&&!campaignAvailable))futuresStatus();else if(campaignMode&&!futuresBusy)listCampaigns()}else loadLab()}
 let directorJob=null,directorBusy=false,directorSeq=0;
 function directorControls(){
  const auth=connected&&ready&&!!token,status=directorJob?.status;
@@ -1045,7 +1045,7 @@ let freshPlan=null,freshPlanBusy=false,freshPlanEligible=false,freshPlanContext=
 let freshForward=null,freshForwardBusy=false,freshForwardEligible=false;
 function resetFreshPlan(){
  freshPlan=null;freshPlanBusy=false;freshPlanEligible=false;freshPlanContext=null;
- freshForward=null;freshForwardBusy=false;freshForwardEligible=false;hide('freshForwardPanel');$('freshForwardDetails').replaceChildren();$('freshForwardStatus').textContent='';forwardControls();
+ freshForward=null;freshForwardBusy=false;freshForwardEligible=false;resetCollection();hide('freshForwardPanel');$('freshForwardDetails').replaceChildren();$('freshForwardStatus').textContent='';forwardControls();
  $('freshPlanStatus').textContent='Load saved results to check plan registration.';$('freshPlanOptions').replaceChildren();$('freshPlanDetails').replaceChildren();$('freshPlanRegister').disabled=true;$('freshPlanRegister').hidden=false;$('freshPlanChooser').hidden=true;$('freshPlanChooser').open=false;
 }
 function freshPlanControls(){
@@ -1062,7 +1062,7 @@ function renderFreshPlan(response,product){
   if(freshPlan.product!==product||freshPlan.sourceCampaign!==researchAuditCatalog.campaign.id||!Array.isArray(freshPlan.dates)||freshPlan.dates.length!==60||!Array.isArray(freshPlan.hypotheses))throw Error('Registered plan does not match the loaded campaign.');
   $('freshPlanStatus').textContent='Plan registered and locked · not running. Activate the separate forward evaluator below before the first session.';
   item(details,'Prospective dates',freshPlan.dates[0]+' to '+freshPlan.dates.at(-1),(freshPlan.calendar?'60 planned regular-session dates · published holidays excluded before registration: '+(freshPlan.calendar.excludedHolidays.join(', ')||'none')+'. Missing sessions are not replaced. Registered ':'60 planned weekdays · holidays or missing sessions must be reported, not replaced. Registered ')+new Date(freshPlan.registeredAt).toLocaleString());
-  item(details,'Frozen simulated risk',money(freshPlan.risk.maxTradeRisk)+' / trade',freshPlan.risk.contracts+' contract · '+money(freshPlan.risk.maxDailyLoss)+' daily loss gate · '+freshPlan.risk.maxTrades+' trades/day · $0 new data and AI');
+  item(details,'Frozen simulated risk',money(freshPlan.risk.maxTradeRisk)+' / trade',freshPlan.risk.contracts+' contract · '+money(freshPlan.risk.maxDailyLoss)+' daily loss gate · '+freshPlan.risk.maxTrades+' trades/day · evaluator uses $0 new data and AI; acquisition is separate.');
   for(const h of freshPlan.hypotheses)item(details,auditName(h.id),h.id,'Source training round '+h.sourceRound+' · not a validated strategy.');
   return;
  }
@@ -1107,7 +1107,7 @@ function renderForwardTest(data,ctx){
  $('freshPlanStatus').textContent='Plan registered and locked · '+j.status+'.';
  item(out,'Complete cached sessions',j.complete+' / 60','At least 40 total and 20 in each fixed half for adequate coverage; any unverified missing date prevents a positive verdict. Cache-only; no broker orders.');
  item(out,'Fixed data cutoff',new Date(j.deadline).toLocaleString(),'Only sessions at least 24 hours old are eligible. Missing dates are never replaced.');
- if(j.awaitingCache?.length){const d=document.createElement('details'),label=document.createElement('summary');label.textContent=j.awaitingCache.length+' elapsed dates need complete cached data';d.append(label);item(d,'Awaiting cache',j.awaitingCache.join(', '),'Use separately authorized historical data and cache retention if desired. No automatic download. Do not retune on these dates.');out.append(d)}
+ if(j.awaitingCache?.length){const d=document.createElement('details'),label=document.createElement('summary');label.textContent=j.awaitingCache.length+' elapsed dates need complete cached data';d.append(label);item(d,'Awaiting cache',j.awaitingCache.join(', '),'Authorize scheduled collection below or use separately approved data. Do not retune on these dates.');out.append(d)}
  if(j.missing?.length)item(out,'Missing or closed dates',String(j.missing.length),j.missing.join(', '));
  if(j.status==='benchmarking')item(out,'Benchmark progress',j.benchmarkDone+' / '+j.benchmarkTotal,'Performance remains hidden until all candidates finish.');
  if(j.status==='collecting')item(out,'Results withheld','Until completion','No interim performance or strategy changes. Refresh checks progress only.');
@@ -1131,7 +1131,7 @@ async function loadForwardTest(ctx,action='futuresResearchForwardStatus'){
  freshForwardBusy=true;show('freshForwardPanel');forwardControls();
  try{
   const result=await api(action,{id:ctx.id,product:ctx.product,...(action==='futuresResearchForwardStatus'?{}:{confirm:true,researchForwardVersion:1})});
-  if(ctx===freshPlanContext&&ctx.seq===researchAuditSeq)renderForwardTest(result,ctx);
+  if(ctx===freshPlanContext&&ctx.seq===researchAuditSeq){renderForwardTest(result,ctx);if(result.run)await loadCollection(ctx);}
  }catch(e){if(ctx===freshPlanContext&&ctx.seq===researchAuditSeq){$('freshForwardStatus').textContent=e.message+' · Refresh to verify before retrying.';freshForwardEligible=false}}
  finally{if(ctx===freshPlanContext&&ctx.seq===researchAuditSeq){freshForwardBusy=false;forwardControls()}}
 }
@@ -1234,7 +1234,7 @@ async function runFuturesReplay(){
  finally{if(seq===futuresSeq){futuresBusy=false;futuresControls()}}
 }
 $('stockLabTab').onclick=()=>selectLab('stocks');$('futuresLabTab').onclick=()=>selectLab('futures','research');
-$('futuresResultsTab').onclick=()=>selectLab('futures','results');$('futuresTradeTab').onclick=()=>selectLab('futures','trades');
+$('futuresPracticeTab').onclick=()=>selectLab('futures','practice');$('futuresResultsTab').onclick=()=>selectLab('futures','results');$('futuresTradeTab').onclick=()=>selectLab('futures','trades');
 $('futuresToolsTab').onclick=()=>selectLab('futures','tests');$('futuresArchiveTab').onclick=()=>selectLab('futures','archive');
 $('futuresCheck').onclick=futuresStatus;$('futuresEstimate').onclick=getFuturesEstimate;$('futuresDownload').onclick=runFuturesReplay;
 $('futuresSignIn').onclick=()=>{if(!connected&&!change(true))return;returnToLab=true;returnToJournal=false;navigate('autopilot')};
@@ -1829,6 +1829,114 @@ $('jDate').onchange=()=>loadReport();
 $('jRefresh').onclick=()=>loadReport(jPage);
 $('jPrev').onclick=()=>{loadReport(jPage-1);window.scrollTo(0,0)};
 $('jNext').onclick=()=>{loadReport(jPage+1);window.scrollTo(0,0)};
+
+// V77.6 isolated browser-only practice. Controls freeze for each experiment.
+const practiceNames={openingBreak:'Opening Break',channelBreak:'Channel Break',failedSweep:'Failed Sweep',meanReclaim:'Mean Reclaim',impulse:'Impulse',trendPullback:'Trend Pullback',compressionBreak:'Compression Break',retestBreak:'Retest Break',bracket:'Fixed bracket',trail:'Trailing stop',breakEven:'Break-even stop',time:'Time exit'};
+const practiceFields={family:'practiceFamily',lookback:'practiceLookback',threshold:'practiceThreshold',stop:'practiceStop',ratio:'practiceRatio',direction:'practiceDirection',period:'practicePeriod',regime:'practiceRegime',volume:'practiceVolume'};
+let practiceJob=null,practiceResult=null,practiceSerial=0;
+const practiceInputs=['practiceProduct','practiceScenario','practiceSessions','practiceSeed',...Object.values(practiceFields)];
+function practiceControls(running){
+ for(const id of practiceInputs)$(id).disabled=running;
+ $('practiceRun').disabled=running;$('practiceNewSeed').disabled=running;$('practiceStopRun').disabled=!running;
+ $('practiceExport').hidden=!practiceResult||running;
+}
+function practiceOptions(){
+ const engine=TraderPrepPractice;
+ auditOption($('practiceScenario'),'mixed','Mixed · all eight conditions');
+ for(const [id,name] of Object.entries(engine.scenarios))auditOption($('practiceScenario'),id,name);
+ const defaults={family:'openingBreak',lookback:20,threshold:.1,stop:1,ratio:2,direction:'both',period:'all',regime:'any',volume:'any'};
+ for(const [key,id] of Object.entries(practiceFields)){
+  for(const value of engine.grammar[key])auditOption($(id),String(value),practiceNames[value]??String(value));
+  $(id).value=String(defaults[key]);
+ }
+}
+function renderPractice(report){
+ const out=$('practiceResults');out.replaceChildren();show('practiceResults');
+ item(out,'Completed practice sessions',String(report.options.sessions),report.options.product+' · seed '+report.options.seed+' · four independent exit rules, same generated paths.');
+ item(out,'No-trade benchmark','$0.00','No broker account, no accumulated account balance.');
+ const chart=document.createElementNS('http://www.w3.org/2000/svg','svg');chart.setAttribute('viewBox','0 0 340 120');chart.setAttribute('role','img');chart.setAttribute('aria-label','First synthetic session price path');chart.classList.add('practice-chart');
+ const values=report.sample,lo=Math.min(...values),hi=Math.max(...values);
+ const line=document.createElementNS('http://www.w3.org/2000/svg','polyline');line.setAttribute('points',values.map((v,i)=>(6+328*i/(values.length-1)).toFixed(2)+','+(110-100*(v-lo)/Math.max(hi-lo,.25)).toFixed(2)).join(' '));line.setAttribute('fill','none');line.setAttribute('stroke','currentColor');line.setAttribute('stroke-width','2');chart.append(line);out.append(chart);
+ item(out,'Example session','Synthetic price path','First of the generated sessions; not actual MES or MNQ prices.');
+ for(const [exit,r] of Object.entries(report.results)){
+  const d=document.createElement('details'),label=document.createElement('summary');
+  label.textContent=practiceNames[exit]+' · '+money(r.pnl)+' modeled net';d.append(label);out.append(d);
+  item(d,'Base / stress net',money(r.pnl)+' / '+money(r.stress),r.trades+' base trades · '+(r.trades?(100*r.wins/r.trades).toFixed(1)+'% wins':'no trades')+' · fees '+money(r.fees)+'; modeled slippage in net.');
+  item(d,'Shuffled signal control',money(r.random),r.randomTrades+' control trades · opportunity schedules from different generated sessions; not matched executions or a significance test.');
+  item(d,'First / second half',r.halves.map(money).join(' / '),'Stress: '+r.stressHalves.map(money).join(' / ')+' · halves are diagnostic, not untouched holdout.');
+  item(d,'Risk and drawdown',money(r.drawdown),r.riskRejected+' risk rejections · '+r.overshoots+' base / '+r.stressOvershoots+' stress daily overshoots · cumulative closed-session drawdown.');
+  item(d,'Exit outcomes',Object.entries(r.exitReasons).map(([k,v])=>k+': '+v).join(' · ')||'No trades','Same entry hypothesis; different exits can affect later entries.');
+  for(const [condition,c] of Object.entries(r.conditions))item(d,TraderPrepPractice.scenarios[condition],money(c.pnl),c.sessions+' sessions · '+c.trades+' trades · stressed '+money(c.stress)+' · shuffled control '+money(c.random));
+ }
+ const note=document.createElement('p');note.className='futures-note';note.textContent='Compare robustness across conditions, stress and shuffled signals rather than choosing the largest total. Artificially planted edges are exercises; no outcome establishes market profitability.';out.append(note);
+}
+function practiceStep(serial){
+ if(serial!==practiceSerial||!practiceJob)return;
+ try{
+  const status=practiceJob.step(4);$('practiceProgress').value=100*status.done/status.total;
+  $('practiceStatus').textContent='Generated and replayed '+status.done+' / '+status.total+' sessions.';
+  if(!status.completed){setTimeout(()=>practiceStep(serial),0);return}
+  practiceResult=practiceJob.report();practiceJob=null;renderPractice(practiceResult);
+  $('practiceStatus').textContent='Completed · synthetic practice only. Try a different seed or market condition.';
+ }catch(e){practiceJob=null;practiceResult=null;$('practiceStatus').textContent=e.message;hide('practiceResults')}
+ practiceControls(false);
+}
+if(typeof TraderPrepPractice!=='undefined'){
+ practiceOptions();
+ $('practiceNewSeed').onclick=()=>{$('practiceSeed').value=String(crypto.getRandomValues(new Uint32Array(1))[0]>>>1)};
+ $('practiceRun').onclick=()=>{
+  if(practiceJob)return;practiceResult=null;hide('practiceResults');hide('practiceExport');
+  try{
+   const config={exit:'bracket'};for(const [key,id] of Object.entries(practiceFields)){const value=$(id).value;config[key]=['lookback','threshold','stop','ratio'].includes(key)?Number(value):value}
+   if(!$('practiceSeed').value.trim())throw Error('Enter a whole-number seed.');
+   practiceJob=TraderPrepPractice.experiment({product:$('practiceProduct').value,scenario:$('practiceScenario').value,sessions:Number($('practiceSessions').value),seed:Number($('practiceSeed').value),configuration:config});
+   practiceControls(true);show('practiceProgress');$('practiceProgress').value=0;practiceStep(++practiceSerial);
+  }catch(e){practiceJob=null;$('practiceStatus').textContent=e.message;practiceControls(false)}
+ };
+ $('practiceStopRun').onclick=()=>{practiceSerial++;practiceJob=null;practiceResult=null;practiceControls(false);$('practiceStatus').textContent='Stopped. Partial results discarded; nothing was registered.'};
+ $('practiceExport').onclick=()=>{if(practiceResult)downloadStudyJSON(practiceResult,'TraderPrep-synthetic-'+practiceResult.options.product+'-'+practiceResult.options.seed+'.json')};
+}
+
+// Separate acquisition authorization, never sent by the simulator.
+let collectionState=null,collectionBusy=false,collectionSeq=0;
+function resetCollection(){
+ collectionState=null;collectionBusy=false;collectionSeq++;hide('collectionPanel');$('collectionDetails').replaceChildren();$('collectionStatus').textContent='No automatic downloads authorized.';collectionControls();
+}
+function collectionControls(){
+ const auth=connected&&ready&&!!token,job=collectionState?.job;
+ $('collectionAuthorize').disabled=!auth||collectionBusy||!collectionState?.eligible||job?.status==='enabled'||Number($('collectionAllowance').value)<(job?.reservedCents??0);
+ $('collectionPause').disabled=!auth||collectionBusy||job?.status!=='enabled'||!!job?.pending;
+ $('collectionRefresh').disabled=!auth||collectionBusy||!freshPlan;$('collectionAllowance').disabled=collectionBusy||job?.status==='enabled'||!!job?.pending||job?.status==='blocked';
+}
+async function loadCollection(ctx,action='futuresResearchCollectionStatus',maxCents){
+ if(!ctx||ctx!==freshPlanContext||ctx.seq!==researchAuditSeq||!freshForward||collectionBusy||!connected||!ready||!token)return;
+ collectionBusy=true;show('collectionPanel');collectionControls();const seq=++collectionSeq;
+ try{
+  const r=await api(action,{id:ctx.id,product:ctx.product,...(action==='futuresResearchCollectionStatus'?{}:{confirm:true,collectionVersion:1,...(action==='futuresResearchCollectionAuthorize'?{maxCents}:{})})});
+  if(seq!==collectionSeq||ctx!==freshPlanContext)return;
+  if(r.collectionVersion!==1)throw Error('Scheduled collection backend is unavailable.');
+  collectionState=r;const j=r.job,details=$('collectionDetails');details.replaceChildren();
+  $('collectionStatus').textContent=j.status+' · '+j.message;
+  item(details,'Lifetime estimated budget reserved',money(j.reservedCents/100)+' / '+money(j.maxCents/100),'Provider billing may differ. At most $0.10 estimate per session and existing shared $1/day cap.');
+  item(details,'Cache occupancy',r.cache.count+' / '+r.cache.capacity,r.cache.enabled?'Private cache enabled':'Enable private cache before authorizing; no downloads without retention.');
+  item(details,'Elapsed dates awaiting evaluator',String(r.awaitingCache.length),r.awaitingCache.join(', ')||'No elapsed eligible dates outstanding.');
+  if(r.globalBlock)item(details,'Automatic collection blocked',r.globalBlock+' needs billing review','No scheduled download on either market until reviewed.');
+  if(j.invalidCachedDates?.length)item(details,'Incomplete immutable cache',String(j.invalidCachedDates.length),j.invalidCachedDates.join(', ')+' · no replacements; later windows may still be collected.');
+  if(j.pending)item(details,'Billing review required',j.pending.date,'May have been billed. All automatic collection is blocked; check Databento usage. No retry.');
+  if(j.entries.length)item(details,'Downloaded by collector',String(j.entries.filter(x=>x.status==='stored').length),j.entries.at(-1).date+' · '+j.entries.at(-1).status);
+  if(action!=='futuresResearchCollectionStatus'||j.status==='enabled')$('collectionAllowance').value=String(j.maxCents);
+ }catch(e){if(seq===collectionSeq&&ctx===freshPlanContext){collectionState=null;$('collectionStatus').textContent=e.message+' · Refresh before retrying.'}}
+ finally{if(seq===collectionSeq&&ctx===freshPlanContext){collectionBusy=false;collectionControls()}}
+}
+$('collectionAllowance').onchange=collectionControls;
+$('collectionRefresh').onclick=()=>loadCollection(freshPlanContext);
+$('collectionAuthorize').onclick=()=>{
+ const cents=Number($('collectionAllowance').value),ctx=freshPlanContext;if(!collectionState?.eligible||collectionBusy||!ctx)return;
+ if(!confirm('Authorize Databento historical downloads for this exact frozen '+ctx.product+' plan only, with '+money(cents/100)+' total estimated allowance including prior reservations? Existing $0.10/window and $1/day estimate caps apply. Provider charges may differ from estimates. No broker orders or AI. Failed/ambiguous downloads stop automatic collection.'))return;
+ loadCollection(ctx,'futuresResearchCollectionAuthorize',cents);
+};
+$('collectionPause').onclick=()=>{if(collectionBusy||collectionState?.job?.status!=='enabled'||!confirm('Pause future automatic downloads? Previously reserved estimates remain recorded. Forward evaluation will continue using cached sessions.'))return;loadCollection(freshPlanContext,'futuresResearchCollectionPause')};
+
 change(true);
 for(const [i,b] of Array.from($('modes').children).entries())b.setAttribute('aria-pressed',i===mode);
 window.addEventListener('message',e=>{if(!embedded||e.source!==parent||e.origin!==hostOrigin)return;if(e.data?.type==='traderprep:page'&&Object.hasOwn(pages,e.data.page)){last=0;showPage(e.data.page)}else if(e.data?.type==='traderprep:market'){clearTicket();labSeq++;jSeq++;returnToLab=false;returnToJournal=false}});

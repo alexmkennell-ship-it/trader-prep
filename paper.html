@@ -7,10 +7,11 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://trader-prep-autopilot.alexmkennell.workers.dev; base-uri 'none'; form-action 'none'; object-src 'none'">
 <title>Autopilot · TraderPrep</title>
 <link rel="stylesheet" href="theme.css"><link rel="stylesheet" href="paper.css"><link rel="manifest" href="manifest.webmanifest">
+<script defer src="practice/engine.js"></script>
 <script defer src="paper.js"></script>
 </head>
 <body>
-<header class="standalone-header"><a href="./index.html">‹ Markets</a><strong>TraderPrep <small class="app-version">v77.5</small></strong><span id="standaloneMode">PAPER ONLY</span></header>
+<header class="standalone-header"><a href="./index.html">‹ Markets</a><strong>TraderPrep <small class="app-version">v77.6</small></strong><span id="standaloneMode">PAPER ONLY</span></header>
 <main>
 <div class="row page-heading"><div><small class="eyebrow">TRADING WORKSPACE</small><h1 id="pageTitle">Autopilot</h1></div><button id="refresh" hidden>↻ Refresh</button></div>
 <div class="row" id="standaloneLinks"><button id="historyOpen">Journal</button><button id="labOpen">Strategy Lab</button><button id="settingsOpen">Settings</button><button id="backAutopilot">Autopilot</button></div>
@@ -20,9 +21,9 @@
 <div id="globalSafety" hidden><div class="row bar"><span id="state">Autopilot off</span><button id="stop">■ Stop entries</button></div>
 <p id="notice"></p><p id="lateOrderInfo" hidden role="alert"></p><details id="recoveryPanel" hidden open><summary>Order recovery controls</summary><button id="reconcilePending" hidden>Reconcile pending order</button><p id="recoveryInfo" hidden></p><button id="confirmAbsent" hidden>Confirm broker-verified absence</button><button id="releaseFlat" hidden>Release verified flat session</button><button id="retryExit" hidden>Authorize one exit retry</button></details></div>
 <div id="lab" class="workspace-page" hidden aria-labelledby="labTitle">
-<div class="row page-intro"><div><h2 id="labTitle">Research workspace</h2><p>Historical simulations only. No broker orders.</p></div><button id="labClose">Autopilot</button></div>
+<div class="row page-intro"><div><h2 id="labTitle">Research workspace</h2><p>Historical and synthetic simulations only. No broker orders.</p></div><button id="labClose">Autopilot</button></div>
 
-<nav class="lab-navigation" aria-label="Strategy Lab sections"><button id="futuresLabTab" aria-pressed="true">Research</button><button id="futuresResultsTab" aria-pressed="false">Results</button><button id="futuresTradeTab" aria-pressed="false">Trade history</button></nav><details class="lab-advanced"><summary>Advanced tools</summary><div class="row"><button id="futuresToolsTab" aria-pressed="false">Manual tests</button><button id="futuresArchiveTab" aria-pressed="false">History &amp; data</button><button id="stockLabTab" aria-pressed="false">Stocks</button></div></details>
+<nav class="lab-navigation" aria-label="Strategy Lab sections"><button id="futuresLabTab" aria-pressed="true">Research</button><button id="futuresResultsTab" aria-pressed="false">Results</button><button id="futuresTradeTab" aria-pressed="false">Trade history</button><button id="futuresPracticeTab" aria-pressed="false">Simulator</button></nav><details class="lab-advanced"><summary>Advanced tools</summary><div class="row"><button id="futuresToolsTab" aria-pressed="false">Manual tests</button><button id="futuresArchiveTab" aria-pressed="false">History &amp; data</button><button id="stockLabTab" aria-pressed="false">Stocks</button></div></details>
 <div id="stockLabPage" hidden>
 <section class="futures-card" id="stockOpenCard">
 <div class="row"><h2>SPY market-open trial</h2><span class="lab-tag">VIRTUAL ONLY</span></div>
@@ -73,6 +74,34 @@
 <p>Simulations only. No broker orders or AI calls. Results can differ from actual fills.</p></details>
 </div>
 <div id="futuresLabPage">
+<section id="practicePanel" class="futures-card" hidden>
+<div class="row"><h2>Market Simulator</h2><span class="lab-tag">PRACTICE ONLY</span></div>
+<p>Generate artificial MES or MNQ sessions on this device. Compare four exit methods on identical price paths using the research replay engine. No data purchases, AI calls, desk connection or orders.</p>
+<div class="intel-filters">
+<label>Market<select id="practiceProduct"><option>MES</option><option>MNQ</option></select></label>
+<label>Market condition<select id="practiceScenario"></select></label>
+<label>Practice sessions<select id="practiceSessions"><option>100</option><option>300</option><option>1000</option></select></label>
+<label>Seed<input id="practiceSeed" type="number" min="0" max="2147483647" step="1" value="12026"></label>
+</div>
+<div class="intel-filters">
+<label>Entry strategy<select id="practiceFamily"></select></label>
+<label>Stop distance (ATR)<select id="practiceStop"></select></label>
+<label>Reward / risk<select id="practiceRatio"></select></label>
+<label>Direction<select id="practiceDirection"></select></label>
+</div>
+<details><summary>Entry filters</summary><div class="intel-filters">
+<label>Lookback (minutes)<select id="practiceLookback"></select></label>
+<label>Trigger (ATR)<select id="practiceThreshold"></select></label>
+<label>Time of day<select id="practicePeriod"></select></label>
+<label>Market regime<select id="practiceRegime"></select></label>
+<label>Volume<select id="practiceVolume"></select></label>
+</div></details>
+<div class="actions"><button id="practiceRun" class="primary">Run practice</button><button id="practiceNewSeed">New seed</button><button id="practiceStopRun" disabled>Stop</button><button id="practiceExport" hidden>Export experiment</button></div>
+<p id="practiceStatus" role="status" aria-live="polite">Choose a setup and run it. Repeated seeds recreate the same markets.</p>
+<progress id="practiceProgress" max="100" value="0" hidden></progress>
+<div id="practiceResults" hidden></div>
+<p class="futures-note">Synthetic scenarios are deliberately simplified and are not forecasts. No simulated result can advance into the registered forward plan. Keep the page open during a run.</p>
+</section>
 <section class="futures-card" id="directorV2Panel">
 <div class="row"><h2>Futures research</h2><span class="lab-tag">RESEARCH ONLY</span></div>
 <p class="research-intro">Automatic strategy testing on cached MES and MNQ sessions. Training gains are not evidence of a trading edge until independent tests pass.</p>
@@ -105,7 +134,13 @@
 <p class="futures-note">Training, validation and holdout remain separate. Extra costs are arithmetic on recorded trades, not a fresh execution replay.</p>
 <div class="intel-filters"><label>Stage<select id="researchIntelStage"></select></label><label>Recorded cost scenario<select id="researchIntelScenario"></select></label><label>Extra cost / trade<select id="researchIntelExtra"><option value="0">$0</option><option value="1">$1</option><option value="2">$2</option><option value="4.5">$4.50</option><option value="9">$9</option></select></label></div>
 <div id="researchIntelOutput"></div>
-<section id="freshPlanPanel" class="intel-part"><h3>Fresh-data validation plan</h3><p class="futures-note">Freeze up to three previously researched configurations for prospective replication. Dates and risk limits lock on registration. Register a plan, then explicitly activate the automatic cache-only evaluator before its first session. No broker orders, purchases or AI calls.</p><p id="freshPlanStatus" role="status"></p><details id="freshPlanChooser" hidden><summary>Choose configurations for future replication</summary><div id="freshPlanOptions"></div><button id="freshPlanRegister" disabled>Register fixed plan</button></details><div id="freshPlanDetails"></div><div id="freshForwardPanel" hidden><p id="freshForwardStatus" role="status"></p><div class="actions"><button id="freshForwardRefresh" disabled>Refresh forward test</button><button id="freshForwardActivate" hidden disabled>Activate fixed forward test · $0</button><button id="freshForwardCancel" hidden disabled>Cancel forward test</button><button id="freshForwardExport" hidden disabled>Export forward trade journal</button></div><div id="freshForwardDetails"></div></div></section>
+<section id="freshPlanPanel" class="intel-part"><h3>Fresh-data validation plan</h3><p class="futures-note">Freeze up to three previously researched configurations for prospective replication. Dates and risk limits lock on registration. Register a plan, then explicitly activate the automatic cache-only evaluator before its first session. No broker orders, purchases or AI calls.</p><p id="freshPlanStatus" role="status"></p><details id="freshPlanChooser" hidden><summary>Choose configurations for future replication</summary><div id="freshPlanOptions"></div><button id="freshPlanRegister" disabled>Register fixed plan</button></details><div id="freshPlanDetails"></div><div id="freshForwardPanel" hidden><p id="freshForwardStatus" role="status"></p><div class="actions"><button id="freshForwardRefresh" disabled>Refresh forward test</button><button id="freshForwardActivate" hidden disabled>Activate fixed forward test · $0</button><button id="freshForwardCancel" hidden disabled>Cancel forward test</button><button id="freshForwardExport" hidden disabled>Export forward trade journal</button></div><div id="freshForwardDetails"></div>
+<section id="collectionPanel" class="intel-part" hidden><h3>Scheduled data collection</h3>
+<p class="futures-note">Optional acquisition only for the frozen dates, after 24 hours. Uses your enabled private Databento cache. No orders, AI, or change to the evaluator. Estimates are not guaranteed final provider charges.</p>
+<p id="collectionStatus" role="status">No automatic downloads authorized.</p><div id="collectionDetails"></div>
+<label>Lifetime estimated allowance<select id="collectionAllowance"><option value="0">$0 · only zero-estimate downloads</option><option value="100">$1</option><option value="300">$3</option><option value="600">$6</option></select></label>
+<div class="actions"><button id="collectionAuthorize" disabled>Authorize collection</button><button id="collectionPause" disabled>Pause collection</button><button id="collectionRefresh" disabled>Refresh collection</button></div></section>
+</div></section>
 </div>
 <div id="researchTradeHistory" hidden>
 <label for="researchAuditCandidate">Strategy and test stage</label><select id="researchAuditCandidate"></select>
@@ -313,7 +348,7 @@
 <label>ATR target / stop ratio<input id="tick_atrRewardRatio" type="number" min="0.5" max="4" step="0.25" value="2"></label>
 <label>CRT maximum risk (ticks)<input id="tick_crtMaxStop" type="number" min="1" max="200" step="1" value="24"></label>
 <label>CRT maximum target (0 = uncapped)<input id="tick_crtMaxTarget" type="number" min="0" max="400" step="1" value="0"></label><label>Daily modeled loss gate (USD)<input id="tick_maxDailyLoss" type="number" min="1" max="1000" step="1" value="50"></label><label>Maximum trades per session<input id="tick_maxTrades" type="number" min="1" max="10" step="1" value="3"></label></div><p class="futures-note">CRT skips setups outside its risk or target caps rather than moving its structural stop or target. The modeled loss gate can override a wide stop at the minute close; slippage and gaps can exceed the gate or planned stop.</p><div class="row"><button id="tickSettingsSave" class="primary">Save tick settings</button><button id="tickSettingsReset">Restore Preset A</button><button id="tickSettingsOriginal">Use original preset</button></div><p id="tickGateWarning" class="futures-note"></p><p id="tickSettingsSummary"></p><p id="tickSettingsStatus" role="status" aria-live="polite"></p></section>
-<section><h2>About</h2><p id="deskBuild">UI v77.5 · Paper v71</p><p> Supervised paper trading only. No live trading or futures execution. Databento historical replay is separate from the stock engine.</p></section>
+<section><h2>About</h2><p id="deskBuild">UI v77.6 · Paper v71</p><p> Supervised paper trading only. No live trading or futures execution. Databento historical replay is separate from the stock engine.</p></section>
 </div>
 <div id="autopilotPage" class="workspace-page">
 <section id="login" hidden>
