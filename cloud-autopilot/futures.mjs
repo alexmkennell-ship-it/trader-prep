@@ -1,3 +1,4 @@
+import {researchAudit,researchAuditAction} from './research-audit.mjs';
 import {directorActions as directorV2Actions,directorCommand as directorV2Command,directorTick as directorV2Tick,directorBlocksPurge as directorV2BlocksPurge} from './futures-director-v2.mjs';
 import {directorActions,directorCommand,directorTick,directorBlocksPurge} from './futures-director.mjs';
 // Historical-data only. No brokerage API, trading credentials, broker access or automatic retries of failed downloads.
@@ -154,6 +155,7 @@ export async function futuresLab(obj,body,alarm=false){
  const storage=obj.ctx.storage;
  if(studyActions.includes(body.action)&&!studyId(body.runId))return {error:'Invalid saved run.'};
  if(body.action==='futuresStudyStatus')return studyStatus(storage,body.runId);
+ if(body.action===researchAuditAction){try{return await researchAudit(storage,body)}catch(e){return {error:e.message}}}
  if(body.action==='futuresDirectorV2Status')return directorV2Command(storage,body);
  if(body.action==='futuresDirectorStatus')return directorCommand(storage,body);
  if(body.action==='futuresDiscoveryStatus')return discoveryCommand(storage,body);
