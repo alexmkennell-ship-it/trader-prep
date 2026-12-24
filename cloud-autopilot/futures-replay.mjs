@@ -1,7 +1,7 @@
 "use strict";
 import {ruleFor,strategies,strategyRevision,normalizeTickSettings,isReserveStrategy,isSignalFirstStrategy,candidateEconomics} from "./futures-rules.mjs";
 import {normalizeHypothesis,directorSignal} from './director-rules.mjs';
-import {normalizeHypothesis as normalizeV2,signalV2,bracketV2,nextStopV2} from './director-v2-rules.mjs';
+import {normalizeHypothesis as normalizeV2,signalV2,bracketV2,nextStopV2,approvableRisk} from './director-v2-rules.mjs';
 export const limitStrategyId="vwapBounceLimit";
 export function futuresReplay(input,settings={}) {
  const specs={MES:{tick:.25,multiplier:5},MNQ:{tick:.25,multiplier:2},MYM:{tick:1,multiplier:.5},M2K:{tick:.1,multiplier:5}};
@@ -15,6 +15,13 @@ export function futuresReplay(input,settings={}) {
  if(research&&(!['both','long','short'].includes(research.direction)||!['all','early','late'].includes(research.period)||!Number.isInteger(research.range)||research.range<15||research.range>45))throw Error('Invalid research filter');
  const hypothesis=research&&strategyId==='director'?normalizeHypothesis(research.hypothesis):null;
  const expanded=research&&strategyId==='directorV2'?normalizeV2(research.hypothesis):null;
+ // Benchmark runs: the same engine, trading window, stops, exits, costs and risk
+ // gates, but signal bars and sides are supplied. A supplied signal counts only on
+ // its own bar, exactly like a real one; it is never carried forward.
+ const schedule=expanded&&research.schedule!==undefined?research.schedule:null;
+ if(research?.schedule!==undefined&&(!expanded||!Array.isArray(schedule)||schedule.some((x,k)=>!Number.isInteger(x?.i)||x.i<0||![1,-1].includes(x.side)||k&&x.i<=schedule[k-1].i)))throw Error('Invalid benchmark schedule');
+ const supplied=schedule&&new Map(schedule.map(x=>[x.i,x.side]));
+ if(expanded&&!approvableRisk[input?.product]?.includes(research.maxTradeRisk))throw Error('Unapproved risk ceiling.');
  const extraRule=research&&['openingRange','rangeReversion','director','directorV2'].includes(strategyId);
  if(!limitEntry&&!extraRule&&!strategies.some(x=>x.id===strategyId))throw Error("Unknown strategy");
  if(!spec||!["databento","synthetic"].includes(input?.source))throw Error("Select a supported product and source");
@@ -128,7 +135,8 @@ export function futuresReplay(input,settings={}) {
     const side=p<=0&&a>0?1:p>=0&&a<0?-1:0;
     if(side){pending={side,stopTicks:cfg.fixedStop,targetTicks:cfg.fixedTarget};count('signals')}
    }else if(expanded){
-    const side=signalV2(bars,i,expanded,count);if(side){count("signals");const bracket=bracketV2(bars,i,expanded);if(bracket)pending={side,...bracket};else count("discoveryVolatilityRejected");}
+    const side=supplied?supplied.get(i)??0:signalV2(bars,i,expanded,count);
+    if(side){count("signals");const bracket=bracketV2(bars,i,expanded,{product:input.product,ceiling:research.maxTradeRisk,commission});if(bracket)pending={side,...bracket};else count("discoveryVolatilityRejected");}
    }else if(hypothesis){
     const side=directorSignal(bars,i,hypothesis);if(side){pending={side,stopTicks:cfg.fixedStop,targetTicks:cfg.fixedTarget};count('signals')}
    }else if(extraRule){
