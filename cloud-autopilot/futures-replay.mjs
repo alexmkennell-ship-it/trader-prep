@@ -1,6 +1,7 @@
 "use strict";
 import {ruleFor,strategies,strategyRevision,normalizeTickSettings,isReserveStrategy,isSignalFirstStrategy,candidateEconomics} from "./futures-rules.mjs";
 import {normalizeHypothesis,directorSignal} from './director-rules.mjs';
+import {normalizeHypothesis as normalizeV2,signalV2,bracketV2,nextStopV2,approvableRisk} from './director-v2-rules.mjs';
 export const limitStrategyId="vwapBounceLimit";
 export function futuresReplay(input,settings={}) {
  const specs={MES:{tick:.25,multiplier:5},MNQ:{tick:.25,multiplier:2},MYM:{tick:1,multiplier:.5},M2K:{tick:.1,multiplier:5}};
@@ -13,7 +14,15 @@ export function futuresReplay(input,settings={}) {
  const research=settings.research??null;
  if(research&&(!['both','long','short'].includes(research.direction)||!['all','early','late'].includes(research.period)||!Number.isInteger(research.range)||research.range<15||research.range>45))throw Error('Invalid research filter');
  const hypothesis=research&&strategyId==='director'?normalizeHypothesis(research.hypothesis):null;
- const extraRule=research&&['openingRange','rangeReversion','director'].includes(strategyId);
+ const expanded=research&&strategyId==='directorV2'?normalizeV2(research.hypothesis):null;
+ // Benchmark runs: the same engine, trading window, stops, exits, costs and risk
+ // gates, but signal bars and sides are supplied. A supplied signal counts only on
+ // its own bar, exactly like a real one; it is never carried forward.
+ const schedule=expanded&&research.schedule!==undefined?research.schedule:null;
+ if(research?.schedule!==undefined&&(!expanded||!Array.isArray(schedule)||schedule.some((x,k)=>!Number.isInteger(x?.i)||x.i<0||![1,-1].includes(x.side)||k&&x.i<=schedule[k-1].i)))throw Error('Invalid benchmark schedule');
+ const supplied=schedule&&new Map(schedule.map(x=>[x.i,x.side]));
+ if(expanded&&!approvableRisk[input?.product]?.includes(research.maxTradeRisk))throw Error('Unapproved risk ceiling.');
+ const extraRule=research&&['openingRange','rangeReversion','director','directorV2'].includes(strategyId);
  if(!limitEntry&&!extraRule&&!strategies.some(x=>x.id===strategyId))throw Error("Unknown strategy");
  if(!spec||!["databento","synthetic"].includes(input?.source))throw Error("Select a supported product and source");
  if(![capital,margin,commission,slipTicks,stopTicks,targetTicks,maxDailyLoss,maxTrades,fast,slow].every(Number.isFinite)||capital<=0||margin<=0||commission<0||!Number.isInteger(slipTicks)||slipTicks<0||!Number.isInteger(stopTicks)||stopTicks<1||!Number.isInteger(targetTicks)||targetTicks<1||maxDailyLoss<=0||!Number.isInteger(maxTrades)||maxTrades<1||!Number.isInteger(fast)||!Number.isInteger(slow)||fast<1||slow<=fast||slow>100)throw Error("Invalid replay settings");
@@ -85,15 +94,18 @@ export function futuresReplay(input,settings={}) {
   if(pending&&!pos&&!entryDisabled&&!last&&trades.length<maxTrades&&cash>=margin+commission){
    audit(pending,'filled');
    pos={side:pending.side,entry:limitEntry?pending.limit:b.open+pending.side*slipTicks,time:b.time,adverse:0,favorable:0,stopTicks:pending.stopTicks,targetTicks:pending.targetTicks,...(limitEntry?{entryPenalty,signalTime:pending.signalTime}:{}),...(pending.route?{route:pending.route}:{})};cash-=commission+entryPenalty;
+   if(expanded){pos.liveStop=pos.entry-pos.side*pos.stopTicks;pos.entryIndex=i;}
    if(limitEntry){filledLimit=true;count("limitFilled")}
    decisions.push({time:b.time,action:"entry",side:pending.side===1?"long":"short",...(pending.route?{route:pending.route}:{})});
   }
   pending=null;
   if(pos){
-   const p=pos,stop=p.entry-p.side*p.stopTicks,target=p.entry+p.side*p.targetTicks;
+   const p=pos,stop=expanded?p.liveStop:p.entry-p.side*p.stopTicks,target=p.entry+p.side*p.targetTicks;
    // Loss threshold is evaluated at the adverse end of the minute; the stop and target are
    // evaluated with stop-first ambiguity. The adverse mark is clipped to the chosen stop fill
    // except when an opening gap passes the stop. No claim of true intrabar path.
+   if(expanded&&p.timeExit){const gap=p.side===1?b.open<=stop:b.open>=stop;close(b,b.open,gap?"gap through stop":"time exit");}
+   if(pos){
    const adverse=p.side===1?b.low:b.high;
    const gapStop=p.side===1?b.open<=stop:b.open>=stop;
    const stopHit=p.side===1?b.low<=stop:b.high>=stop;
@@ -112,6 +124,8 @@ export function futuresReplay(input,settings={}) {
    else if(targetHit&&!filledLimit)close(b,target,"target");
    else if(entryDisabled)close(b,b.close,"loss threshold (bar close)");
    else if(last)close(b,b.close,"end of replay");
+   else if(expanded){p.liveStop=nextStopV2(p,b.close,expanded,2*commission/tickValue,slipTicks);if(expanded.exit==="time"&&i-p.entryIndex+1>=20)p.timeExit=true;}
+   }
   }
   const value=mark(b.close);observe(value);equity.push({time:b.time,value});
   if(research){if(last)count('discoveryEndBars');else if(pos)count('discoveryPositionBars');else if(entryDisabled)count('discoveryLossGateBars');else if(trades.length>=maxTrades)count('discoveryTradeCapBars');else if(i<slow||bars.slice(i-slow,i+1).some(b=>b.synthetic))count('discoveryWarmupBars');else count('discoveryEligibleBars');}
@@ -120,6 +134,9 @@ export function futuresReplay(input,settings={}) {
     const a=mean(i,fast)-mean(i,slow),p=mean(i-1,fast)-mean(i-1,slow);
     const side=p<=0&&a>0?1:p>=0&&a<0?-1:0;
     if(side){pending={side,stopTicks:cfg.fixedStop,targetTicks:cfg.fixedTarget};count('signals')}
+   }else if(expanded){
+    const side=supplied?supplied.get(i)??0:signalV2(bars,i,expanded,count);
+    if(side){count("signals");const bracket=bracketV2(bars,i,expanded,{product:input.product,ceiling:research.maxTradeRisk,commission});if(bracket)pending={side,...bracket};else count("discoveryVolatilityRejected");}
    }else if(hypothesis){
     const side=directorSignal(bars,i,hypothesis);if(side){pending={side,stopTicks:cfg.fixedStop,targetTicks:cfg.fixedTarget};count('signals')}
    }else if(extraRule){

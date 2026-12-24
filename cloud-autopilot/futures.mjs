@@ -1,3 +1,4 @@
+import {directorActions as directorV2Actions,directorCommand as directorV2Command,directorTick as directorV2Tick,directorBlocksPurge as directorV2BlocksPurge} from './futures-director-v2.mjs';
 import {directorActions,directorCommand,directorTick,directorBlocksPurge} from './futures-director.mjs';
 // Historical-data only. No brokerage API, trading credentials, broker access or automatic retries of failed downloads.
 import {compareFutures} from './futures-replay.mjs';
@@ -153,6 +154,7 @@ export async function futuresLab(obj,body,alarm=false){
  const storage=obj.ctx.storage;
  if(studyActions.includes(body.action)&&!studyId(body.runId))return {error:'Invalid saved run.'};
  if(body.action==='futuresStudyStatus')return studyStatus(storage,body.runId);
+ if(body.action==='futuresDirectorV2Status')return directorV2Command(storage,body);
  if(body.action==='futuresDirectorStatus')return directorCommand(storage,body);
  if(body.action==='futuresDiscoveryStatus')return discoveryCommand(storage,body);
  if(obj.futuresBusy){
@@ -166,9 +168,10 @@ export async function futuresLab(obj,body,alarm=false){
  obj.futuresBusy=true;
  let job=null;
  try{
-  if(discoveryActions.includes(body.action)){try{if(body.action==='futuresDiscoveryStart')need(!await directorBlocksPurge(storage),'The research director is already using the frozen cache.');return await discoveryCommand(storage,body)}catch(e){throw new LabError(e.message)}}
-  if(directorActions.includes(body.action)){try{return await directorCommand(storage,body)}catch(e){throw new LabError(e.message)}}
-  if(body.action==='futuresDiscoveryTick'){const prior=await discoveryTick(storage,{autoStart:obj.env.V77_RESEARCH_AUTOSTART==='YES'});if(prior?.job&&!['running','paused'].includes(prior.job.status))await directorTick(storage,obj.env);return prior;}
+  if(discoveryActions.includes(body.action)){try{if(body.action==='futuresDiscoveryStart')need(!await directorBlocksPurge(storage)&&!await directorV2BlocksPurge(storage),'The research director is already using the frozen cache.');return await discoveryCommand(storage,body)}catch(e){throw new LabError(e.message)}}
+  if(directorV2Actions.includes(body.action)){try{return await directorV2Command(storage,body)}catch(e){throw new LabError(e.message)}}
+  if(directorActions.includes(body.action)){try{if(body.action==='futuresDirectorStart')need(!await directorV2BlocksPurge(storage),'V77.2 is using the frozen cache.');return await directorCommand(storage,body)}catch(e){throw new LabError(e.message)}}
+  if(body.action==='futuresDiscoveryTick'){const prior=await discoveryTick(storage,{autoStart:obj.env.V77_RESEARCH_AUTOSTART==='YES'});if(prior?.job&&!['running','paused'].includes(prior.job.status)){const v1=await directorTick(storage,obj.env);if(v1?.job?.status==='completed')await directorV2Tick(storage,obj.env);}return prior;}
   const activeId=await storage.get(activeKey);
   if(studyActions.includes(body.action))return await manageStudy(storage,body,activeId);
   const active=activeId?await storage.get(jobKey(activeId)):null;
@@ -192,7 +195,7 @@ export async function futuresLab(obj,body,alarm=false){
   if(state.day!==day()){state.day=day();state.estimated=0;state.downloads=0;state.ticket=null}
   if(body.action==='futuresStatus')return {futuresVersion:1,comparisonVersion:1,strategyRevision,campaignVersion,forwardStudyVersion,studyAutomationVersion:1,maxStudyCents,configured:!!env.DATABENTO_API_KEY,cache:cacheInfo(cache),defaultTickSettings,limits,estimatedReserved:state.estimated,downloads:state.downloads};
   if(body.action==='futuresCacheConfigure'){
-   need(!await discoveryBlocksPurge(storage)&&!await directorBlocksPurge(storage),'Cancel the active research campaign before changing its cache.');
+   need(!await discoveryBlocksPurge(storage)&&!await directorBlocksPurge(storage)&&!await directorV2BlocksPurge(storage),'Cancel the active research campaign before changing its cache.');
    need(body.strategyRevision===strategyRevision&&body.confirm===true&&typeof body.enabled==='boolean','Explicitly confirm the current private cache setting.');
    state.ticket=null;await storage.put('futuresBudget',state);
    try{await configureCache(storage,cache,body.enabled)}catch(e){throw new LabError('Cache setting or purge failed. Check status and retry before using the cache.')}
