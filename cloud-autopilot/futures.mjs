@@ -1,3 +1,4 @@
+import {researchPlan,researchPlanActions} from './research-plan.mjs';
 import {researchAudit,researchAuditAction} from './research-audit.mjs';
 import {directorActions as directorV2Actions,directorCommand as directorV2Command,directorTick as directorV2Tick,directorBlocksPurge as directorV2BlocksPurge} from './futures-director-v2.mjs';
 import {directorActions,directorCommand,directorTick,directorBlocksPurge} from './futures-director.mjs';
@@ -155,6 +156,7 @@ export async function futuresLab(obj,body,alarm=false){
  const storage=obj.ctx.storage;
  if(studyActions.includes(body.action)&&!studyId(body.runId))return {error:'Invalid saved run.'};
  if(body.action==='futuresStudyStatus')return studyStatus(storage,body.runId);
+ if(body.action===researchPlanActions[0]){try{return await researchPlan(storage,body)}catch(e){return {error:e.message}}}
  if(body.action===researchAuditAction){try{return await researchAudit(storage,body)}catch(e){return {error:e.message}}}
  if(body.action==='futuresDirectorV2Status')return directorV2Command(storage,body);
  if(body.action==='futuresDirectorStatus')return directorCommand(storage,body);
@@ -170,6 +172,7 @@ export async function futuresLab(obj,body,alarm=false){
  obj.futuresBusy=true;
  let job=null;
  try{
+  if(body.action===researchPlanActions[1]){try{return await researchPlan(storage,body)}catch(e){throw new LabError(e.message)}}
   if(discoveryActions.includes(body.action)){try{if(body.action==='futuresDiscoveryStart')need(!await directorBlocksPurge(storage)&&!await directorV2BlocksPurge(storage),'The research director is already using the frozen cache.');return await discoveryCommand(storage,body)}catch(e){throw new LabError(e.message)}}
   if(directorV2Actions.includes(body.action)){try{return await directorV2Command(storage,body)}catch(e){throw new LabError(e.message)}}
   if(directorActions.includes(body.action)){try{if(body.action==='futuresDirectorStart')need(!await directorV2BlocksPurge(storage),'V77.2 is using the frozen cache.');return await directorCommand(storage,body)}catch(e){throw new LabError(e.message)}}
