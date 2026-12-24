@@ -142,7 +142,7 @@ const server=http.createServer((req,res)=>{
    await desk.locator('#pass').fill('mock-desk-passcode-for-browser-smoke-test-only');
    await desk.locator('#unlock').click();
    await desk.locator('#balance').waitFor({state:'visible'});
-   assert.match(await desk.locator('#deskBuild').textContent(),/UI v77\.6.*Engine v71/);
+   assert.match(await desk.locator('#deskBuild').textContent(),/UI v77\.7.*Engine v71/);
    assert.equal(await desk.locator('#deskBuild').isVisible(),false);
    assert.equal(await page.locator('#appVersion').innerText(),'v77.7');
    assert.equal(await desk.locator('#demoBanner').isVisible(),false);
@@ -462,6 +462,7 @@ const server=http.createServer((req,res)=>{
    await page.screenshot({path:'test-screenshots/practice-'+viewport.width+'.png'});
    await desk.locator('#adaptiveTab').click();
    assert.equal(await desk.locator('#adaptiveRun').isDisabled(),false);
+   assert.ok(await page.frames().find(f=>f.parentFrame()).evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Adaptive mode fits viewport');
    await desk.locator('#adaptiveRun').click();await desk.locator('#adaptiveStop').click();
    assert.match(await desk.locator('#adaptiveStatus').innerText(),/Stopped/);
    assert.equal(actions.length,practiceRequestCount);
