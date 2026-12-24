@@ -172,7 +172,7 @@ test('V76.1 cache opt-in, honest free/paid labels, explicit approval and signal-
 });
 
 test('V76.2 capacity is visible, preserves revision 7, and bounds approval to the next 30 dates',()=>{
- assert.match(html,/id="appVersion">v77\.1/);
+ assert.match(html,/id="appVersion">v77\.2/);
  for(const count of [50,75,100])assert.match(paper,new RegExp('<option value="'+count+'">'+count+' sessions'));
  assert.match(paper,/\$1\.00 per UTC day/);
  assert.match(js,/studyCounts=\[5,10,20,30,50,75,100,250,500,750,1000\],batchSize=30/);
@@ -184,7 +184,7 @@ test('V76.2 capacity is visible, preserves revision 7, and bounds approval to th
 });
 
 test('V76.3 distinguishes daily-reset evidence from carried equity and shows the causal selector',()=>{
- assert.match(html,/id="appVersion">v77\.1/);
+ assert.match(html,/id="appVersion">v77\.2/);
  assert.match(paper,/Sum of session P&amp;L, not an account balance/);
  assert.match(paper,/30-session lookback \/ 20-session minimum with 1, 2 or 2.5/);
  assert.match(paper,/60-session lookback \/ 50-session minimum with 2 SE/);
@@ -211,7 +211,7 @@ test('V76.4 marks the registered limit variant separately from exploratory resul
 });
 
 test('V76.5 registers a locked future open plan without data requests; existing studies remain supported',()=>{
- assert.match(html,/id="appVersion">v77\.1/);
+ assert.match(html,/id="appVersion">v77\.2/);
  assert.match(paper,/US-open forward study/);
  assert.match(paper,/delayed prospective historical simulation, not live trading/);
  assert.match(js,/forwardAvailable=d\.forwardStudyVersion===1/);
@@ -274,4 +274,11 @@ test('V77.1 director exposes training, cost and control status separately from V
  assert.match(js,/futuresDirectorStatus/);
  assert.match(js,/directorVersion:1,confirm:true/);
  assert.match(paper,/No new data downloads or broker orders/);
+});
+
+test('V77.2 expanded director preserves archive and requires explicit new allowance',()=>{
+ for(const id of ['directorV2Panel','directorV2Status','directorV2Budget','directorV2Allowance','directorV2Start','directorV2Pause','directorV2Resume','directorV2Cancel','directorV2Results','directorV2Sources','directorPanel'])assert.ok(paper.includes('id="'+id+'"'));
+ assert.match(paper,/<option value="0">Cache only/);assert.match(js,/directorVersion:2,confirm:true/);
+ assert.match(js,/futuresDirectorV2Start/);assert.match(js,/Completed-round candidate/);assert.match(js,/Current round \(provisional\)/);
+ assert.match(js,/gross proxy/);assert.match(js,/avg MAE/);assert.match(js,/avg MFE/);
 });
