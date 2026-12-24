@@ -25,5 +25,14 @@ test('analytics navigation is separate from research selection and registration 
  assert.doesNotMatch(pure,/\bapi\(|fetch\(|localStorage|sessionStorage/);
  const plan=source.slice(source.indexOf('let freshPlan=null'),source.indexOf('function utcField('));
  assert.ok(plan.indexOf('if(!confirm(')<plan.indexOf("api('futuresResearchPlanRegister'"));
- assert.match(plan,/researchPlanVersion:1/);assert.match(plan,/ctx.seq===researchAuditSeq/);
+ assert.match(plan,/researchPlanVersion:2/);assert.match(plan,/ctx.seq===researchAuditSeq/);
+});
+test('forward controls require explicit activation and cancellation; no implicit start or interim result rendering',()=>{
+ const html=fs.readFileSync('paper.html','utf8');
+ for(const id of ['freshForwardActivate','freshForwardRefresh','freshForwardCancel','freshForwardDetails'])assert.ok(html.includes('id="'+id+'"'));
+ const f=source.slice(source.indexOf('// V77.5:'),source.indexOf('function utcField('));
+ assert.match(f,/if\(j.status!=='completed'\)return;/);
+ assert.match(f,/ctx===freshPlanContext&&ctx.seq===researchAuditSeq/);
+ assert.match(f,/confirm\('Activate the immutable/);
+ assert.match(f,/confirm\('Cancel permanently/);
 });
