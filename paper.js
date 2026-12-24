@@ -150,7 +150,7 @@ function showStockClock(){
  label.dataset.state=state;
  const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
  if(next.textContent!==detail)next.textContent=detail;
- $('deskBuild').textContent='UI v77.2.1 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+ $('deskBuild').textContent='UI v77.3 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
 }
 let monitorServerAt=0,monitorReceivedAt=0;
 const monitorNow=()=>monitorServerAt?monitorServerAt+Math.max(0,Date.now()-monitorReceivedAt):Date.now();
@@ -639,6 +639,7 @@ function futuresControls(){
 }
 function clearFuturesQuote(){futuresQuote=null;hide('futuresApproval');$('futuresQuoteText').textContent='';futuresControls()}
 function resetFutures(){
+ resetResearchAudit();
  directorV2Seq++;directorV2Job=null;directorV2Preflight=null;directorV2Data=null;$('directorV2MnqRisk').value='18.5';$('directorV2Risk').textContent='';directorV2Busy=false;$('directorV2Results').replaceChildren();$('directorV2Sources').replaceChildren();$('directorV2Status').textContent='Connect and refresh to see the expanded director.';$('directorV2Budget').textContent='';directorV2Controls();
  directorSeq++;directorJob=null;directorBusy=false;$('directorResults').replaceChildren();$('directorStatus').textContent='Connect and refresh to see the director.';$('directorBudget').textContent='';directorControls();
  discoverySeq++;discoveryJob=null;discoveryBusy=false;$('discoveryResults').replaceChildren();$('discoveryStatus').textContent='Connect and refresh to see the research campaign.';discoveryControls();
@@ -777,6 +778,7 @@ const directorV2Fits=m=>m.tradableShare[directorV2Risks()[m.product]]>=.25;
 const directorV2Ready=()=>(directorV2Preflight?.markets||[]).filter(m=>m.eligible&&directorV2Fits(m)).map(m=>m.product);
 const directorV2Stopped=['paused','stalled','blocked'];
 function directorV2Controls(){
+ researchAuditControls();
  const auth=connected&&ready&&!!token,status=directorV2Job?.status;
  $('directorV2Setup').hidden=!!status||!auth;$('directorV2Start').hidden=!!status||!auth;
  $('directorV2Pause').hidden=status!=='running';$('directorV2Resume').hidden=!directorV2Stopped.includes(status);
@@ -858,6 +860,112 @@ $('directorV2MnqRisk').onchange=()=>{if(directorV2Data&&!directorV2Job)renderDir
 $('directorV2Refresh').onclick=()=>refreshDirectorV2();
 for(const kind of ['Start','Pause','Resume','Cancel'])$('directorV2'+kind).onclick=()=>refreshDirectorV2('futuresDirectorV2'+kind);
 setInterval(()=>{if(currentPage==='lab'&&labKind==='futures'&&!document.hidden&&!futuresBusy&&!batchRunning)refreshDirectorV2()},30000);
+// The trade journal only reads committed simulation records. Nothing here starts research.
+let researchAuditSeq=0,researchAuditBusy=false,researchAuditCatalog=null,researchAuditChoices=[],researchAuditPage=0,researchAuditRows=[];
+const researchAuditPageSize=20;
+function researchAuditControls(){
+ const auth=connected&&ready&&!!token;
+ $('researchAuditLoad').disabled=!auth||researchAuditBusy;
+ $('researchAuditMarket').disabled=!auth||researchAuditBusy;
+}
+function resetResearchAudit(){
+ researchAuditSeq++;researchAuditBusy=false;researchAuditCatalog=null;researchAuditChoices=[];researchAuditRows=[];researchAuditPage=0;
+ for(const id of ['researchAuditMarket','researchAuditCandidate','researchAuditSummary','researchAuditRows','researchAuditCurve'])$(id).replaceChildren();
+ $('researchAuditStatus').textContent='Connect to view saved research.';hide('researchAuditContent');hide('researchAuditMarketPicker');$('researchAuditPanel').open=false;
+ $('researchAuditOutcome').value='all';$('researchAuditDate').value='';
+}
+const auditName=id=>{const name=id.split(':')[0].replace(/([a-z])([A-Z])/g,'$1 $2');return name.charAt(0).toUpperCase()+name.slice(1)};
+const auditSum=(a,k)=>a.reduce((s,r)=>s+r[k],0);
+const auditRound=(s)=>s.stage==='training'?'Round '+s.round+' training':s.stage.charAt(0).toUpperCase()+s.stage.slice(1);
+function auditOption(select,value,label){const o=document.createElement('option');o.value=value;o.textContent=label;select.append(o)}
+async function loadResearchAudit(){
+ if(researchAuditBusy||!connected||!ready||!token)return;
+ const seq=++researchAuditSeq;researchAuditBusy=true;researchAuditControls();hide('researchAuditContent');hide('researchAuditMarketPicker');researchAuditRows=[];researchAuditChoices=[];
+ $('researchAuditStatus').textContent='Checking saved research…';
+ try{
+  const d=await api('futuresResearchAudit');if(seq!==researchAuditSeq)return;
+  if(d.researchAuditVersion!==1)throw Error('Trade journal backend is not available yet.');
+  researchAuditCatalog=d;
+  if(!d.campaign||!d.available){$('researchAuditStatus').textContent=d.campaign?'Trade details are available once research is completed or cancelled.':'No V77.2 campaign has been saved.';return}
+  const markets=d.markets.filter(m=>m.segments.length);
+  if(!markets.length){$('researchAuditStatus').textContent='No simulated trade sessions were saved.';return}
+  const select=$('researchAuditMarket');select.replaceChildren();for(const m of markets)auditOption(select,m.product,m.product);
+  show('researchAuditMarketPicker');await loadResearchAuditMarket(seq,markets[0].product);
+ }catch(e){if(seq===researchAuditSeq)$('researchAuditStatus').textContent=e.message}
+ finally{if(seq===researchAuditSeq){researchAuditBusy=false;researchAuditControls()}}
+}
+async function loadResearchAuditMarket(seq,product){
+ const catalog=researchAuditCatalog,market=catalog?.markets.find(m=>m.product===product);
+ if(!market)throw Error('No saved research for that market.');
+ hide('researchAuditContent');researchAuditRows=[];researchAuditChoices=[];const choices=[],all=[];
+ for(const segment of market.segments){
+  let offset=0,pages=0;const rows=[];
+  do{
+   $('researchAuditStatus').textContent='Reading '+product+' · '+auditRound(segment)+' · page '+(pages+1)+'…';
+   const d=await api('futuresResearchAudit',{id:catalog.campaign.id,product,segment:segment.key,offset});if(seq!==researchAuditSeq)return;
+   if(d.researchAuditVersion!==1||d.campaign?.id!==catalog.campaign.id||d.product!==product||d.segment!==segment.key||d.offset!==offset||d.stage!==segment.stage||d.round!==segment.round||!Array.isArray(d.rows)||++pages>25||d.nextOffset!==null&&d.nextOffset!==offset+20)throw Error('Saved journal pagination was inconsistent.');
+   rows.push(...d.rows);offset=d.nextOffset;
+  }while(offset!==null);
+  if(new Set(rows.map(r=>JSON.stringify([r.index,r.id,r.scenario]))).size!==rows.length)throw Error('Saved journal contains duplicate records.');
+  for(const c of segment.candidates){
+   for(const scenario of c.stress?['base','stress']:['base']){
+    const expected=scenario==='stress'?c.stress:c,actual=rows.filter(r=>r.id===c.id&&r.scenario===scenario),trades=actual.flatMap(r=>r.trades.map((t,i)=>({...t,date:r.date,index:r.index,tradeNumber:i+1,product,id:r.id,reference:r.reference,stage:segment.stage,round:segment.round,scenario,slippage:r.trades.length?r.slippage/r.trades.length:0})));
+    if(actual.length!==expected.sessions||trades.length!==expected.trades||Math.abs(auditSum(actual,'pnl')-expected.pnl)>.000001||Math.abs(auditSum(actual,'fees')-expected.fees)>.000001||Math.abs(auditSum(actual,'slippage')-expected.slippage)>.000001||Math.abs(auditSum(trades,'pnl')-expected.pnl)>.000001)throw Error('Saved trades do not reconcile with campaign totals; export blocked.');
+    trades.sort((a,b)=>a.index-b.index||a.tradeNumber-b.tradeNumber);
+    choices.push({candidate:c,segment,scenario,expected,trades});all.push(...trades);
+   }
+  }
+  if(rows.some(r=>!segment.candidates.some(c=>c.id===r.id&&(r.scenario==='base'||c.stress&&r.scenario==='stress'))))throw Error('Unexpected candidate in saved journal.');
+ }
+ if(seq!==researchAuditSeq)return;
+ researchAuditChoices=choices;researchAuditRows=all;
+ const select=$('researchAuditCandidate');select.replaceChildren();
+ // Keep the different hypotheses, stages and stress variants isolated.
+ const order=choices.map((c,i)=>({c,i})).sort((a,b)=>Number(a.c.candidate.reference)-Number(b.c.candidate.reference)||['training','validation','holdout'].indexOf(a.c.segment.stage)-['training','validation','holdout'].indexOf(b.c.segment.stage)||b.c.expected.pnl-a.c.expected.pnl);
+ for(const {c,i} of order)auditOption(select,String(i),auditName(c.candidate.id)+' · '+auditRound(c.segment)+(c.candidate.reference?' · reference only':'')+(c.scenario==='stress'?' · stressed':'')+' · '+money(c.expected.pnl)+' · #'+(i+1));
+ $('researchAuditStatus').textContent=product+' · '+all.length+' saved simulated trade rows across '+choices.length+' separate strategy/stage scenarios. Totals reconciled to the campaign.';
+ $('researchAuditOutcome').value='all';$('researchAuditDate').value='';researchAuditPage=0;
+ if(choices.length){show('researchAuditContent');renderResearchAudit()}
+}
+function auditSelected(){return researchAuditChoices[Number($('researchAuditCandidate').value)]}
+function auditFiltered(c){
+ const outcome=$('researchAuditOutcome').value,date=$('researchAuditDate').value;
+ return c.trades.filter(t=>(!date||t.date===date)&&(outcome==='all'||outcome==='wins'&&t.pnl>0||outcome==='losses'&&t.pnl<0||outcome==='flat'&&t.pnl===0));
+}
+function renderResearchAudit(){
+ const c=auditSelected();if(!c)return;
+ const trades=c.trades,expected=c.expected,summary=$('researchAuditSummary');summary.replaceChildren();
+ const net=item(summary,'Modeled net P&L',money(expected.pnl),auditRound(c.segment)+' · '+(c.scenario==='stress'?'stressed costs':'base costs')+(c.candidate.reference?' · reference only':''));
+ net.querySelector('.row span').className=expected.pnl<0?'down':'up';
+ item(summary,'Trades / sessions',trades.length+' / '+expected.sessions,trades.length?'Win rate '+(trades.filter(t=>t.pnl>0).length/trades.length*100).toFixed(1)+'% · Avg '+money(expected.pnl/trades.length)+' per trade':'No recorded trades.');
+ item(summary,'Modeled costs',money(expected.fees+expected.slippage),'Fees '+money(expected.fees)+' · slippage '+money(expected.slippage));
+ const details=document.createElement('details'),label=document.createElement('summary'),config=document.createElement('p');label.textContent='Strategy configuration';config.textContent=c.candidate.id;details.append(label,config);summary.append(details);
+ const svg=$('researchAuditCurve');svg.replaceChildren();let total=0,peak=0,drawdown=0;const values=[0,...trades.map(t=>{total+=t.pnl;peak=Math.max(peak,total);drawdown=Math.max(drawdown,peak-total);return total})],lo=Math.min(...values),hi=Math.max(...values),range=hi-lo||1;
+ if(trades.length){const line=document.createElementNS('http://www.w3.org/2000/svg','polyline');line.setAttribute('points',values.map((v,i)=>(10+320*i/(values.length-1)).toFixed(2)+','+(110-(v-lo)/range*100).toFixed(2)).join(' '));line.setAttribute('fill','none');line.setAttribute('stroke','currentColor');line.setAttribute('stroke-width','2');svg.append(line)}
+ $('researchAuditCurveLabel').textContent=trades.length?'Cumulative realized simulated P&L, not account equity · closed-trade drawdown '+money(drawdown)+' · starts at $0.':'No trades to chart.';
+ const filtered=auditFiltered(c),pages=Math.max(1,Math.ceil(filtered.length/researchAuditPageSize));researchAuditPage=Math.max(0,Math.min(researchAuditPage,pages-1));
+ $('researchAuditCount').textContent=filtered.length+' of '+trades.length+' trades · Page '+(researchAuditPage+1)+' / '+pages;
+ const target=$('researchAuditRows');target.replaceChildren();
+ for(const t of filtered.slice(researchAuditPage*researchAuditPageSize,(researchAuditPage+1)*researchAuditPageSize)){
+  const box=item(target,t.date+' · '+t.side.toUpperCase()+' · '+t.reason,money(t.pnl),futuresTime(t.entryTime)+' → '+futuresTime(t.exitBar)+' · '+t.entryPrice+' → '+t.exitPrice+' · Stop / target '+t.stopTicks+'/'+t.targetTicks+' ticks · MAE '+money(t.mae)+' · MFE '+money(t.mfe)+' · Fees '+money(t.fees)+' · Slippage '+money(t.slippage));
+  box.querySelector('.row span').className=t.pnl<0?'down':'up';
+ }
+ if(!filtered.length)target.textContent='No trades match this selection.';
+ $('researchAuditPrev').disabled=researchAuditPage===0;$('researchAuditNext').disabled=researchAuditPage>=pages-1;
+}
+function exportResearchAudit(rows,scope){
+ if(!connected||!ready||!token||!researchAuditCatalog||researchAuditBusy)return;
+ const columns=['campaign','version','product','stage','round','scenario','id','reference','date','index','tradeNumber','entryTime','exitBar','side','entryPrice','exitPrice','stopTicks','targetTicks','reason','pnl','fees','slippage','mae','mfe'];
+ const cell=x=>'"'+String(x??'').replaceAll('"','""').replace(/^([=+@-])/,(m)=>typeof x==='number'?m:"'"+m)+'"';
+ const csv=[columns.join(','),...rows.map(t=>columns.map(k=>cell(k==='campaign'?researchAuditCatalog.campaign.id:k==='version'?'77.2':t[k])).join(','))].join('\r\n')+'\r\n';
+ const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})),link=document.createElement('a');link.href=url;link.download='TraderPrep-V77.2-'+$('researchAuditMarket').value+'-'+scope+'.csv';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+$('researchAuditLoad').onclick=loadResearchAudit;
+$('researchAuditMarket').onchange=async()=>{if(researchAuditBusy)return;const seq=++researchAuditSeq;researchAuditBusy=true;researchAuditControls();try{await loadResearchAuditMarket(seq,$('researchAuditMarket').value)}catch(e){if(seq===researchAuditSeq)$('researchAuditStatus').textContent=e.message}finally{if(seq===researchAuditSeq){researchAuditBusy=false;researchAuditControls()}}};
+for(const id of ['researchAuditCandidate','researchAuditOutcome','researchAuditDate'])$(id).onchange=()=>{researchAuditPage=0;renderResearchAudit()};
+$('researchAuditPrev').onclick=()=>{researchAuditPage--;renderResearchAudit()};$('researchAuditNext').onclick=()=>{researchAuditPage++;renderResearchAudit()};
+$('researchAuditExport').onclick=()=>{const c=auditSelected();if(c)exportResearchAudit(auditFiltered(c),'selection')};
+$('researchAuditExportAll').onclick=()=>exportResearchAudit(researchAuditRows,'all-scenarios');
 function utcField(id){const v=$(id).value;if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v))throw Error('Enter both UTC times.');return v+':00.000Z'}
 const futureClock=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
 function futuresTime(s){const t=new Date(s);return Number.isFinite(+t)?futureClock.format(t):'—'}

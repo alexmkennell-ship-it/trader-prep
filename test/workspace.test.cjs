@@ -173,7 +173,7 @@ test('V76.1 cache opt-in, honest free/paid labels, explicit approval and signal-
 });
 
 test('V76.2 capacity is visible, preserves revision 7, and bounds approval to the next 30 dates',()=>{
- assert.match(html,/id="appVersion">v77\.2/);
+ assert.match(html,/id="appVersion">v77\.3/);
  for(const count of [50,75,100])assert.match(paper,new RegExp('<option value="'+count+'">'+count+' sessions'));
  assert.match(paper,/\$1\.00 per UTC day/);
  assert.match(js,/studyCounts=\[5,10,20,30,50,75,100,250,500,750,1000\],batchSize=30/);
@@ -185,7 +185,7 @@ test('V76.2 capacity is visible, preserves revision 7, and bounds approval to th
 });
 
 test('V76.3 distinguishes daily-reset evidence from carried equity and shows the causal selector',()=>{
- assert.match(html,/id="appVersion">v77\.2/);
+ assert.match(html,/id="appVersion">v77\.3/);
  assert.match(paper,/Sum of session P&amp;L, not an account balance/);
  assert.match(paper,/30-session lookback \/ 20-session minimum with 1, 2 or 2.5/);
  assert.match(paper,/60-session lookback \/ 50-session minimum with 2 SE/);
@@ -212,7 +212,7 @@ test('V76.4 marks the registered limit variant separately from exploratory resul
 });
 
 test('V76.5 registers a locked future open plan without data requests; existing studies remain supported',()=>{
- assert.match(html,/id="appVersion">v77\.2/);
+ assert.match(html,/id="appVersion">v77\.3/);
  assert.match(paper,/US-open forward study/);
  assert.match(paper,/delayed prospective historical simulation, not live trading/);
  assert.match(js,/forwardAvailable=d\.forwardStudyVersion===1/);
@@ -289,5 +289,16 @@ test('V77.2 panel shows eligibility, resumable stops and separates evidence from
  assert.equal(preflight.job,null);assert.deepEqual(preflight.preflight.markets.map(m=>[m.eligible,m.tradableShare['43.25']>.9]),[[true,true],[true,true]]);assert.equal(preflight.preflight.markets[1].tradableShare['18.5'],0);assert.match(paper,/id="directorV2MnqRisk"><option value="18\.5">/);assert.match(js,/You are approving a simulated MNQ loss/);assert.equal(done.job.products[0].result.outcome,'historical-candidate');
  assert.match(paper,/id="directorV2Risk"/);assert.match(js,/directorV2Stopped=\['paused','stalled','blocked'\]/);
  assert.match(js,/!directorV2Ready\(\)\.length/);assert.match(js,/will be left out of this campaign for good/);assert.match(js,/This does not change the trading limits/);
- const smoke=fs.readFileSync('tools/workspace-smoke.cjs','utf8');assert.equal(smoke.match(/'futuresDirectorV2Status','futuresDirectorV2Start'\]/g).length,2);
+ const smoke=fs.readFileSync('tools/workspace-smoke.cjs','utf8');assert.equal(smoke.match(/'futuresDirectorV2Status','futuresDirectorV2Start','futuresResearchAudit'\]/g).length,2);
+});
+
+test('research audit loads saved rows only, reconciles totals, and clears private data on disconnect',()=>{
+ const block=js.slice(js.indexOf('// The trade journal only reads'),js.indexOf('function utcField('));
+ assert.match(paper,/id="researchAuditPanel"/);
+ assert.match(paper,/id="researchAuditExportAll"/);
+ assert.match(js,/function resetFutures\(\)\{\s*resetResearchAudit\(\)/);
+ assert.match(block,/export blocked/);
+ const actions=[...block.matchAll(/api\('([^']+)'/g)].map(m=>m[1]);assert.deepEqual(new Set(actions),new Set(['futuresResearchAudit']));
+ assert.match(block,/campaign:catalog|catalog.campaign.id/);
+ assert.match(block,/scenario/);
 });

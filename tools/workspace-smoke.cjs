@@ -20,7 +20,7 @@ const server=http.createServer((req,res)=>{
   for(const viewport of [{width:390,height:844},{width:1280,height:900}]){
    const context=await browser.newContext({viewport,serviceWorkers:'block'});
    const page=await context.newPage(),actions=[],errors=[];
-   let directorV2Started=false,directorV2Complete=false,fixture='idle',acceptDialog=false,dialogs=0,quotedSpec=null,study=null,studyQuote=false,pairedStudy=null,openTrial=null,syncStage=0;const studies=new Map();let cache={enabled:false,count:0,capacity:500},singleCached=false,automation=false,studyJob=null;
+   let auditDamaged=false,directorV2Started=false,directorV2Complete=false,fixture='idle',acceptDialog=false,dialogs=0,quotedSpec=null,study=null,studyQuote=false,pairedStudy=null,openTrial=null,syncStage=0;const studies=new Map();let cache={enabled:false,count:0,capacity:500},singleCached=false,automation=false,studyJob=null;
    page.on('pageerror',e=>errors.push(e.message));
    page.on('dialog',d=>{dialogs++;return acceptDialog?d.accept():d.dismiss()});
    await page.route('**/*',async route=>{
@@ -31,7 +31,7 @@ const server=http.createServer((req,res)=>{
      const headers={'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type'};
      if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
      const request=JSON.parse(req.postData()||'{}'),action=request.action;actions.push(action);
-     if(!['status','decisions','labReplay','labForward','stockOpenStatus','stockOpenRegister','stockOpenHistory','stockOpenArchive','futuresStatus','futuresCacheConfigure','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresBatchQuote','futuresRunSkip','futuresStudyStatus','futuresStudyAuthorize','futuresStudyPause','futuresStudyResume','futuresDiscoveryStatus','futuresDirectorStatus','futuresDirectorV2Status','futuresDirectorV2Start'].includes(action))return route.fulfill({status:403,headers,json:{error:'Test disallows trading actions'}});
+     if(!['status','decisions','labReplay','labForward','stockOpenStatus','stockOpenRegister','stockOpenHistory','stockOpenArchive','futuresStatus','futuresCacheConfigure','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresBatchQuote','futuresRunSkip','futuresStudyStatus','futuresStudyAuthorize','futuresStudyPause','futuresStudyResume','futuresDiscoveryStatus','futuresDirectorStatus','futuresDirectorV2Status','futuresDirectorV2Start','futuresResearchAudit'].includes(action))return route.fulfill({status:403,headers,json:{error:'Test disallows trading actions'}});
      const now=Date.now();
      const signalRoute={kind:'signalFirst',regime:'pullback',strategy:'vwapBounce',candidates:2,estimatedRisk:18.25,netRatio:1.47,entryRisk:18.25,entryNetRatio:1.47};
      const mockRoute={kind:'pullback',strategy:'vwapBounce',efficiency:.35,volatilityRatio:1.1,direction:1};
@@ -48,6 +48,12 @@ const server=http.createServer((req,res)=>{
      if(action==='stockOpenArchive'){assert.equal(request.date,'2026-12-18');body={stockOpenVersion:1,journalHistoryVersion:1,archive:{...openTrial,date:'2026-12-18',status:'complete',journal:[{...openTrial.journal[0],at:Date.parse('2026-12-18T14:35:00Z'),decisions:{vwapBounce:{code:'vwap_trend',detail:'Archived trend rejection'},none:{code:'benchmark',detail:'No trading'}}}]}};
      }
      // Real backend responses from a synthetic campaign.
+     if(action==='futuresResearchAudit'){
+      const campaign={id:'mock-audit',version:'77.2',status:'completed'},id='compressionBreak:20:0.1:2:2:long:all:any:any:bracket',m={id,reference:false,sessions:21,trades:21,pnl:180,fees:42,slippage:52.5};
+      const rows=Array.from({length:21},(_,i)=>{const date='2026-06-'+String(i+1).padStart(2,'0'),pnl=i===20?-20:10;return {date,index:i,id,reference:false,scenario:'base',pnl,fees:2,slippage:2.5,trades:[{side:'long',entryTime:date+'T14:30:00.000Z',exitBar:date+'T14:45:00.000Z',entryPrice:7000,exitPrice:7002,stopTicks:12,targetTicks:24,pnl,fees:2,reason:pnl<0?'stop':'target',mae:5,mfe:20}]}});
+      if(request.segment===undefined)body={researchAuditVersion:1,campaign,available:true,markets:[{product:'MES',segments:[{key:'0',stage:'training',round:1,candidates:[m]}]},{product:'MNQ',segments:[]}]};
+      else{assert.equal(request.id,campaign.id);assert.equal(request.product,'MES');assert.equal(request.segment,'0');assert.ok([0,20].includes(request.offset));body={researchAuditVersion:1,campaign,product:'MES',segment:'0',stage:'training',round:1,offset:request.offset,nextOffset:request.offset===0?20:null,rows:rows.slice(request.offset,request.offset+20).filter(r=>!auditDamaged||r.index!==20),missing:[],excluded:[]}}
+     }
      if(action==='futuresDirectorV2Status')body=directorV2Started?(directorV2Complete?directorV2.done:runningV2):directorV2.preflight;
      if(action==='futuresDirectorV2Start'){assert.deepEqual(request.markets,['MES','MNQ']);assert.deepEqual(request.maxTradeRisk,{MES:43.25,MNQ:43.25});assert.equal(request.maxCents,0);assert.equal(request.confirm,true);directorV2Started=true;body=runningV2;}
      if(action==='futuresDirectorStatus')body={directorVersion:1,job:{id:'director-test',status:'running',ai:{maxCents:100,reservedCents:15,estimatedCost:.001,attempts:[{}]},products:[{product:'MES',round:1,phase:'training',next:2,count:88,trainingCount:88,hypotheses:12,excluded:0,journal:[{source:'OpenAI gpt-6-luna',analysis:'Explore',ids:[]}],leaders:[],baselines:[]},{product:'MNQ',round:1,phase:'insufficient-cache',next:0,count:0,trainingCount:0,hypotheses:0,excluded:0,journal:[],leaders:[],baselines:[]}]}};
@@ -114,7 +120,7 @@ const server=http.createServer((req,res)=>{
    await desk.locator('#balance').waitFor({state:'visible'});
    assert.match(await desk.locator('#deskBuild').textContent(),/UI v77\.2.*Engine v71/);
    assert.equal(await desk.locator('#deskBuild').isVisible(),false);
-   assert.equal(await page.locator('#appVersion').innerText(),'v77.2.1');
+   assert.equal(await page.locator('#appVersion').innerText(),'v77.3');
    assert.equal(await desk.locator('#demoBanner').isVisible(),false);
    await page.locator('[data-page="journal"]').click();
    await desk.locator('#historyModal').waitFor({state:'visible'});
@@ -215,6 +221,22 @@ const server=http.createServer((req,res)=>{
    assert.equal(await desk.locator('#directorV2Start').isDisabled(),true);assert.equal(await desk.locator('#directorV2Start').isVisible(),false);assert.equal(await desk.locator('#directorV2Setup').isVisible(),false);
    assert.ok(await page.frames().find(f=>f.parentFrame()).evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
    await desk.locator('#directorV2Results strong').filter({hasText:'Verdict on later data'}).scrollIntoViewIfNeeded();await page.screenshot({path:'test-screenshots/director-v2-'+viewport.width+'.png'});
+   await desk.locator('#researchAuditPanel summary').first().click();
+   await desk.locator('#researchAuditLoad').click();
+   await desk.locator('#researchAuditStatus').filter({hasText:'21 saved simulated trade rows'}).waitFor();
+   await desk.locator('#researchAuditContent').waitFor({state:'visible'});
+   assert.match(await desk.locator('#researchAuditSummary').innerText(),/\$180\.00/);
+   assert.equal(await desk.locator('#researchAuditRows .item').count(),20);
+   await desk.locator('#researchAuditNext').click();assert.equal(await desk.locator('#researchAuditRows .item').count(),1);
+   await desk.locator('#researchAuditOutcome').selectOption('losses');assert.match(await desk.locator('#researchAuditRows').innerText(),/\-\$20\.00/);
+   await desk.locator('#researchAuditDate').fill('2026-06-01');assert.match(await desk.locator('#researchAuditRows').innerText(),/No trades match/);
+   await desk.locator('#researchAuditDate').fill('');await desk.locator('#researchAuditOutcome').selectOption('all');
+   const auditDownload=page.waitForEvent('download');await desk.locator('#researchAuditExportAll').click();const csv=await auditDownload;assert.match(csv.suggestedFilename(),/MES-all-scenarios\.csv$/);
+   const csvPath=await csv.path(),csvText=fs.readFileSync(csvPath,'utf8');assert.equal(csvText.trim().split('\n').length,22);assert.match(csvText,/"training","1","base"/);
+   assert.ok(await page.frames().find(f=>f.parentFrame()).evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+   await desk.locator('#researchAuditSummary').scrollIntoViewIfNeeded();await page.screenshot({path:'test-screenshots/research-audit-'+viewport.width+'.png'});
+   auditDamaged=true;await desk.locator('#researchAuditLoad').click();await desk.locator('#researchAuditStatus').filter({hasText:'export blocked'}).waitFor();assert.equal(await desk.locator('#researchAuditContent').isVisible(),false);
+   auditDamaged=false;await desk.locator('#researchAuditPanel summary').first().click();
    assert.match(await desk.locator('#futuresBudget').textContent(),/0 \/ 1000 downloads/);
    assert.equal(actions.includes('futuresQuote'),false);assert.equal(actions.includes('futuresReplay'),false);
    await desk.locator('#futuresArchiveTab').click();await desk.locator('#futuresCachePanel summary').click();
@@ -376,7 +398,7 @@ const server=http.createServer((req,res)=>{
    await page.screenshot({path:'test-screenshots/demo-'+viewport.width+'.png'});
    assert.ok(actions.includes('status')&&actions.includes('decisions'));
    await page.locator('[data-page="lab"]').click();await desk.locator('#futuresLabPage').waitFor({state:'visible'});assert.equal(await desk.locator('#futuresEstimate').isDisabled(),true);assert.equal(await desk.locator('#futuresResults').isVisible(),false);assert.equal(await desk.locator('#campaignRun').isVisible(),false);assert.equal(await desk.locator('#campaignCreate').isDisabled(),true);assert.equal(await desk.locator('#campaignExportAll').isDisabled(),true);
-   assert.ok(actions.every(a=>['status','decisions','labReplay','labForward','stockOpenStatus','stockOpenRegister','stockOpenHistory','stockOpenArchive','futuresStatus','futuresCacheConfigure','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresBatchQuote','futuresRunSkip','futuresStudyStatus','futuresStudyAuthorize','futuresStudyPause','futuresStudyResume','futuresDiscoveryStatus','futuresDirectorStatus','futuresDirectorV2Status','futuresDirectorV2Start'].includes(a)));
+   assert.ok(actions.every(a=>['status','decisions','labReplay','labForward','stockOpenStatus','stockOpenRegister','stockOpenHistory','stockOpenArchive','futuresStatus','futuresCacheConfigure','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresBatchQuote','futuresRunSkip','futuresStudyStatus','futuresStudyAuthorize','futuresStudyPause','futuresStudyResume','futuresDiscoveryStatus','futuresDirectorStatus','futuresDirectorV2Status','futuresDirectorV2Start','futuresResearchAudit'].includes(a)));
    assert.deepEqual(errors,[]);
    await context.close();console.log('Browser smoke passed: '+viewport.width+'px');
   }
