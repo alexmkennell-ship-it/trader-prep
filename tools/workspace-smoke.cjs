@@ -28,7 +28,7 @@ const server=http.createServer((req,res)=>{
      const headers={'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type'};
      if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
      const request=JSON.parse(req.postData()||'{}'),action=request.action;actions.push(action);
-     if(!['status','decisions','labReplay','labForward','stockOpenStatus','stockOpenRegister','stockOpenHistory','stockOpenArchive','futuresStatus','futuresCacheConfigure','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresBatchQuote','futuresRunSkip','futuresStudyStatus','futuresStudyAuthorize','futuresStudyPause','futuresStudyResume','futuresDiscoveryStatus','futuresDirectorStatus'].includes(action))return route.fulfill({status:403,headers,json:{error:'Test disallows trading actions'}});
+     if(!['status','decisions','labReplay','labForward','stockOpenStatus','stockOpenRegister','stockOpenHistory','stockOpenArchive','futuresStatus','futuresCacheConfigure','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresBatchQuote','futuresRunSkip','futuresStudyStatus','futuresStudyAuthorize','futuresStudyPause','futuresStudyResume','futuresDiscoveryStatus','futuresDirectorStatus','futuresDirectorV2Status'].includes(action))return route.fulfill({status:403,headers,json:{error:'Test disallows trading actions'}});
      const now=Date.now();
      const signalRoute={kind:'signalFirst',regime:'pullback',strategy:'vwapBounce',candidates:2,estimatedRisk:18.25,netRatio:1.47,entryRisk:18.25,entryNetRatio:1.47};
      const mockRoute={kind:'pullback',strategy:'vwapBounce',efficiency:.35,volatilityRatio:1.1,direction:1};
@@ -44,6 +44,7 @@ const server=http.createServer((req,res)=>{
      if(action==='stockOpenHistory')body={stockOpenVersion:1,journalHistoryVersion:1,entries:[{date:'2026-12-18',status:'complete',journalMinutes:1}],nextBefore:null};
      if(action==='stockOpenArchive'){assert.equal(request.date,'2026-12-18');body={stockOpenVersion:1,journalHistoryVersion:1,archive:{...openTrial,date:'2026-12-18',status:'complete',journal:[{...openTrial.journal[0],at:Date.parse('2026-12-18T14:35:00Z'),decisions:{vwapBounce:{code:'vwap_trend',detail:'Archived trend rejection'},none:{code:'benchmark',detail:'No trading'}}}]}};
      }
+     if(action==='futuresDirectorV2Status')body={directorVersion:2,job:null,researchNotes:[{title:'Research note',url:'https://example.com',note:'Exploratory only'}]};
      if(action==='futuresDirectorStatus')body={directorVersion:1,job:{id:'director-test',status:'running',ai:{maxCents:100,reservedCents:15,estimatedCost:.001,attempts:[{}]},products:[{product:'MES',round:1,phase:'training',next:2,count:88,trainingCount:88,hypotheses:12,excluded:0,journal:[{source:'OpenAI gpt-6-luna',analysis:'Explore',ids:[]}],leaders:[],baselines:[]},{product:'MNQ',round:1,phase:'insufficient-cache',next:0,count:0,trainingCount:0,hypotheses:0,excluded:0,journal:[],leaders:[],baselines:[]}]}};
      if(action==='futuresDiscoveryStatus')body={discoveryVersion:1,job:{id:'discovery-test',status:'running',candidates:146,message:'Cache only',products:[{product:'MES',count:121,next:10,status:'training',leaders:[]},{product:'MNQ',count:0,next:0,status:'insufficient-cache',leaders:[]}]}};
      if(action==='futuresStatus')body={futuresVersion:1,comparisonVersion:1,campaignVersion:1,strategyRevision:9,forwardStudyVersion:1,configured:true,cache,estimatedReserved:0,downloads:0,limits:{maxDownloadsPerDay:1000,maxEstimatedPerDay:1,maxEstimatedPerRun:.10,maxStudySessions:automation?1000:100,maxBatchSessions:30},...(automation?{studyAutomationVersion:1,maxStudyCents:10000}:{})};
@@ -108,7 +109,7 @@ const server=http.createServer((req,res)=>{
    await desk.locator('#balance').waitFor({state:'visible'});
    assert.match(await desk.locator('#deskBuild').textContent(),/UI v77\.1.*Engine v71/);
    assert.equal(await desk.locator('#deskBuild').isVisible(),false);
-   assert.equal(await page.locator('#appVersion').innerText(),'v77.1');
+   assert.equal(await page.locator('#appVersion').innerText(),'v77.2');
    assert.equal(await desk.locator('#demoBanner').isVisible(),false);
    await page.locator('[data-page="journal"]').click();
    await desk.locator('#historyModal').waitFor({state:'visible'});
