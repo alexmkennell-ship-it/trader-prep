@@ -1,0 +1,5 @@
+const test=require('node:test'),assert=require('node:assert/strict'),{futuresReplay,syntheticFutures}=require('./replay.js');
+test('net P&L reconciles including commissions',()=>{const r=futuresReplay(syntheticFutures());assert.ok(r.trades.length);assert.equal(r.netPnl,r.trades.reduce((s,t)=>s+t.pnl,0));assert.ok(r.trades.every(t=>t.fees===2))});
+test('margin and loss gates',()=>{assert.equal(futuresReplay(syntheticFutures(),{margin:501}).trades.length,0);assert.equal(futuresReplay(syntheticFutures(),{maxDailyLoss:1,stopTicks:1,targetTicks:100}).trades.length,1)});
+test('reject gaps and mixed contracts',()=>{let x=syntheticFutures();x.bars.splice(20,1);assert.throws(()=>futuresReplay(x));x=syntheticFutures();x.bars[20].instrumentId=2;assert.throws(()=>futuresReplay(x))});
+test('signal uses next bar and limits trades',()=>{const r=futuresReplay(syntheticFutures());assert.ok(r.trades.length<=3);assert.equal(Date.parse(r.decisions.find(x=>x.action==='entry').time)-Date.parse(r.decisions.find(x=>x.action.startsWith('signal')).time),60000)});
