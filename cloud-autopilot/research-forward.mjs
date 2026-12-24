@@ -18,7 +18,7 @@ export function openingSpec(product,date){
  const offset=12-Number(format.format(new Date(date+'T12:00:00Z'))),midnight=Date.parse(date+'T00:00:00Z');
  return {product,start:new Date(midnight+(510+60*offset)*60000).toISOString(),end:new Date(midnight+(630+60*offset)*60000).toISOString()};
 }
-function validInput(row,spec){
+export function validInput(row,spec){
  const b=row?.input?.bars,t=Date.parse(spec.start);
  return row?.input?.source==='databento'&&row.input.product===spec.product&&row.input.missingEdges===0&&b?.length===120&&b.every((x,i)=>!x.synthetic&&Date.parse(x.time)===t+i*60000&&[x.open,x.high,x.low,x.close,x.volume].every(Number.isFinite)&&x.volume>=0&&x.high>=Math.max(x.open,x.close,x.low)&&x.low<=Math.min(x.open,x.close)&&x.instrumentId===b[0].instrumentId);
 }
@@ -165,4 +165,23 @@ export async function forwardTick(storage,now=Date.now()){
    }else throw e;
   }
  }
+}
+
+// Read-only acquisition context. The evaluator protocol, plan and evidence are unchanged.
+export async function collectionContext(storage,id,product){
+ const c=await storage.get(source);
+ if(c?.id!==id||c.status!=='completed'||!['MES','MNQ'].includes(product))return null;
+ const p=await storage.get(planKey(id,product)),j=await storage.get(jobKey(id,product));
+ if(!p||!j)return null;
+ validatePlan(p,product,id);
+ requireThat(j.planHash===await fingerprint(p)&&j.protocolHash===await fingerprint(protocol),'Frozen plan or protocol changed.');
+ return {p,j};
+}
+export async function forwardBlocksPurge(storage){
+ const c=await storage.get(source);if(!c?.id)return false;
+ for(const product of ['MES','MNQ']){
+  const j=await storage.get(jobKey(c.id,product));
+  if(j&&['collecting','benchmarking'].includes(j.status))return true;
+ }
+ return false;
 }

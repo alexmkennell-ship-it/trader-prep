@@ -1,3 +1,4 @@
+import {collectionActions} from './research-collection.mjs';
 import {stockOpen,stockOpenActions} from './stock-open.mjs';
 import {selectedModel,responseOptions} from './ai-model.mjs';
 import {protect,stream,disconnect} from './guard.mjs';
@@ -10,7 +11,7 @@ import {directorActions as directorV2Actions} from './futures-director-v2.mjs';
 import {forwardActions} from './research-forward.mjs';
 import {researchPlanActions} from './research-plan.mjs';
 import {researchAuditAction} from './research-audit.mjs';
-const futuresActions=new Set([...forwardActions,...researchPlanActions,researchAuditAction,...directorV2Actions,...directorActions,...discoveryActions,...studyActions,'futuresStatus','futuresCacheConfigure','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresRunSkip','futuresRunDelete','futuresBatchQuote','futuresBatchStep']);
+const futuresActions=new Set([...collectionActions,...forwardActions,...researchPlanActions,researchAuditAction,...directorV2Actions,...directorActions,...discoveryActions,...studyActions,'futuresStatus','futuresCacheConfigure','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresRunSkip','futuresRunDelete','futuresBatchQuote','futuresBatchStep']);
 import {strategy,entryEligible,spreadBps,features} from './strategy.mjs';
 // Only this module handles the stock paper desk. Broker credentials stay here.
 const origin='https://trader-prep.alexmkennell.workers.dev';
