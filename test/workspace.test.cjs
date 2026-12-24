@@ -282,3 +282,11 @@ test('V77.2 expanded director preserves archive and requires explicit new allowa
  assert.match(js,/futuresDirectorV2Start/);assert.match(js,/Completed-round candidate/);assert.match(js,/Current round \(provisional\)/);
  assert.match(js,/gross proxy/);assert.match(js,/avg MAE/);assert.match(js,/avg MFE/);
 });
+
+test('V77.2 panel shows eligibility, resumable stops and separates evidence from trading limits',()=>{
+ const {preflight,done}=JSON.parse(fs.readFileSync('tools/director-v2-fixture.json','utf8'));
+ assert.equal(preflight.job,null);assert.deepEqual(preflight.preflight.markets.map(m=>[m.eligible,m.tradableShare['43.25']>.9]),[[true,true],[true,true]]);assert.equal(preflight.preflight.markets[1].tradableShare['18.5'],0);assert.match(paper,/id="directorV2MnqRisk"><option value="18\.5">/);assert.match(js,/You are approving a simulated MNQ loss/);assert.equal(done.job.products[0].result.outcome,'historical-candidate');
+ assert.match(paper,/id="directorV2Risk"/);assert.match(js,/directorV2Stopped=\['paused','stalled','blocked'\]/);
+ assert.match(js,/!directorV2Ready\(\)\.length/);assert.match(js,/will be left out of this campaign for good/);assert.match(js,/This does not change the trading limits/);
+ const smoke=fs.readFileSync('tools/workspace-smoke.cjs','utf8');assert.equal(smoke.match(/'futuresDirectorV2Status','futuresDirectorV2Start'\]/g).length,2);
+});

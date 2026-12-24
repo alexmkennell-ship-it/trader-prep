@@ -639,7 +639,7 @@ function futuresControls(){
 }
 function clearFuturesQuote(){futuresQuote=null;hide('futuresApproval');$('futuresQuoteText').textContent='';futuresControls()}
 function resetFutures(){
- directorV2Seq++;directorV2Job=null;directorV2Busy=false;$('directorV2Results').replaceChildren();$('directorV2Sources').replaceChildren();$('directorV2Status').textContent='Connect and refresh to see the expanded director.';$('directorV2Budget').textContent='';directorV2Controls();
+ directorV2Seq++;directorV2Job=null;directorV2Preflight=null;directorV2Data=null;$('directorV2MnqRisk').value='18.5';$('directorV2Risk').textContent='';directorV2Busy=false;$('directorV2Results').replaceChildren();$('directorV2Sources').replaceChildren();$('directorV2Status').textContent='Connect and refresh to see the expanded director.';$('directorV2Budget').textContent='';directorV2Controls();
  directorSeq++;directorJob=null;directorBusy=false;$('directorResults').replaceChildren();$('directorStatus').textContent='Connect and refresh to see the director.';$('directorBudget').textContent='';directorControls();
  discoverySeq++;discoveryJob=null;discoveryBusy=false;$('discoveryResults').replaceChildren();$('discoveryStatus').textContent='Connect and refresh to see the research campaign.';discoveryControls();
  futuresSeq++;futuresBusy=false;futuresConfigured=false;futuresDailyLimit=null;futuresDailyBudget=null;futuresCache=null;futuresProviderReady=false;renderCache(null);resetCampaign();clearFuturesQuote();
@@ -769,49 +769,74 @@ async function refreshDirector(action='futuresDirectorStatus'){
 $('directorRefresh').onclick=()=>refreshDirector();
 for(const kind of ['Start','Pause','Resume','Cancel'])$('director'+kind).onclick=()=>refreshDirector('futuresDirector'+kind);
 setInterval(()=>{if(currentPage==='lab'&&labKind==='futures'&&!document.hidden&&!futuresBusy&&!batchRunning)refreshDirector()},30000);
-let directorV2Job=null,directorV2Busy=false,directorV2Seq=0;
+let directorV2Job=null,directorV2Preflight=null,directorV2Data=null,directorV2Busy=false,directorV2Seq=0;
+const directorV2Risks=()=>({MES:43.25,MNQ:Number($('directorV2MnqRisk').value)});
+const directorV2Fits=m=>m.tradableShare[directorV2Risks()[m.product]]>=.25;
+const directorV2Ready=()=>(directorV2Preflight?.markets||[]).filter(m=>m.eligible&&directorV2Fits(m)).map(m=>m.product);
+const directorV2Stopped=['paused','stalled','blocked'];
 function directorV2Controls(){
  const auth=connected&&ready&&!!token,status=directorV2Job?.status;
  $('directorV2Allowance').disabled=!auth||directorV2Busy||!!status;
+ $('directorV2MnqRisk').disabled=!auth||directorV2Busy||!!status;
  $('directorV2Refresh').disabled=!auth||directorV2Busy;
- $('directorV2Start').disabled=!auth||directorV2Busy||!!status;
+ $('directorV2Start').disabled=!auth||directorV2Busy||!!status||!directorV2Ready().length;
  $('directorV2Pause').disabled=!auth||directorV2Busy||status!=='running';
- $('directorV2Resume').disabled=!auth||directorV2Busy||status!=='paused';
- $('directorV2Cancel').disabled=!auth||directorV2Busy||!['running','paused'].includes(status);
+ $('directorV2Resume').disabled=!auth||directorV2Busy||!directorV2Stopped.includes(status);
+ $('directorV2Cancel').disabled=!auth||directorV2Busy||!['running',...directorV2Stopped].includes(status);
 }
+function directorV2Details(target,title){const d=document.createElement('details'),summary=document.createElement('summary');summary.textContent=title;d.append(summary);target.append(d);return d}
+const directorV2Direction=d=>'Left after removing '+money(d.market)+' that trades in the same direction earned without a signal · t '+directorV2T(d.t);
+const directorV2T=x=>x==null?'—':x.toFixed(2);
 function renderDirectorV2(data){
- if(data.directorVersion!==2)throw Error('V77.2 research director backend not available yet.');
- directorV2Job=data.job;const sourceBox=$('directorV2Sources');sourceBox.replaceChildren();
+ if(data.directorVersion!==2||!data.approvableRisk)throw Error('V77.2 research director backend not available yet.');
+ directorV2Data=data;directorV2Job=data.job;directorV2Preflight=data.preflight??null;const sourceBox=$('directorV2Sources');sourceBox.replaceChildren();
  for(const x of data.researchNotes||[]){const a=document.createElement('a');a.textContent=x.title;a.href=x.url;a.target='_blank';a.rel='noopener noreferrer';const line=document.createElement('p');line.append(a,document.createTextNode(' — '+x.note));sourceBox.append(line)}
- const target=$('directorV2Results');target.replaceChildren();
- if(!directorV2Job){$('directorV2Status').textContent='Ready after V77.1 completes. Choose a new allowance and explicitly start.';$('directorV2Budget').textContent='';return}
+ const target=$('directorV2Results'),risk=data.tradingRisk;target.replaceChildren();
+ $('directorV2Risk').textContent='Simulated trading limits, never changed by research: '+risk.contracts+' contract · planned loss per trade up to '+Object.entries(data.job?Object.fromEntries(data.job.products.map(p=>[p.product,p.maxTradeRisk])):directorV2Risks()).map(([k,v])=>money(v)+' '+k).join(' and ')+' · '+money(risk.maxDailyLoss)+' daily loss gate · '+risk.maxTrades+' trades a day.';
+ const history=target=>{for(const m of data.ledger||[])if(m.trials)item(target,m.product+' experiment memory',m.trials+' ideas tested',m.campaigns.map(c=>'V'+c.version+': '+c.trials+' on '+c.from+' to '+c.to).join(' · ')+(m.evaluations.length?' · later dates already used '+m.evaluations.length+' time(s)':' · later dates unused'))};
+ if(!directorV2Job){
+  const f=directorV2Preflight;$('directorV2Status').textContent=f?.ready?'Ready. Check which markets will run, choose an allowance, then start.':f?.message||'Not ready yet.';$('directorV2Budget').textContent='';
+  for(const m of f?.markets||[])item(target,m.product+' · '+(directorV2Ready().includes(m.product)?'will run':'will not run'),m.training+' / '+m.validation+' / '+m.holdout,'Complete training, validation and holdout windows from '+m.source+(m.unusable?' · '+m.unusable+' incomplete':'')+(m.reason?' · '+m.reason:'')+(m.eligible?' · '+Object.entries(m.tradableShare).sort((a,b)=>a[0]-b[0]).map(([k,v])=>'at '+money(Number(k))+' a trade, the tightest stop fits '+Math.round(v*100)+'% of the time').join(', '):''));
+  history(target);return;
+ }
  const j=directorV2Job,a=j.ai;
  $('directorV2Status').textContent=j.status.replaceAll('-',' ')+' · '+(j.message||'Historical research only; no trading.');
  $('directorV2Budget').textContent='AI allowance '+money(a.maxCents/100)+' total · '+money(a.reservedCents/100)+' reserved · known usage estimate '+(a.estimatedCost==null?'unknown':'$'+a.estimatedCost.toFixed(4))+(a.attempts.some(x=>x.status!=='completed')?' (unconfirmed charges possible)':'')+' · '+a.attempts.length+'/6 attempts'+(a.blocked?' · AI paused; adaptive fallback active':'')+' · $0 new data charges';
  for(const p of j.products){
-  const stage=p.phase.replaceAll('-',' '),next=p.phase==='training'?p.next+' / '+p.trainingCount+' training windows':p.next+' / '+p.count+' windows';
-  item(target,p.product+' · '+stage,'Round '+p.round+'/3 · '+next,p.hypotheses+' new hypotheses registered · '+p.excluded+' excluded windows'+(p.selected?' · Frozen candidate: '+p.selected:''));
+  const stage=p.phase.replaceAll('-',' '),next=p.next+' / '+p.count+(['training','benchmark'].includes(p.phase)?' training windows':' windows');
+  item(target,p.product+' · '+stage,'Round '+p.round+'/3 · '+next,p.hypotheses+' new hypotheses registered · '+p.trials+' ideas tested on this market so far · '+p.excluded+' excluded windows'+(p.selected?' · Frozen candidate: '+p.selected:'')+(p.rejections?.length?' · Not selected: '+p.rejections.join(', '):''));
   const past=p.journal?.at(-1);if(past)item(target,'Latest research decision',past.source,past.analysis);
   const autopsy=x=>{const a=x.autopsy;if(!a||!x.trades)return '';return ' · gross proxy '+money(a.grossProxy)+' · fees '+money(x.fees??0)+' · modeled slippage '+money(a.slippage)+' · avg MAE '+money(a.mae/x.trades)+' · avg MFE '+money(a.mfe/x.trades)+' · losing trades with positive excursion '+a.losersWithMFE+' · exits '+Object.entries(a.exitReasons).map(([k,v])=>k+': '+v).join(', ')};
-  for(const [label,rows] of [['Completed-round candidate',p.leaders],['Current round (provisional)',p.phase==='training'&&p.next<p.trainingCount?p.provisional:[]]])for(const [i,x] of (rows||[]).slice(0,3).entries())item(target,label+' '+(i+1)+' · '+x.id,money(x.pnl),x.trades+' trades · '+x.sessions+' sessions · score '+(x.score==null?'—':money(x.score))+' · '+(x.rejections?.join(', ')||'Training gate passed')+autopsy(x));
-  if(p.memory){const d=document.createElement('details'),summary=document.createElement('summary');summary.textContent='V77.1 training memory ('+p.memory.tested.length+' hypotheses)';d.append(summary);target.append(d);for(const x of p.memory.leaders)item(d,x.id,money(x.net),x.trades+' trades · prior training only');}
-  if(p.baselines?.length){
-   const d=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Legacy baseline diagnostics ('+p.baselines.length+')';d.append(summary);target.append(d);
-   for(const b of p.baselines){const x=b.diagnostics||{};item(d,b.id,b.trades+' trades', 'Signals '+(x.discoveryRawSignals||0)+' · filter rejects '+(x.discoveryFilterRejected||0)+' · risk rejects '+(x.discoveryRiskRejected||0)+' · unfilled limits '+(x.limitExpiredUntouched||0)+' · eligible minutes '+(x.discoveryEligibleBars||0))}
-  }
+  for(const [label,rows] of [['Completed-round candidate',p.leaders],['Current round (provisional)',p.phase==='training'&&p.next<p.trainingCount?p.provisional:[]]])for(const [i,x] of (rows||[]).slice(0,3).entries())item(target,label+' '+(i+1)+' · '+x.id,money(x.pnl),x.trades+' trades · '+x.sessions+' sessions · t '+directorV2T(x.t)+' (luck alone could reach about '+directorV2T(p.luckT)+' after '+p.trials+' ideas) · '+(x.rejections?.join(', ')||'Training gate passed')+autopsy(x));
+  if(p.underTraded)item(target,'Too few trades to rank',String(p.underTraded),'Listed in the journal. They cannot lead or be selected.');
+  if(p.walkForward)item(target,'Walk-forward',money(p.walkForward.pnl),p.walkForward.trades+' trades · '+p.walkForward.folds.map((f,i)=>'Fold '+(i+1)+': '+(f.id?money(f.pnl):'stayed flat')).join(' · '));
+  if(p.benchmark?.p!=null)item(target,'Random-entry benchmark',Math.round(p.benchmark.p*1000)/10+'%','Share of '+p.benchmark.paths+' random-entry versions that matched it in training. Each uses the same signals on shuffled days · they averaged '+money(p.benchmark.mean)+' on '+Math.round(p.benchmark.trades)+' trades');
+  if(p.benchmark?.direction)item(target,'Direction check',money(p.benchmark.direction.excess),directorV2Direction(p.benchmark.direction));
   if(p.selected)for(const [label,m] of [['Validation',p.validation],['Validation stressed',p.validationStress],['Holdout',p.holdout],['Holdout stressed',p.holdoutStress]])if(m?.sessions)item(target,label,money(m.pnl),m.trades+' trades · '+m.sessions+' sessions · risk overshoots '+m.overshoots);
-  if(p.journal?.length){const d=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Experiment journal ('+p.journal.length+' rounds)';d.append(summary);target.append(d);for(const r of p.journal){item(d,'Round '+r.round,r.source,r.analysis);for(const x of r.summary||[])item(d,x.id,money(x.pnl),x.trades+' trades · '+(x.rejections.join(', ')||'Training gate passed')+autopsy(x))}}
+  if(p.result){const r=p.result,d=r.drawdown;
+   item(target,'Verdict on later data',r.outcome.replaceAll('-',' '),'t '+directorV2T(r.t)+' · matched by '+Math.round(r.benchmarkP*1000)/10+'% of random versions'+(r.reasons.length?' · '+r.reasons.join(', '):'')+(r.sessionsNeeded?' · about '+r.sessionsNeeded+' later sessions needed to confirm an edge this size':''));
+   item(target,'Direction check on later data',money(r.direction.excess),directorV2Direction(r.direction));
+   item(target,'Historical drawdown',money(d.observed),(d.clustered?'Losses clustered more than chance explains':'Normal for this many sessions')+' (limit '+money(d.limit)+')');
+   item(target,'Could the account sit through it?',d.capital.fits?'Yes':'No','Plan for a '+money(d.capital.stressDrawdown)+' drawdown over a stretch this long · comfort limit '+money(d.capital.limit)+'. This does not change the trading limits.');
+  }
+  if(p.volatility?.averageAtrTicks)item(directorV2Details(target,p.product+' volatility fit'),'Average one-minute range',p.volatility.averageAtrTicks+' ticks',Object.entries(p.volatility.usableStopShare).sort((a,b)=>a[0]-b[0]).map(([k,v])=>k+'× stop fits the risk cap '+Math.round(v*100)+'% of the time').join(' · '));
+  if(p.memory){const d=directorV2Details(target,'V77.1 training memory ('+p.memory.tested.length+' hypotheses)');for(const x of p.memory.leaders)item(d,x.id,money(x.net),x.trades+' trades · prior training only');}
+  if(p.baselines?.length){const d=directorV2Details(target,'V77.1 reference settings ('+p.baselines.length+')');for(const b of p.baselines)item(d,b.id,money(b.net),b.trades+' trades · for comparison only, never selected')}
+  if(p.journal?.length){const d=directorV2Details(target,'Experiment journal ('+p.journal.length+' rounds)');for(const r of p.journal){item(d,'Round '+r.round,r.source,r.analysis);for(const x of r.summary||[])item(d,x.id,money(x.pnl),x.trades+' trades · '+(x.rejections.join(', ')||'Training gate passed')+autopsy(x))}}
  }
+ history(target);
 }
 async function refreshDirectorV2(action='futuresDirectorV2Status'){
  if(directorV2Busy||!connected||!ready||!token){directorV2Controls();return}
- const change=action!=='futuresDirectorV2Status',maxCents=Number($('directorV2Allowance').value);
- if(change&&!confirm(action==='futuresDirectorV2Start'?'Start a new one-time V77.2 campaign with a maximum '+money(maxCents/100)+' OpenAI allowance, no paid data downloads or orders?':action==='futuresDirectorV2Cancel'?'Cancel the frozen expanded campaign? The budget and campaign cannot be reset.':'Confirm expanded director '+action.slice('futuresDirectorV2'.length).toLowerCase()+'?'))return;
+ const change=action!=='futuresDirectorV2Status',start=action==='futuresDirectorV2Start',maxCents=Number($('directorV2Allowance').value),markets=directorV2Ready();
+ const risks=directorV2Risks(),skipped=(directorV2Preflight?.markets||[]).filter(m=>!markets.includes(m.product)).map(m=>m.product);
+ if(change&&!confirm(start?'Start a new one-time V77.2 campaign on '+markets.join(' and ')+' with a maximum '+money(maxCents/100)+' OpenAI allowance, no paid data downloads or orders?'+(markets.includes('MNQ')&&risks.MNQ>18.5?' You are approving a simulated MNQ loss of up to '+money(risks.MNQ)+' per trade, up from $18.50, for this campaign.':'')+(skipped.length?' '+skipped.join(' and ')+' will be left out of this campaign for good; check its details first if you want it included.':''):action==='futuresDirectorV2Cancel'?'Cancel the frozen expanded campaign? The budget and campaign cannot be reset.':'Confirm expanded director '+action.slice('futuresDirectorV2'.length).toLowerCase()+'?'))return;
  const seq=++directorV2Seq;directorV2Busy=true;directorV2Controls();
- try{const d=await api(action,change?{directorVersion:2,confirm:true,...(directorV2Job?{id:directorV2Job.id}:{}),...(action==='futuresDirectorV2Start'?{maxCents}:{})}:{});if(seq===directorV2Seq)renderDirectorV2(d)}
+ try{const d=await api(action,change?{directorVersion:2,confirm:true,...(directorV2Job?{id:directorV2Job.id}:{}),...(start?{maxCents,markets,maxTradeRisk:risks}:{})}:{});if(seq===directorV2Seq)renderDirectorV2(d)}
  catch(e){if(seq===directorV2Seq)$('directorV2Status').textContent=e.message}
  finally{if(seq===directorV2Seq){directorV2Busy=false;directorV2Controls()}}
 }
+$('directorV2MnqRisk').onchange=()=>{if(directorV2Data&&!directorV2Job)renderDirectorV2(directorV2Data);directorV2Controls()};
 $('directorV2Refresh').onclick=()=>refreshDirectorV2();
 for(const kind of ['Start','Pause','Resume','Cancel'])$('directorV2'+kind).onclick=()=>refreshDirectorV2('futuresDirectorV2'+kind);
 setInterval(()=>{if(currentPage==='lab'&&labKind==='futures'&&!document.hidden&&!futuresBusy&&!batchRunning)refreshDirectorV2()},30000);

@@ -76,15 +76,18 @@
 <div class="row lab-kind"><button id="futuresSingleTab" aria-pressed="true">Single window</button><button id="futuresCampaignTab" aria-pressed="false">Multi-day study</button></div>
 <section class="futures-card" id="directorV2Panel">
 <div class="row"><h2>Research Director · Expanded</h2><span class="lab-tag">RESEARCH ONLY</span></div>
-<p>Three new rounds using eight rule families, volatility and volume context, protective trailing, break-even and timed exits. Prior experiments are retained separately.</p>
+<p>Three new rounds using eight rule families with stops and triggers sized to each market’s volatility. A candidate must hold up in walk-forward tests, beat random entries and simply following the market’s direction, then pass on later dates it has never seen. Prior experiments are kept.</p>
 <p id="directorV2Status" role="status" aria-live="polite">Connect and refresh to see the expanded director.</p>
 <p id="directorV2Budget" class="futures-note"></p>
+<p id="directorV2Risk" class="futures-note"></p>
 <label for="directorV2Allowance">New campaign AI allowance</label>
 <select id="directorV2Allowance"><option value="0">Cache only · $0</option><option value="100">OpenAI · up to $1 total</option></select>
+<label for="directorV2MnqRisk">Largest simulated MNQ loss per trade</label>
+<select id="directorV2MnqRisk"><option value="18.5">$18.50 · unchanged</option><option value="43.25">$43.25 · I approve the higher limit</option></select>
 <div class="row"><button id="directorV2Refresh">Refresh expanded research</button><button id="directorV2Start" disabled>Start expanded director</button><button id="directorV2Pause" disabled>Pause</button><button id="directorV2Resume" disabled>Resume</button><button id="directorV2Cancel" disabled>Cancel</button></div>
 <div id="directorV2Results"></div>
 <details><summary>Research library and safeguards</summary>
-<p>Research notes motivate experiments, not verified strategies. Only the original opening-session cache is used where V77.1 had data. The same dates were searched previously. Any passing historical candidate still requires fresh registered paper validation. No paid historical downloads, orders, or changes to stock Autopilot. Fees, slippage, $50 daily risk gate and three-trade cap remain enforced; gaps can exceed intended stops.</p>
+<p>Research notes motivate experiments, not verified strategies. Markets V77.1 searched keep their original dates; a market it turned away for too little data uses the current cache. The same dates were searched previously. Any passing historical candidate still requires fresh registered paper validation. No paid historical downloads, orders, or changes to stock Autopilot. Fees, slippage, the per-trade cap, $50 daily risk gate and three-trade cap remain enforced; gaps can exceed intended stops. Temporary errors retry by themselves; if the campaign still stops, Resume continues with the same work and budget.</p>
 <div id="directorV2Sources"></div></details>
 </section>
 <section class="futures-card" id="directorPanel">
