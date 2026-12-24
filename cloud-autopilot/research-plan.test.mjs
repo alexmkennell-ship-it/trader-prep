@@ -27,7 +27,7 @@ test('register only an explicit prospective fixed plan, no old campaign changes 
 });
 test('reject unauthorized, unrecorded, duplicate and invalid registrations without writes',async()=>{
  const s=await fixture(),before=structuredClone(s.map);
- for(const patch of [{confirm:false},{researchPlanVersion:2},{ids:[]},{ids:[id,id]},{ids:['unknown']},{id:'wrong'},{product:'MYM'}])await assert.rejects(researchPlan(s,{...register,...patch},now));
+ for(const patch of [{confirm:false},{researchPlanVersion:3},{ids:[]},{ids:[id,id]},{ids:['unknown']},{id:'wrong'},{product:'MYM'}])await assert.rejects(researchPlan(s,{...register,...patch},now));
  assert.deepEqual(s.map,before);
  const j=await s.get(key);j.status='running';await s.put(key,j);await assert.rejects(researchPlan(s,register,now),/completed/);
 });
@@ -44,4 +44,11 @@ test('plan routing is desk authenticated and isolated from stock engine',async t
  const req=authorization=>new Request('https://test/desk',{method:'POST',headers:{origin,authorization},body:JSON.stringify(status)});
  assert.equal((await route(req('Bearer '+token.replace('strong','wrong-')),env)).status,401);assert.equal(calls,0);
  assert.equal((await route(req('Bearer '+token),env)).status,200);assert.equal(calls,1);
+});
+test('V77.5 plan excludes published holidays before selecting 60 regular dates; legacy plans remain immutable',async()=>{
+ const s=await fixture(),{plan}=await researchPlan(s,{...register,researchPlanVersion:2},now);
+ assert.equal(plan.dates.length,60);assert.equal(plan.dates[0],'2026-12-28');assert.equal(plan.calendar.revision,'cme-regular-2026-2027-v1');
+ for(const d of ['2026-12-25','2027-01-01','2027-01-18','2027-02-15']){assert.ok(plan.calendar.excludedHolidays.includes(d));assert.ok(!plan.dates.includes(d))}
+ await assert.rejects(researchPlan(s,register,now),/already registered/);
+ const t=await fixture();await assert.rejects(researchPlan(t,{...register,researchPlanVersion:2},Date.parse('2027-12-01T14:00:00Z')),/calendar coverage unavailable/);
 });
