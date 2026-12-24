@@ -150,7 +150,7 @@ function showStockClock(){
  label.dataset.state=state;
  const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
  if(next.textContent!==detail)next.textContent=detail;
- $('deskBuild').textContent='UI v77.6 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+ $('deskBuild').textContent='UI v77.7 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
 }
 let monitorServerAt=0,monitorReceivedAt=0;
 const monitorNow=()=>monitorServerAt?monitorServerAt+Math.max(0,Date.now()-monitorReceivedAt):Date.now();
@@ -1839,6 +1839,7 @@ function practiceControls(running){
  for(const id of practiceInputs)$(id).disabled=running;
  $('practiceRun').disabled=running;$('practiceNewSeed').disabled=running;$('practiceStopRun').disabled=!running;
  $('practiceExport').hidden=!practiceResult||running;
+ $('adaptiveTab').disabled=running;$('manualPracticeTab').disabled=running;
 }
 function practiceOptions(){
  const engine=TraderPrepPractice;
@@ -1895,6 +1896,72 @@ if(typeof TraderPrepPractice!=='undefined'){
  };
  $('practiceStopRun').onclick=()=>{practiceSerial++;practiceJob=null;practiceResult=null;practiceControls(false);$('practiceStatus').textContent='Stopped. Partial results discarded; nothing was registered.'};
  $('practiceExport').onclick=()=>{if(practiceResult)downloadStudyJSON(practiceResult,'TraderPrep-synthetic-'+practiceResult.options.product+'-'+practiceResult.options.seed+'.json')};
+}
+
+// V77.7 browser-only adaptive research. Separate from desk and forward state.
+const adaptiveRegimes={compression:'Compression',opening:'Opening momentum',trend:'Trend',range:'Range',quiet:'Quiet',shock:'Volatility shock',uncertain:'Uncertain'};
+let adaptiveJob=null,adaptiveReport=null,adaptiveSerial=0;
+function chooseSimulator(adaptive){
+ $('adaptiveTab').setAttribute('aria-pressed',adaptive);$('manualPracticeTab').setAttribute('aria-pressed',!adaptive);
+ $('adaptivePanel').hidden=!adaptive;$('manualPracticePanel').hidden=adaptive;
+}
+function adaptiveControls(running){
+ for(const id of ['adaptiveProduct','adaptiveSessions','adaptiveSeed','adaptiveRun','adaptiveNewSeed','adaptiveTab','manualPracticeTab'])$(id).disabled=running;
+ $('adaptiveStop').disabled=!running;$('adaptiveExport').hidden=!adaptiveReport||running;
+}
+function adaptiveSeedNote(){
+ const raw=$('adaptiveSeed').value,seed=Number(raw);$('adaptiveSeedNote').textContent=raw.trim()&&Number.isInteger(seed)&&seed>=0&&seed<=2147483647?'Verification seed: '+((seed^0x53a9b4d1)>>>0)+' · distinct fixed paths; repeat a seed to reproduce, not to get new evidence.':'Enter a whole-number seed.';
+}
+function adaptiveMetric(parent,label,r){
+ item(parent,label,money(r.pnl),r.trades+' trades · stressed '+money(r.stress)+(r.random===null?'':' · shuffled '+money(r.random))+' · drawdown '+money(r.drawdown)+' · '+r.dailyOvershoots+' base / '+r.stressOvershoots+' stress daily overshoots');
+}
+function renderAdaptive(report){
+ const out=$('adaptiveResults');out.replaceChildren();show('adaptiveResults');const v=report.results.verification;
+ item(out,'Verification verdict',report.status,report.options.sessionsPerPhase+' fresh-seed sessions · synthetic evidence only, never an approved trading strategy.');
+ adaptiveMetric(out,'Evidence-gated selector',v.learned);
+ adaptiveMetric(out,'Fixed-rule selector',v.rule);
+ item(out,'No trade','$0.00','Each portfolio independently resets its simulated risk budget every session.');
+ const map=document.createElement('details');const head=document.createElement('summary');head.textContent='Frozen route map · discovery evidence';map.append(head);out.append(map);map.open=true;
+ for(const [regime,f] of Object.entries(report.policy)){
+  const r=f&&report.training[regime][f];
+  item(map,adaptiveRegimes[regime],f?practiceNames[f]:'Stand aside',r?'Discovery cost-stressed halves '+r.stress.map(money).join(' / ')+' · '+r.stressSessions.join(' / ')+' active days':'No eligible route met the discovery gate, or context is intentionally excluded.');
+ }
+ const d=document.createElement('details'),s=document.createElement('summary');s.textContent='Fixed strategy comparison · verification';d.append(s);out.append(d);
+ const ranked=Object.entries(v.fixed).map(([f,exits])=>({f,exits,best:Math.max(...Object.values(exits).map(r=>r.pnl))})).sort((a,b)=>b.best-a.best);
+ for(const x of ranked){const family=document.createElement('details'),label=document.createElement('summary');label.textContent=practiceNames[x.f]+' · best observed '+money(x.best);family.append(label);d.append(family);for(const [exit,r] of Object.entries(x.exits))adaptiveMetric(family,practiceNames[exit],r)}
+ const conditions=document.createElement('details'),conditionTitle=document.createElement('summary');conditionTitle.textContent='Verification by generated market condition';conditions.append(conditionTitle);out.append(conditions);
+ for(const [key,r] of Object.entries(v.learned.conditions))item(conditions,TraderPrepPractice.scenarios[key],money(r.pnl),r.sessions+' sessions · '+r.trades+' trades · stress '+money(r.stress)+' · fixed-rule '+money(v.rule.conditions[key].pnl));
+ const journal=report.journal.filter(x=>x.phase==='verification'),routeCounts={};let abstained=0;
+ for(const x of journal){if(!x.learned.trades.length)abstained++;for(const t of x.learned.trades){const y=routeCounts[t.family]??={trades:0,pnl:0};y.trades++;y.pnl+=t.pnl}}
+ item(out,'Verification journal',journal.length+' sessions',abstained+' without an executed learned-route trade · full signal and fill details in export.');
+ for(const [f,r] of Object.entries(routeCounts))item(out,practiceNames[f],money(r.pnl),r.trades+' executed trades');
+ item(out,'Verification halves',v.learned.halves.map(money).join(' / '),'Stress '+v.learned.stressHalves.map(money).join(' / ')+' · discovery evidence is separate; fixed strategy ranks are retrospective.');
+}
+function adaptiveStep(serial){
+ if(serial!==adaptiveSerial||!adaptiveJob)return;
+ try{
+  const s=adaptiveJob.step(1);$('adaptiveProgress').value=100*s.done/s.total;
+  $('adaptiveStatus').textContent=(s.phase==='discovery'?'Discovery · learning routes':'Verification · routes frozen')+' · '+s.done+' / '+s.total+' sessions';
+  if(!s.completed){setTimeout(()=>adaptiveStep(serial),0);return}
+  adaptiveReport=adaptiveJob.report();adaptiveJob=null;renderAdaptive(adaptiveReport);$('adaptiveStatus').textContent='Completed · synthetic adaptive research only.';
+ }catch(e){adaptiveJob=null;adaptiveReport=null;hide('adaptiveResults');$('adaptiveStatus').textContent=e.message}
+ adaptiveControls(false);
+}
+if(typeof TraderPrepPractice!=='undefined'&&TraderPrepPractice.adaptiveExperiment){
+ $('adaptiveTab').onclick=()=>chooseSimulator(true);$('manualPracticeTab').onclick=()=>chooseSimulator(false);
+ $('adaptiveSeed').oninput=adaptiveSeedNote;
+ $('adaptiveNewSeed').onclick=()=>{$('adaptiveSeed').value=String(crypto.getRandomValues(new Uint32Array(1))[0]>>>1);adaptiveSeedNote()};
+ adaptiveSeedNote();
+ $('adaptiveRun').onclick=()=>{
+  if(adaptiveJob||practiceJob)return;adaptiveReport=null;hide('adaptiveResults');hide('adaptiveExport');
+  try{
+   if(!$('adaptiveSeed').value.trim())throw Error('Enter a whole-number seed.');
+   adaptiveJob=TraderPrepPractice.adaptiveExperiment({product:$('adaptiveProduct').value,seed:Number($('adaptiveSeed').value),sessions:Number($('adaptiveSessions').value)});
+   adaptiveControls(true);show('adaptiveProgress');$('adaptiveProgress').value=0;adaptiveStep(++adaptiveSerial);
+  }catch(e){adaptiveJob=null;adaptiveControls(false);$('adaptiveStatus').textContent=e.message}
+ };
+ $('adaptiveStop').onclick=()=>{adaptiveSerial++;adaptiveJob=null;adaptiveReport=null;adaptiveControls(false);hide('adaptiveResults');$('adaptiveStatus').textContent='Stopped · partial results discarded. No research records changed.'};
+ $('adaptiveExport').onclick=()=>{if(adaptiveReport)downloadStudyJSON(adaptiveReport,'TraderPrep-adaptive-'+adaptiveReport.options.product+'-'+adaptiveReport.options.seeds.discovery+'.json')};
 }
 
 // Separate acquisition authorization, never sent by the simulator.

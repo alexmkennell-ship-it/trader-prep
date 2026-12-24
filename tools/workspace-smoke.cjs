@@ -142,9 +142,9 @@ const server=http.createServer((req,res)=>{
    await desk.locator('#pass').fill('mock-desk-passcode-for-browser-smoke-test-only');
    await desk.locator('#unlock').click();
    await desk.locator('#balance').waitFor({state:'visible'});
-   assert.match(await desk.locator('#deskBuild').textContent(),/UI v77\.6.*Engine v71/);
+   assert.match(await desk.locator('#deskBuild').textContent(),/UI v77\.7.*Engine v71/);
    assert.equal(await desk.locator('#deskBuild').isVisible(),false);
-   assert.equal(await page.locator('#appVersion').innerText(),'v77.6');
+   assert.equal(await page.locator('#appVersion').innerText(),'v77.7');
    assert.equal(await desk.locator('#demoBanner').isVisible(),false);
    await page.locator('[data-page="journal"]').click();
    await desk.locator('#historyModal').waitFor({state:'visible'});
@@ -449,6 +449,7 @@ const server=http.createServer((req,res)=>{
    await page.locator('[data-page="lab"]').click();await desk.locator('#futuresLabPage').waitFor({state:'visible'});assert.equal(await desk.locator('#futuresEstimate').isDisabled(),true);assert.equal(await desk.locator('#futuresResults').isVisible(),false);assert.equal(await desk.locator('#campaignRun').isVisible(),false);assert.equal(await desk.locator('#campaignCreate').isDisabled(),true);assert.equal(await desk.locator('#campaignExportAll').isDisabled(),true);
    await desk.locator('#futuresPracticeTab').click();
    await desk.locator('#practicePanel').waitFor({state:'visible'});
+   await desk.locator('#manualPracticeTab').click();
    assert.equal(await desk.locator('#practiceRun').isDisabled(),false);
    const practiceRequestCount=actions.length;
    await desk.locator('#practiceRun').click();
@@ -459,6 +460,20 @@ const server=http.createServer((req,res)=>{
    const outside=await page.frames().find(f=>f.parentFrame()).evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1?[]:Array.from(document.querySelectorAll('body *')).filter(e=>{const r=e.getBoundingClientRect();return r.width&&r.right>innerWidth+1}).map(e=>({tag:e.tagName,id:e.id,cls:String(e.className),right:Math.round(e.getBoundingClientRect().right)})).slice(0,15));
    assert.ok(await page.frames().find(f=>f.parentFrame()).evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Simulator must fit mobile viewport: '+JSON.stringify(outside));
    await page.screenshot({path:'test-screenshots/practice-'+viewport.width+'.png'});
+   await desk.locator('#adaptiveTab').click();
+   assert.equal(await desk.locator('#adaptiveRun').isDisabled(),false);
+   assert.ok(await page.frames().find(f=>f.parentFrame()).evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Adaptive mode fits viewport');
+   await desk.locator('#adaptiveRun').click();await desk.locator('#adaptiveStop').click();
+   assert.match(await desk.locator('#adaptiveStatus').innerText(),/Stopped/);
+   assert.equal(actions.length,practiceRequestCount);
+   if(viewport.width>500){
+    await desk.locator('#adaptiveRun').click();
+    await desk.locator('#adaptiveStatus').filter({hasText:'Completed · synthetic adaptive'}).waitFor({timeout:120000});
+    assert.match(await desk.locator('#adaptiveResults').innerText(),/Evidence-gated selector/);
+    assert.equal(await desk.locator('#adaptiveExport').isVisible(),true);
+    assert.equal(actions.length,practiceRequestCount);
+   }
+
    assert.ok(actions.every(a=>['status','decisions','labReplay','labForward','stockOpenStatus','stockOpenRegister','stockOpenHistory','stockOpenArchive','futuresStatus','futuresCacheConfigure','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresBatchQuote','futuresRunSkip','futuresStudyStatus','futuresStudyAuthorize','futuresStudyPause','futuresStudyResume','futuresDiscoveryStatus','futuresDirectorStatus','futuresDirectorV2Status','futuresDirectorV2Start','futuresResearchAudit','futuresResearchPlanStatus','futuresResearchPlanRegister','futuresResearchForwardStatus','futuresResearchForwardActivate','futuresResearchForwardCancel','futuresResearchForwardAudit','futuresResearchCollectionStatus','futuresResearchCollectionAuthorize','futuresResearchCollectionPause'].includes(a)));
    assert.deepEqual(errors,[]);
    await context.close();console.log('Browser smoke passed: '+viewport.width+'px');

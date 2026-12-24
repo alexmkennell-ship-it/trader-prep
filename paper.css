@@ -295,3 +295,9 @@ a,summary{color:var(--tp-accent)}
 #practicePanel .actions button,#collectionPanel .actions button{min-width:0;max-width:100%}
 #practicePanel details summary{overflow-wrap:anywhere;cursor:pointer}
 @media(max-width:500px){#practicePanel .intel-filters{grid-template-columns:repeat(2,minmax(0,1fr))}#practicePanel .intel-filters label:has(#practiceScenario){grid-column:1/-1}}
+
+/* V77.7 adaptive mode */
+#practicePanel .lab-navigation{grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:12px}
+#adaptiveProgress{width:100%;accent-color:var(--tp-accent)}
+#adaptiveResults details{padding:10px 0;border-top:1px solid var(--tp-line)}
+#adaptiveResults details details{margin-left:10px}

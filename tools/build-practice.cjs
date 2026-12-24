@@ -14,5 +14,6 @@ const parts=files.map((name,i)=>{
  if(/^\s*(import|export)\s/m.test(s))throw Error('Unexpected module syntax '+name);
  return '// '+name+'.mjs SHA256 '+crypto.createHash('sha256').update(original).digest('hex')+'\nconst m'+i+'=(()=>{\n'+s+'\nreturn {'+exports.join(',')+'};\n})();';
 });
-const core=fs.readFileSync('practice/core.js','utf8');
-fs.writeFileSync('practice/engine.js','// Generated from production replay sources; do not edit by hand.\nconst TraderPrepPractice=(()=>{\n'+parts.join('\n')+'\n'+core+'\n})();\n');
+const core=fs.readFileSync('practice/core.js','utf8').replace(/return Object.freeze\(\{revision,scenarios,grammar,createInput,experiment\}\);\s*$/,'');
+const adaptive=fs.readFileSync('practice/adaptive.js','utf8');
+fs.writeFileSync('practice/engine.js','// Generated from production replay sources; do not edit by hand.\nconst TraderPrepPractice=(()=>{\n'+parts.join('\n')+'\n'+core+'\n'+adaptive+'\nreturn Object.freeze({revision,scenarios,grammar,createInput,experiment,adaptiveExperiment,adaptiveSchedule,detectRegime,adaptiveRevision});\n})();\n');
