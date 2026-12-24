@@ -75,7 +75,8 @@ test('workspace CSS ships with HTML and cannot be mixed with an older service wo
 
 test('V73 version and futures lab controls exist; futures download is explicitly authorized',()=>{
  assert.match(html,/id="appVersion">v77/);
- assert.match(paper,/id="futuresLabPage" hidden/);
+ assert.match(paper,/id="futuresLabPage">/);
+ assert.match(paper,/id="futuresArchivePanel" hidden/);assert.match(paper,/id="futuresToolsPanel" hidden/);assert.match(paper,/id="stockLabPage" hidden/);
  assert.match(paper,/id="futuresDownload" class="primary" disabled/);
  const run=js.slice(js.indexOf('async function runFuturesReplay'),js.indexOf("$('stockLabTab').onclick"));
  assert.ok(run.indexOf('if(!confirm(')<run.indexOf("api('futuresReplay'"));

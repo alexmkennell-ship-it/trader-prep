@@ -1,6 +1,8 @@
 // Browser smoke checks. All remote requests are intercepted; no provider credentials or real trades.
 const {chromium}=require('playwright');
 const directorV2=require('./director-v2-fixture.json');
+const runningV2=structuredClone(directorV2.done);runningV2.job.status='running';
+for(const p of runningV2.job.products){p.phase=p.product==='MES'?'training':'insufficient-cache';p.round=1;p.next=p.product==='MES'?28:0;p.count=p.product==='MES'?72:0;p.selected=null;p.result=null;p.walkForward=null;p.benchmark=null;p.provisional=p.leaders;p.leaders=[];}
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.png':'image/png','.webmanifest':'application/manifest+json'};
 const root=process.cwd();
@@ -18,7 +20,7 @@ const server=http.createServer((req,res)=>{
   for(const viewport of [{width:390,height:844},{width:1280,height:900}]){
    const context=await browser.newContext({viewport,serviceWorkers:'block'});
    const page=await context.newPage(),actions=[],errors=[];
-   let directorV2Started=false,fixture='idle',acceptDialog=false,dialogs=0,quotedSpec=null,study=null,studyQuote=false,pairedStudy=null,openTrial=null,syncStage=0;const studies=new Map();let cache={enabled:false,count:0,capacity:500},singleCached=false,automation=false,studyJob=null;
+   let directorV2Started=false,directorV2Complete=false,fixture='idle',acceptDialog=false,dialogs=0,quotedSpec=null,study=null,studyQuote=false,pairedStudy=null,openTrial=null,syncStage=0;const studies=new Map();let cache={enabled:false,count:0,capacity:500},singleCached=false,automation=false,studyJob=null;
    page.on('pageerror',e=>errors.push(e.message));
    page.on('dialog',d=>{dialogs++;return acceptDialog?d.accept():d.dismiss()});
    await page.route('**/*',async route=>{
@@ -46,8 +48,8 @@ const server=http.createServer((req,res)=>{
      if(action==='stockOpenArchive'){assert.equal(request.date,'2026-12-18');body={stockOpenVersion:1,journalHistoryVersion:1,archive:{...openTrial,date:'2026-12-18',status:'complete',journal:[{...openTrial.journal[0],at:Date.parse('2026-12-18T14:35:00Z'),decisions:{vwapBounce:{code:'vwap_trend',detail:'Archived trend rejection'},none:{code:'benchmark',detail:'No trading'}}}]}};
      }
      // Real backend responses from a synthetic campaign.
-     if(action==='futuresDirectorV2Status')body=directorV2Started?directorV2.done:directorV2.preflight;
-     if(action==='futuresDirectorV2Start'){assert.deepEqual(request.markets,['MES','MNQ']);assert.deepEqual(request.maxTradeRisk,{MES:43.25,MNQ:43.25});assert.equal(request.maxCents,0);assert.equal(request.confirm,true);directorV2Started=true;body=directorV2.done;}
+     if(action==='futuresDirectorV2Status')body=directorV2Started?(directorV2Complete?directorV2.done:runningV2):directorV2.preflight;
+     if(action==='futuresDirectorV2Start'){assert.deepEqual(request.markets,['MES','MNQ']);assert.deepEqual(request.maxTradeRisk,{MES:43.25,MNQ:43.25});assert.equal(request.maxCents,0);assert.equal(request.confirm,true);directorV2Started=true;body=runningV2;}
      if(action==='futuresDirectorStatus')body={directorVersion:1,job:{id:'director-test',status:'running',ai:{maxCents:100,reservedCents:15,estimatedCost:.001,attempts:[{}]},products:[{product:'MES',round:1,phase:'training',next:2,count:88,trainingCount:88,hypotheses:12,excluded:0,journal:[{source:'OpenAI gpt-6-luna',analysis:'Explore',ids:[]}],leaders:[],baselines:[]},{product:'MNQ',round:1,phase:'insufficient-cache',next:0,count:0,trainingCount:0,hypotheses:0,excluded:0,journal:[],leaders:[],baselines:[]}]}};
      if(action==='futuresDiscoveryStatus')body={discoveryVersion:1,job:{id:'discovery-test',status:'running',candidates:146,message:'Cache only',products:[{product:'MES',count:121,next:10,status:'training',leaders:[]},{product:'MNQ',count:0,next:0,status:'insufficient-cache',leaders:[]}]}};
      if(action==='futuresStatus')body={futuresVersion:1,comparisonVersion:1,campaignVersion:1,strategyRevision:9,forwardStudyVersion:1,configured:true,cache,estimatedReserved:0,downloads:0,limits:{maxDownloadsPerDay:1000,maxEstimatedPerDay:1,maxEstimatedPerRun:.10,maxStudySessions:automation?1000:100,maxBatchSessions:30},...(automation?{studyAutomationVersion:1,maxStudyCents:10000}:{})};
@@ -112,7 +114,7 @@ const server=http.createServer((req,res)=>{
    await desk.locator('#balance').waitFor({state:'visible'});
    assert.match(await desk.locator('#deskBuild').textContent(),/UI v77\.2.*Engine v71/);
    assert.equal(await desk.locator('#deskBuild').isVisible(),false);
-   assert.equal(await page.locator('#appVersion').innerText(),'v77.2');
+   assert.equal(await page.locator('#appVersion').innerText(),'v77.2.1');
    assert.equal(await desk.locator('#demoBanner').isVisible(),false);
    await page.locator('[data-page="journal"]').click();
    await desk.locator('#historyModal').waitFor({state:'visible'});
@@ -181,7 +183,8 @@ const server=http.createServer((req,res)=>{
    await page.screenshot({path:'test-screenshots/late-'+viewport.width+'.png'});
    await refresh('idle');await desk.locator('#lateOrderInfo').waitFor({state:'hidden'});
    await page.locator('[data-page="lab"]').click();await desk.locator('#lab').waitFor({state:'visible'});
-   await desk.locator('#stockOpenModel').filter({hasText:'gpt-6-luna'}).waitFor();
+   assert.equal(await desk.locator('#directorV2Panel').isVisible(),true);assert.equal(await desk.locator('#futuresArchivePanel').isVisible(),false);assert.equal(await desk.locator('#futuresToolsPanel').isVisible(),false);assert.equal(await desk.locator('#stockLabPage').isVisible(),false);
+   await desk.locator('#stockLabTab').click();await desk.locator('#stockOpenModel').filter({hasText:'gpt-6-luna'}).waitFor();
    acceptDialog=false;await desk.locator('#stockOpenRegister').click();assert.equal(actions.includes('stockOpenRegister'),false);
    acceptDialog=true;await desk.locator('#stockOpenRegister').click();await desk.locator('#stockOpenStatus').filter({hasText:'registered'}).waitFor();
    await desk.locator('#stockOpenRanking').filter({hasText:'Strict VWAP'}).waitFor();assert.equal(await desk.locator('#stockOpenRegister').isDisabled(),true);assert.equal(await desk.locator('#stockOpenAI').isChecked(),false);
@@ -194,23 +197,30 @@ const server=http.createServer((req,res)=>{
    await desk.locator('#stockOpenJournalTitle').filter({hasText:'2026-12-18 (archived)'}).waitFor();await desk.locator('#stockOpenJournalPortfolio').selectOption('vwapBounce');await desk.locator('#stockOpenJournalRows').filter({hasText:'Archived trend rejection'}).waitFor();
    await desk.locator('#stockOpenHistoryCurrent').click();await desk.locator('#stockOpenJournalCoverage').filter({hasText:'3 recorded decision minutes'}).waitFor();
    await page.screenshot({path:'test-screenshots/stock-open-'+viewport.width+'.png'});
-   await desk.locator('#futuresLabTab').click();await desk.locator('#futuresStatusText').filter({hasText:'Worker key configured'}).waitFor();await desk.locator('#discoveryStatus').filter({hasText:'146 hypotheses'}).waitFor();assert.ok(await desk.locator('#discoveryResults').innerText().then(x=>x.includes('10 / 121')));await desk.locator('#directorStatus').filter({hasText:'running'}).waitFor();assert.match(await desk.locator('#directorBudget').innerText(),/\$1\.00 total/);assert.match(await desk.locator('#directorResults').innerText(),/2 \/ 88 training windows/);
-   await desk.locator('#directorV2Status').filter({hasText:'Ready. Check which markets will run'}).waitFor();
+   await desk.locator('#futuresArchiveTab').click();assert.equal(await desk.locator('#directorV2Panel').isVisible(),false);assert.equal(await desk.locator('#directorPanel').isVisible(),false);await desk.locator('#archive771 summary').first().click();await desk.locator('#archive77 summary').first().click();await desk.locator('#futuresStatusText').filter({hasText:'Worker key configured'}).waitFor();await desk.locator('#discoveryStatus').filter({hasText:'146 hypotheses'}).waitFor();assert.ok(await desk.locator('#discoveryResults').innerText().then(x=>x.includes('10 / 121')));await desk.locator('#directorStatus').filter({hasText:'running'}).waitFor();assert.match(await desk.locator('#directorBudget').innerText(),/\$1\.00 total/);assert.match(await desk.locator('#directorResults').innerText(),/2 \/ 88 training windows/);
+   await desk.locator('#futuresLabTab').click();await desk.locator('#directorV2Status').filter({hasText:'Ready. Check which markets will run'}).waitFor();
    assert.match(await desk.locator('#directorV2Risk').innerText(),/1 contract · planned loss per trade up to \$43\.25 MES and \$18\.50 MNQ · \$50\.00 daily loss gate · 3 trades/);
    assert.match(await desk.locator('#directorV2Results').innerText(),/MES · will run[\s\S]*MNQ · will not run[\s\S]*at \$18\.50 a trade, the tightest stop fits 0% of the time/);
    assert.equal(await desk.locator('#directorV2MnqRisk').inputValue(),'18.5');await desk.locator('#directorV2MnqRisk').selectOption('43.25');
    assert.match(await desk.locator('#directorV2Results').innerText(),/MNQ · will run/);assert.match(await desk.locator('#directorV2Risk').innerText(),/\$43\.25 MES and \$43\.25 MNQ/);
    acceptDialog=false;await desk.locator('#directorV2Start').click();assert.equal(actions.includes('futuresDirectorV2Start'),false);
-   acceptDialog=true;await desk.locator('#directorV2Start').click();await desk.locator('#directorV2Status').filter({hasText:'completed'}).waitFor();
+   acceptDialog=true;await desk.locator('#directorV2Start').click();await desk.locator('#directorV2Status').filter({hasText:'running'}).waitFor();
+   assert.equal(await desk.locator('#directorV2Setup').isVisible(),false);assert.equal(await desk.locator('#directorV2Pause').isVisible(),true);assert.equal(await desk.locator('#directorV2Resume').isVisible(),false);assert.equal(await desk.locator('#directorV2Cancel').isVisible(),false);
+   assert.equal(await desk.locator('#directorV2Results progress').count(),1);assert.match(await desk.locator('#directorV2Results').innerText(),/Current leaders · provisional/);
+   await desk.locator('.research-candidate summary').first().click();
+   await desk.locator('#directorV2Refresh').click();await desk.locator('#directorV2Refresh').filter({hasText:'Refresh'}).waitFor();await desk.locator('#directorV2Refresh').isEnabled();await desk.locator('.research-candidate details[open]').first().waitFor();
+   await page.screenshot({path:'test-screenshots/research-active-'+viewport.width+'.png'});
+   directorV2Complete=true;await desk.locator('#directorV2Refresh').click();await desk.locator('#directorV2Status').filter({hasText:'completed'}).waitFor();
    const v2Text=await desk.locator('#directorV2Results').innerText();for(const x of [/MES · historical candidate/,/MNQ · /,/same signals on shuffled days/,/Direction check on later data/,/earned without a signal/,/Walk-forward/,/Random-entry benchmark/,/Verdict on later data/,/Historical drawdown/,/Could the account sit through it\?/,/MES experiment memory/])assert.match(v2Text,x);
-   assert.equal(await desk.locator('#directorV2Start').isDisabled(),true);
+   assert.equal(await desk.locator('#directorV2Start').isDisabled(),true);assert.equal(await desk.locator('#directorV2Start').isVisible(),false);assert.equal(await desk.locator('#directorV2Setup').isVisible(),false);
    assert.ok(await page.frames().find(f=>f.parentFrame()).evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
    await desk.locator('#directorV2Results strong').filter({hasText:'Verdict on later data'}).scrollIntoViewIfNeeded();await page.screenshot({path:'test-screenshots/director-v2-'+viewport.width+'.png'});
    assert.match(await desk.locator('#futuresBudget').textContent(),/0 \/ 1000 downloads/);
    assert.equal(actions.includes('futuresQuote'),false);assert.equal(actions.includes('futuresReplay'),false);
+   await desk.locator('#futuresArchiveTab').click();await desk.locator('#futuresCachePanel summary').click();
    acceptDialog=false;await desk.locator('#futuresCacheToggle').click();assert.equal(actions.includes('futuresCacheConfigure'),false);
    acceptDialog=true;await desk.locator('#futuresCacheToggle').click();await desk.locator('#futuresCacheStatus').filter({hasText:'Retention enabled'}).waitFor();
-   await desk.locator('#futuresEstimate').click();await desk.locator('#futuresApproval').waitFor({state:'visible'});
+   await desk.locator('#futuresToolsTab').click();await desk.locator('#futuresEstimate').click();await desk.locator('#futuresApproval').waitFor({state:'visible'});
    acceptDialog=false;await desk.locator('#futuresDownload').click();assert.equal(actions.includes('futuresReplay'),false);
    acceptDialog=true;await desk.locator('#futuresDownload').click();await desk.locator('#futuresResults').waitFor({state:'visible'});
    assert.match(await desk.locator('#futuresNet').innerText(),/10\.00/);
@@ -337,10 +347,10 @@ const server=http.createServer((req,res)=>{
    assert.equal(await desk.locator('#campaignRanking button').count(),19);
    assert.equal(await desk.locator('#campaignBatchEstimate').isVisible(),true);
 
-   await desk.locator('#futuresCacheToggle').click();await desk.locator('#futuresCacheStatus').filter({hasText:'Retention disabled'}).waitFor();
+   await desk.locator('#futuresArchiveTab').click();await desk.locator('#futuresCacheToggle').click();await desk.locator('#futuresCacheStatus').filter({hasText:'Retention disabled'}).waitFor();
 
    automation=true;
-   await desk.locator('#futuresCacheCheck').click();
+   await desk.locator('#futuresCacheCheck').click();await desk.locator('#futuresToolsTab').click();
    await desk.locator('#campaignCount').selectOption('1000');
    await desk.locator('#campaignProduct').selectOption('MNQ');
    await desk.locator('#campaignCreate').click();

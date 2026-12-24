@@ -150,7 +150,7 @@ function showStockClock(){
  label.dataset.state=state;
  const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
  if(next.textContent!==detail)next.textContent=detail;
- $('deskBuild').textContent='UI v77.2 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+ $('deskBuild').textContent='UI v77.2.1 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
 }
 let monitorServerAt=0,monitorReceivedAt=0;
 const monitorNow=()=>monitorServerAt?monitorServerAt+Math.max(0,Date.now()-monitorReceivedAt):Date.now();
@@ -625,11 +625,11 @@ function saveTickSettings(reset=false){
   clearFuturesQuote();clearCampaignQuote();renderTickSettings();$('tickSettingsStatus').textContent=saved?'Saved on this browser. New studies and replays use these settings. Existing studies are unchanged.':'Applied for this session; browser storage unavailable. Existing studies are unchanged.';
  }catch(e){$('tickSettingsStatus').textContent=e.message}
 }
-let labKind='stocks',futuresSeq=0,futuresBusy=false,futuresConfigured=false,futuresQuote=null,futuresResult=null,futuresDailyLimit=null,futuresDailyBudget=null,futuresCache=null,futuresProviderReady=false;
+let labKind='futures',futuresView='research',futuresSeq=0,futuresBusy=false,futuresConfigured=false,futuresQuote=null,futuresResult=null,futuresDailyLimit=null,futuresDailyBudget=null,futuresCache=null,futuresProviderReady=false;
 const futuresFields=['futuresProduct','futuresStart','futuresEnd'];
 function futuresControls(){
  const auth=connected&&ready&&!!token;
- $('futuresSignIn').hidden=auth;
+ $('futuresSignIn').hidden=auth;$('directorV2Connect').hidden=auth;$('futuresCacheConnect').hidden=auth;
  $('futuresCacheToggle').disabled=!auth||!futuresCache||futuresBusy||batchRunning;
  $('futuresCacheCheck').disabled=!auth||futuresBusy||batchRunning;$('futuresCheck').disabled=!auth||futuresBusy;
  $('futuresEstimate').disabled=!auth||!futuresConfigured||futuresBusy;
@@ -686,12 +686,14 @@ async function futuresStatus(){
  }catch(e){if(seq===futuresSeq)$('futuresStatusText').textContent=e.message}
  finally{if(seq===futuresSeq){futuresBusy=false;futuresControls();if(campaignMode&&campaignAvailable)listCampaigns()}}
 }
-function selectLab(kind){
+function selectLab(kind,section='research'){
  if(batchRunning){batchStop=true;}
- labKind=kind;labSeq++;selection=null;
- $('stockLabTab').setAttribute('aria-pressed',kind==='stocks');$('futuresLabTab').setAttribute('aria-pressed',kind==='futures');
+ labKind=kind;if(kind==='futures')futuresView=section;labSeq++;selection=null;
+ $('stockLabTab').setAttribute('aria-pressed',kind==='stocks');
+ for(const [id,key] of [['futuresLabTab','research'],['futuresToolsTab','tests'],['futuresArchiveTab','archive']])$(id).setAttribute('aria-pressed',kind==='futures'&&section===key);
  $('stockLabPage').hidden=kind!=='stocks';$('futuresLabPage').hidden=kind!=='futures';
- loadSelectedLab();
+ $('directorV2Panel').hidden=futuresView!=='research';$('futuresToolsPanel').hidden=futuresView!=='tests';$('futuresArchivePanel').hidden=futuresView!=='archive';
+ loadSelectedLab();window.scrollTo(0,0);
 }
 let discoveryJob=null,discoveryBusy=false,discoverySeq=0;
 function discoveryControls(){
@@ -776,6 +778,10 @@ const directorV2Ready=()=>(directorV2Preflight?.markets||[]).filter(m=>m.eligibl
 const directorV2Stopped=['paused','stalled','blocked'];
 function directorV2Controls(){
  const auth=connected&&ready&&!!token,status=directorV2Job?.status;
+ $('directorV2Setup').hidden=!!status||!auth;$('directorV2Start').hidden=!!status||!auth;
+ $('directorV2Pause').hidden=status!=='running';$('directorV2Resume').hidden=!directorV2Stopped.includes(status);
+ $('directorV2CancelDetails').hidden=!['running',...directorV2Stopped].includes(status);
+ $('directorV2Connect').hidden=auth;
  $('directorV2Allowance').disabled=!auth||directorV2Busy||!!status;
  $('directorV2MnqRisk').disabled=!auth||directorV2Busy||!!status;
  $('directorV2Refresh').disabled=!auth||directorV2Busy;
@@ -784,14 +790,15 @@ function directorV2Controls(){
  $('directorV2Resume').disabled=!auth||directorV2Busy||!directorV2Stopped.includes(status);
  $('directorV2Cancel').disabled=!auth||directorV2Busy||!['running',...directorV2Stopped].includes(status);
 }
-function directorV2Details(target,title){const d=document.createElement('details'),summary=document.createElement('summary');summary.textContent=title;d.append(summary);target.append(d);return d}
+let directorV2OpenDetails=new Set();
+function directorV2Details(target,title,key=title){const d=document.createElement('details'),summary=document.createElement('summary');d.dataset.researchDetail=key;d.open=directorV2OpenDetails.has(key);summary.textContent=title;d.append(summary);target.append(d);return d}
 const directorV2Direction=d=>'Left after removing '+money(d.market)+' that trades in the same direction earned without a signal · t '+directorV2T(d.t);
 const directorV2T=x=>x==null?'—':x.toFixed(2);
 function renderDirectorV2(data){
  if(data.directorVersion!==2||!data.approvableRisk)throw Error('V77.2 research director backend not available yet.');
  directorV2Data=data;directorV2Job=data.job;directorV2Preflight=data.preflight??null;const sourceBox=$('directorV2Sources');sourceBox.replaceChildren();
  for(const x of data.researchNotes||[]){const a=document.createElement('a');a.textContent=x.title;a.href=x.url;a.target='_blank';a.rel='noopener noreferrer';const line=document.createElement('p');line.append(a,document.createTextNode(' — '+x.note));sourceBox.append(line)}
- const target=$('directorV2Results'),risk=data.tradingRisk;target.replaceChildren();
+ const target=$('directorV2Results'),risk=data.tradingRisk;directorV2OpenDetails=new Set([...target.querySelectorAll('details[open][data-research-detail]')].map(d=>d.dataset.researchDetail));target.replaceChildren();
  $('directorV2Risk').textContent='Simulated trading limits, never changed by research: '+risk.contracts+' contract · planned loss per trade up to '+Object.entries(data.job?Object.fromEntries(data.job.products.map(p=>[p.product,p.maxTradeRisk])):directorV2Risks()).map(([k,v])=>money(v)+' '+k).join(' and ')+' · '+money(risk.maxDailyLoss)+' daily loss gate · '+risk.maxTrades+' trades a day.';
  const history=target=>{for(const m of data.ledger||[])if(m.trials)item(target,m.product+' experiment memory',m.trials+' ideas tested',m.campaigns.map(c=>'V'+c.version+': '+c.trials+' on '+c.from+' to '+c.to).join(' · ')+(m.evaluations.length?' · later dates already used '+m.evaluations.length+' time(s)':' · later dates unused'))};
  if(!directorV2Job){
@@ -804,10 +811,21 @@ function renderDirectorV2(data){
  $('directorV2Budget').textContent='AI allowance '+money(a.maxCents/100)+' total · '+money(a.reservedCents/100)+' reserved · known usage estimate '+(a.estimatedCost==null?'unknown':'$'+a.estimatedCost.toFixed(4))+(a.attempts.some(x=>x.status!=='completed')?' (unconfirmed charges possible)':'')+' · '+a.attempts.length+'/6 attempts'+(a.blocked?' · AI paused; adaptive fallback active':'')+' · $0 new data charges';
  for(const p of j.products){
   const stage=p.phase.replaceAll('-',' '),next=p.next+' / '+p.count+(['training','benchmark'].includes(p.phase)?' training windows':' windows');
-  item(target,p.product+' · '+stage,'Round '+p.round+'/3 · '+next,p.hypotheses+' new hypotheses registered · '+p.trials+' ideas tested on this market so far · '+p.excluded+' excluded windows'+(p.selected?' · Frozen candidate: '+p.selected:'')+(p.rejections?.length?' · Not selected: '+p.rejections.join(', '):''));
-  const past=p.journal?.at(-1);if(past)item(target,'Latest research decision',past.source,past.analysis);
+  const progress=item(target,p.product+' · '+stage,'Round '+p.round+'/3 · '+next,p.hypotheses+' new hypotheses registered · '+p.trials+' ideas tested on this market so far · '+p.excluded+' excluded windows'+(p.selected?' · Frozen candidate: '+p.selected:'')+(p.rejections?.length?' · Not selected: '+p.rejections.join(', '):''));
+  progress.classList.add('research-market');
+  if(p.count>0&&['training','benchmark','validation','holdout','confirmation','calibrating'].includes(p.phase)){const bar=document.createElement('progress');bar.max=p.count;bar.value=Math.min(p.count,p.next);bar.setAttribute('aria-label',p.product+' '+stage+' progress');progress.append(bar)}
+  if(p.phase==='insufficient-cache')progress.append(Object.assign(document.createElement('small'),{textContent:'No eligible cached windows. This campaign will not research this market.'}));
   const autopsy=x=>{const a=x.autopsy;if(!a||!x.trades)return '';return ' · gross proxy '+money(a.grossProxy)+' · fees '+money(x.fees??0)+' · modeled slippage '+money(a.slippage)+' · avg MAE '+money(a.mae/x.trades)+' · avg MFE '+money(a.mfe/x.trades)+' · losing trades with positive excursion '+a.losersWithMFE+' · exits '+Object.entries(a.exitReasons).map(([k,v])=>k+': '+v).join(', ')};
-  for(const [label,rows] of [['Completed-round candidate',p.leaders],['Current round (provisional)',p.phase==='training'&&p.next<p.trainingCount?p.provisional:[]]])for(const [i,x] of (rows||[]).slice(0,3).entries())item(target,label+' '+(i+1)+' · '+x.id,money(x.pnl),x.trades+' trades · '+x.sessions+' sessions · t '+directorV2T(x.t)+' (luck alone could reach about '+directorV2T(p.luckT)+' after '+p.trials+' ideas) · '+(x.rejections?.join(', ')||'Training gate passed')+autopsy(x));
+  for(const [label,rows] of [['Completed-round candidate',p.leaders],['Current round (provisional)',p.phase==='training'&&p.next<p.trainingCount?p.provisional:[]]])if(rows?.length){
+   const heading=document.createElement('h3');heading.className='research-candidate-heading';heading.textContent=label==='Current round (provisional)'?'Current leaders · provisional':'Completed-round leaders';target.append(heading);
+   for(const [i,x] of rows.slice(0,3).entries()){
+    const family=x.id.split(':')[0].replace(/([a-z])([A-Z])/g,'$1 $2');
+    const card=item(target,(i+1)+'. '+family.charAt(0).toUpperCase()+family.slice(1),money(x.pnl),x.trades+' trades · '+x.sessions+' sessions · '+(x.rejections?.join(', ')||'Training gate passed — not independently validated'));
+    card.classList.add('research-candidate');card.querySelector('.row span').className=x.pnl<0?'down':'up';
+    const detail=directorV2Details(card,'Strategy details',p.product+':'+x.id);item(detail,'Configuration',x.id,'t '+directorV2T(x.t)+' (luck alone could reach about '+directorV2T(p.luckT)+' after '+p.trials+' ideas)'+autopsy(x));
+   }
+  }
+  const past=p.journal?.at(-1);if(past)item(directorV2Details(target,'Latest research decision',p.product+':decision'),'AI / rule proposal',past.source,past.analysis);
   if(p.underTraded)item(target,'Too few trades to rank',String(p.underTraded),'Listed in the journal. They cannot lead or be selected.');
   if(p.walkForward)item(target,'Walk-forward',money(p.walkForward.pnl),p.walkForward.trades+' trades · '+p.walkForward.folds.map((f,i)=>'Fold '+(i+1)+': '+(f.id?money(f.pnl):'stayed flat')).join(' · '));
   if(p.benchmark?.p!=null)item(target,'Random-entry benchmark',Math.round(p.benchmark.p*1000)/10+'%','Share of '+p.benchmark.paths+' random-entry versions that matched it in training. Each uses the same signals on shuffled days · they averaged '+money(p.benchmark.mean)+' on '+Math.round(p.benchmark.trades)+' trades');
@@ -820,9 +838,9 @@ function renderDirectorV2(data){
    item(target,'Could the account sit through it?',d.capital.fits?'Yes':'No','Plan for a '+money(d.capital.stressDrawdown)+' drawdown over a stretch this long · comfort limit '+money(d.capital.limit)+'. This does not change the trading limits.');
   }
   if(p.volatility?.averageAtrTicks)item(directorV2Details(target,p.product+' volatility fit'),'Average one-minute range',p.volatility.averageAtrTicks+' ticks',Object.entries(p.volatility.usableStopShare).sort((a,b)=>a[0]-b[0]).map(([k,v])=>k+'× stop fits the risk cap '+Math.round(v*100)+'% of the time').join(' · '));
-  if(p.memory){const d=directorV2Details(target,'V77.1 training memory ('+p.memory.tested.length+' hypotheses)');for(const x of p.memory.leaders)item(d,x.id,money(x.net),x.trades+' trades · prior training only');}
-  if(p.baselines?.length){const d=directorV2Details(target,'V77.1 reference settings ('+p.baselines.length+')');for(const b of p.baselines)item(d,b.id,money(b.net),b.trades+' trades · for comparison only, never selected')}
-  if(p.journal?.length){const d=directorV2Details(target,'Experiment journal ('+p.journal.length+' rounds)');for(const r of p.journal){item(d,'Round '+r.round,r.source,r.analysis);for(const x of r.summary||[])item(d,x.id,money(x.pnl),x.trades+' trades · '+(x.rejections.join(', ')||'Training gate passed')+autopsy(x))}}
+  if(p.memory){const d=directorV2Details(target,'V77.1 training memory ('+p.memory.tested.length+' hypotheses)',p.product+':prior');for(const x of p.memory.leaders)item(d,x.id,money(x.net),x.trades+' trades · prior training only');}
+  if(p.baselines?.length){const d=directorV2Details(target,'V77.1 reference settings ('+p.baselines.length+')',p.product+':reference');for(const b of p.baselines)item(d,b.id,money(b.net),b.trades+' trades · for comparison only, never selected')}
+  if(p.journal?.length){const d=directorV2Details(target,'Experiment journal ('+p.journal.length+' rounds)',p.product+':journal');for(const r of p.journal){item(d,'Round '+r.round,r.source,r.analysis);for(const x of r.summary||[])item(d,x.id,money(x.pnl),x.trades+' trades · '+(x.rejections.join(', ')||'Training gate passed')+autopsy(x))}}
  }
  history(target);
 }
@@ -914,9 +932,11 @@ async function runFuturesReplay(){
  catch(e){if(seq===futuresSeq)$('futuresMessage').textContent=e.message+' Check Databento usage before requesting another download.'}
  finally{if(seq===futuresSeq){futuresBusy=false;futuresControls()}}
 }
-$('stockLabTab').onclick=()=>selectLab('stocks');$('futuresLabTab').onclick=()=>selectLab('futures');
+$('stockLabTab').onclick=()=>selectLab('stocks');$('futuresLabTab').onclick=()=>selectLab('futures','research');
+$('futuresToolsTab').onclick=()=>selectLab('futures','tests');$('futuresArchiveTab').onclick=()=>selectLab('futures','archive');
 $('futuresCheck').onclick=futuresStatus;$('futuresEstimate').onclick=getFuturesEstimate;$('futuresDownload').onclick=runFuturesReplay;
 $('futuresSignIn').onclick=()=>{if(!connected&&!change(true))return;returnToLab=true;returnToJournal=false;navigate('autopilot')};
+$('directorV2Connect').onclick=$('futuresSignIn').onclick;$('futuresCacheConnect').onclick=$('futuresSignIn').onclick;
 for(const id of futuresFields)$(id).oninput=()=>{updateFuturesTimes();clearFuturesQuote();hide('futuresResults');$('futuresMessage').textContent='Request an estimate for the new selection.'};
 const defaultDate=new Date(Date.now()-3*86400000);
 while([0,6].includes(defaultDate.getUTCDay()))defaultDate.setUTCDate(defaultDate.getUTCDate()-1);
@@ -1294,7 +1314,7 @@ function showStudyProgress(id,d){
 async function refreshStudyProgress(){
  const r=campaignRun,auth=token;
  if(!r||isForwardOpen(r)||!connected||!ready||!auth||!studyAutomationAvailable)return;
- if(document.hidden||window.frameElement?.hidden||currentPage!=='lab'||labKind!=='futures'||!campaignMode||studyBusy||futuresBusy||batchRunning){scheduleStudyPoll();return}
+ if(document.hidden||window.frameElement?.hidden||currentPage!=='lab'||labKind!=='futures'||futuresView!=='tests'||!campaignMode||studyBusy||futuresBusy||batchRunning){scheduleStudyPoll();return}
  try{
   const d=await api('futuresStudyStatus',{runId:r.id});
   if(campaignRun?.id!==r.id||token!==auth||studyBusy)return;
@@ -1351,7 +1371,7 @@ async function runBatch(){
  let message='Batch paused. Request a new estimate for remaining sessions.';
  try{
   for(let index=0;index<q.items.length;index++){
-   if(batchStop||seq!==futuresSeq||!connected||!ready||!token||document.hidden||window.frameElement?.hidden||currentPage!=='lab'||labKind!=='futures'||!campaignMode||campaignRun?.id!==r.id||Date.now()>=q.expires)break;
+   if(batchStop||seq!==futuresSeq||!connected||!ready||!token||document.hidden||window.frameElement?.hidden||currentPage!=='lab'||labKind!=='futures'||futuresView!=='tests'||!campaignMode||campaignRun?.id!==r.id||Date.now()>=q.expires)break;
    $('campaignMessage').textContent=(q.items[index].cached?'Replaying cached session ':'Downloading approved session ')+(index+1)+' of '+q.items.length+' · '+q.items[index].campaign.date;
    const d=await api('futuresBatchStep',{strategyRevision:9,runId:r.id,id:q.id,index,confirm:true});
    if(seq!==futuresSeq)return;
