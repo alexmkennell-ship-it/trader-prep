@@ -9,7 +9,7 @@ import {addResult} from './futures-discovery.mjs';
 import {normalizeHypothesis,hypothesisId,tradingRisk,atr} from './director-v2-rules.mjs';
 import {ledgerIndex,registerEvaluation,evaluationUsed} from './research-ledger.mjs';
 
-export const forwardActions=['futuresResearchForwardStatus','futuresResearchForwardActivate','futuresResearchForwardCancel'];
+export const forwardActions=['futuresResearchForwardStatus','futuresResearchForwardActivate','futuresResearchForwardCancel','futuresResearchForwardAudit'];
 const source='futuresDirector:v2',prefix='futuresResearchPlan:v1:',runPrefix='futuresResearchForward:v1:',DAY=86400000;
 const requireThat=(ok,msg)=>{if(!ok)throw Error(msg)};
 const format=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',hour:'2-digit',hourCycle:'h23'});
@@ -28,8 +28,8 @@ const rowKey=(key,i)=>key+':day:'+i;
 const benchKey=(key,k)=>key+':benchmark:'+k;
 const terminal=new Set(['completed','blocked','cancelled']);
 const empty=()=>({sessions:0,trades:0,wins:0,gains:0,losses:0,pnl:0,squares:0,fees:0,peak:0,drawdown:0,maxDailyDrawdown:0,overshoots:0,longs:0,shorts:0,riskRejected:0});
-const summary=r=>Object.fromEntries(['pnl','trades','wins','gains','losses','fees','drawdown','overshoot','longs','shorts','riskRejected'].map(k=>[k,r[k]]));
-const simple=r=>({pnl:r.netPnl,trades:r.trades.length,overshoot:r.netPnl < -tradingRisk.maxDailyLoss||r.minEquity<tradingRisk.capital-tradingRisk.maxDailyLoss});
+const summary=r=>({...Object.fromEntries(['pnl','trades','wins','gains','losses','fees','drawdown','overshoot','longs','shorts','riskRejected'].map(k=>[k,r[k]])),tradeAudit:r.tradeAudit});
+const simple=r=>({pnl:r.netPnl,trades:r.trades.length,overshoot:r.netPnl < -tradingRisk.maxDailyLoss||r.minEquity<tradingRisk.capital-tradingRisk.maxDailyLoss,tradeAudit:r.trades.map(t=>({side:t.side,entryTime:t.entryTime,exitBar:t.exitBar,entryPrice:t.entryPrice,exitPrice:t.exitPrice,stopTicks:t.stopTicks,targetTicks:t.targetTicks,pnl:t.pnl,fees:t.fees,reason:t.reason,mae:t.maxAdverseDollars,mfe:t.maxFavorableDollars}))});
 const compact=m=>{const x=describe(m);return {sessions:x.sessions,trades:x.trades,pnl:x.pnl,winRate:x.winRate,profitFactor:x.profitFactor,t:x.t,drawdown:x.drawdown,overshoots:x.overshoots,riskRejected:x.riskRejected}};
 const publicJob=(j,p,now)=>j?{status:j.status,activatedAt:j.activatedAt,deadline:j.deadline,complete:j.complete.length,completeDates:j.complete.map(i=>p.dates[i]),awaitingCache:j.status==='collecting'?p.dates.filter((d,i)=>!j.complete.includes(i)&&now>=Date.parse(openingSpec(p.product,d).end)+DAY):[],missing:j.missing??[],benchmarkDone:j.bi??0,benchmarkTotal:j.complete.length*j.count,protocol:j.protocol,reason:j.reason??null,results:j.status==='completed'?j.results:null}:null;
 function validatePlan(p,product,id){
@@ -46,6 +46,18 @@ export async function forwardCommand(storage,body,now=Date.now()){
  const p=await storage.get(planKey(id,product)),key=jobKey(id,product),j=await storage.get(key);
  if(!p){requireThat(body.action===forwardActions[0],'Register a fixed plan first.');return {researchForwardVersion:1,eligible:false,run:null}}
  validatePlan(p,product,id);
+ if(body.action===forwardActions[3]){
+  requireThat(j?.status==='completed','Forward trade journal is available only after the full evaluation completes.');
+  requireThat(j.planHash===await fingerprint(p)&&Number.isInteger(body.offset)&&body.offset>=0&&body.offset<=60&&body.offset%10===0,'Invalid audit page or frozen plan.');
+  const rows=[];for(let i=body.offset;i<Math.min(60,body.offset+10);i++){
+   if(!j.complete.includes(i))continue;const r=await storage.get(rowKey(key,i));requireThat(r?.index===i&&r.date===p.dates[i]&&r.candidates?.length===p.hypotheses.length,'Missing saved forward journal.');
+   const candidates=r.candidates.map((c,k)=>{const scenarios=[{label:'base',...c.base},{label:'stress',...c.stress},...c.diagnostics.map((d,n)=>({label:protocol.diagnostics[n],...d}))];
+    for(const d of scenarios)requireThat(Array.isArray(d.tradeAudit)&&d.tradeAudit.length===d.trades&&Math.abs(d.tradeAudit.reduce((n,t)=>n+t.pnl,0)-d.pnl)<1e-6,'Forward trade journal does not reconcile.');
+    return {id:p.hypotheses[k].id,scenarios:scenarios.map(({label,pnl,trades,tradeAudit})=>({label,pnl,trades,tradeAudit}))};});
+   rows.push({index:i,date:r.date,candidates});
+  }
+  return {researchForwardAuditVersion:1,id,product,offset:body.offset,nextOffset:body.offset+10<60?body.offset+10:null,rows};
+ }
  const before=now<Date.parse(openingSpec(product,p.dates[0]).start);
  if(body.action===forwardActions[0])return {researchForwardVersion:1,eligible:!j&&before,run:publicJob(j,p,now),reason:!j&&!before?'Registration passed its first session before activation; it cannot be retroactively tested.':null};
  if(body.action===forwardActions[2]){requireThat(body.confirm===true&&body.researchForwardVersion===1&&j&&!terminal.has(j.status),'Explicitly confirm cancellation of an active test.');j.status='cancelled';j.reason='Cancelled by operator; dates and collected evidence remain reserved.';await storage.put(key,j);return {researchForwardVersion:1,eligible:false,run:publicJob(j,p,now)}}

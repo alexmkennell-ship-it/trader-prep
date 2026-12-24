@@ -43,10 +43,12 @@ test('time lock, complete-window requirement, no early P&L, missed dates never r
  await forwardTick(s,age-1);assert.equal((await forwardCommand(s,status,age-1)).run.complete,0);
  await forwardTick(s,age);const r=(await forwardCommand(s,status,age)).run;assert.equal(r.complete,1);assert.equal(r.results,null);assert.deepEqual(r.completeDates,[plan.dates[0]]);
  await forwardTick(s,age);assert.equal((await forwardCommand(s,status,age)).run.complete,1);
+ await assert.rejects(forwardCommand(s,{...status,action:forwardActions[3],offset:0},age),/only after/);
  const end=Date.parse(start.run.deadline);await forwardTick(s,end);
  assert.equal((await forwardCommand(s,status,end)).run.status,'benchmarking');
  await forwardTick(s,end);assert.equal((await forwardCommand(s,status,end)).run.benchmarkDone,1);
  await forwardTick(s,end);const done=(await forwardCommand(s,status,end)).run;assert.equal(done.status,'completed');assert.equal(done.missing.length,59);assert.equal(done.results[0].outcome,'inconclusive');assert.equal(done.results[0].base.sessions,1);
+ const audit=await forwardCommand(s,{...status,action:forwardActions[3],offset:0},end);assert.equal(audit.rows.length,1);assert.equal(audit.rows[0].candidates[0].scenarios.length,10);assert.equal(audit.rows[0].candidates[0].scenarios[0].pnl,done.results[0].base.pnl);
  await hit(s,plan,2);const before=structuredClone(s.map);await forwardTick(s,end+86400000);assert.deepEqual(s.map,before);
 }));
 test('cancel preserves evidence and plan and is terminal; stale plan or corrupt cache fails closed',()=>noNetwork(async()=>{
@@ -103,5 +105,5 @@ test('forward actions reject unauthenticated access and use the isolated futures
   const req=auth=>new Request('https://test/desk',{method:'POST',headers:{origin,authorization:'Bearer '+auth},body:JSON.stringify({...status,action})});
   assert.equal((await route(req(token.replace('test','fake')),env)).status,401);
   assert.equal((await route(req(token),env)).status,200);
- }assert.equal(called,3);
+ }assert.equal(called,4);
 });

@@ -157,7 +157,7 @@ export async function futuresLab(obj,body,alarm=false){
  const storage=obj.ctx.storage;
  if(studyActions.includes(body.action)&&!studyId(body.runId))return {error:'Invalid saved run.'};
  if(body.action==='futuresStudyStatus')return studyStatus(storage,body.runId);
- if(body.action===forwardActions[0]){try{return await forwardCommand(storage,body)}catch(e){return {error:e.message}}}
+ if([forwardActions[0],forwardActions[3]].includes(body.action)){try{return await forwardCommand(storage,body)}catch(e){return {error:e.message}}}
  if(body.action===researchPlanActions[0]){try{return await researchPlan(storage,body)}catch(e){return {error:e.message}}}
  if(body.action===researchAuditAction){try{return await researchAudit(storage,body)}catch(e){return {error:e.message}}}
  if(body.action==='futuresDirectorV2Status')return directorV2Command(storage,body);
@@ -174,7 +174,7 @@ export async function futuresLab(obj,body,alarm=false){
  obj.futuresBusy=true;
  let job=null;
  try{
-  if(forwardActions.slice(1).includes(body.action)){try{return await forwardCommand(storage,body)}catch(e){throw new LabError(e.message)}}
+  if([forwardActions[1],forwardActions[2]].includes(body.action)){try{return await forwardCommand(storage,body)}catch(e){throw new LabError(e.message)}}
   if(body.action===researchPlanActions[1]){try{return await researchPlan(storage,body)}catch(e){throw new LabError(e.message)}}
   if(discoveryActions.includes(body.action)){try{if(body.action==='futuresDiscoveryStart')need(!await directorBlocksPurge(storage)&&!await directorV2BlocksPurge(storage),'The research director is already using the frozen cache.');return await discoveryCommand(storage,body)}catch(e){throw new LabError(e.message)}}
   if(directorV2Actions.includes(body.action)){try{return await directorV2Command(storage,body)}catch(e){throw new LabError(e.message)}}
