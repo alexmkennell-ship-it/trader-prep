@@ -47,7 +47,7 @@ export default {
   }
   ctx.waitUntil((async()=>{const r=await env.AUTOPILOT.getByName("singleton").fetch("https://internal/tick",{method:"POST"});if(!r.ok)throw Error("Autopilot tick failed; see private Worker logs")})())},
  async fetch(req,env){
-  if(req.method==='GET'&&new URL(req.url).pathname==='/health')return json({version:'77.2',studyAutomationVersion:1,discoveryVersion:1,directorVersion:1,directorV2Version:2});
+  if(req.method==='GET'&&new URL(req.url).pathname==='/health')return json({version:'77.5',studyAutomationVersion:1,discoveryVersion:1,directorVersion:1,directorV2Version:2,researchForwardVersion:1});
   return route(req,env);
  }
 };
