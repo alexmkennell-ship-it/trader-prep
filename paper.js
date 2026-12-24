@@ -150,7 +150,7 @@ function showStockClock(){
  label.dataset.state=state;
  const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
  if(next.textContent!==detail)next.textContent=detail;
- $('deskBuild').textContent='UI v77.4 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+ $('deskBuild').textContent='UI v77.5 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
 }
 let monitorServerAt=0,monitorReceivedAt=0;
 const monitorNow=()=>monitorServerAt?monitorServerAt+Math.max(0,Date.now()-monitorReceivedAt):Date.now();
@@ -1042,8 +1042,10 @@ function setupIntelScenario(){
 $('researchIntelStage').onchange=()=>{setupIntelScenario();renderResearchIntelligence()};
 $('researchIntelScenario').onchange=$('researchIntelExtra').onchange=renderResearchIntelligence;
 let freshPlan=null,freshPlanBusy=false,freshPlanEligible=false,freshPlanContext=null;
+let freshForward=null,freshForwardBusy=false,freshForwardEligible=false;
 function resetFreshPlan(){
  freshPlan=null;freshPlanBusy=false;freshPlanEligible=false;freshPlanContext=null;
+ freshForward=null;freshForwardBusy=false;freshForwardEligible=false;hide('freshForwardPanel');$('freshForwardDetails').replaceChildren();$('freshForwardStatus').textContent='';forwardControls();
  $('freshPlanStatus').textContent='Load saved results to check plan registration.';$('freshPlanOptions').replaceChildren();$('freshPlanDetails').replaceChildren();$('freshPlanRegister').disabled=true;$('freshPlanRegister').hidden=false;$('freshPlanChooser').hidden=true;$('freshPlanChooser').open=false;
 }
 function freshPlanControls(){
@@ -1058,8 +1060,8 @@ function renderFreshPlan(response,product){
  $('freshPlanRegister').hidden=!!freshPlan;$('freshPlanChooser').hidden=!!freshPlan||!freshPlanEligible;
  if(freshPlan){
   if(freshPlan.product!==product||freshPlan.sourceCampaign!==researchAuditCatalog.campaign.id||!Array.isArray(freshPlan.dates)||freshPlan.dates.length!==60||!Array.isArray(freshPlan.hypotheses))throw Error('Registered plan does not match the loaded campaign.');
-  $('freshPlanStatus').textContent='Plan registered and locked · not running. No dates have been evaluated.';
-  item(details,'Prospective dates',freshPlan.dates[0]+' to '+freshPlan.dates.at(-1),'60 planned weekdays · holidays or missing sessions must be reported, not replaced. Registered '+new Date(freshPlan.registeredAt).toLocaleString());
+  $('freshPlanStatus').textContent='Plan registered and locked · not running. Activate the separate forward evaluator below before the first session.';
+  item(details,'Prospective dates',freshPlan.dates[0]+' to '+freshPlan.dates.at(-1),(freshPlan.calendar?'60 planned regular-session dates · published holidays excluded before registration: '+(freshPlan.calendar.excludedHolidays.join(', ')||'none')+'. Missing sessions are not replaced. Registered ':'60 planned weekdays · holidays or missing sessions must be reported, not replaced. Registered ')+new Date(freshPlan.registeredAt).toLocaleString());
   item(details,'Frozen simulated risk',money(freshPlan.risk.maxTradeRisk)+' / trade',freshPlan.risk.contracts+' contract · '+money(freshPlan.risk.maxDailyLoss)+' daily loss gate · '+freshPlan.risk.maxTrades+' trades/day · $0 new data and AI');
   for(const h of freshPlan.hypotheses)item(details,auditName(h.id),h.id,'Source training round '+h.sourceRound+' · not a validated strategy.');
   return;
@@ -1074,18 +1076,88 @@ function renderFreshPlan(response,product){
 async function loadFreshPlan(seq,product){
  resetFreshPlan();const id=researchAuditCatalog?.campaign?.id;if(!id||seq!==researchAuditSeq)return;
  freshPlanContext={seq,product,id};freshPlanBusy=true;freshPlanControls();
- try{const result=await api('futuresResearchPlanStatus',{id,product});if(seq===researchAuditSeq)renderFreshPlan(result,product)}
+ try{const result=await api('futuresResearchPlanStatus',{id,product});if(seq===researchAuditSeq){renderFreshPlan(result,product);if(freshPlan)await loadForwardTest(freshPlanContext)}}
  catch(e){if(seq===researchAuditSeq)$('freshPlanStatus').textContent=e.message}
  finally{if(seq===researchAuditSeq){freshPlanBusy=false;freshPlanControls()}}
 }
 $('freshPlanRegister').onclick=async()=>{
  const ctx=freshPlanContext;if(!ctx||ctx.seq!==researchAuditSeq||freshPlanBusy||freshPlan||!freshPlanEligible||!connected||!ready||!token)return;
  const ids=[...$('freshPlanOptions').querySelectorAll('input:checked')].map(x=>x.value);if(ids.length<1||ids.length>3)return;
- if(!confirm('Permanently register these '+ids.length+' '+ctx.product+' configurations for 60 future weekdays? Default simulated risk applies. No execution, paid data or AI will occur. The plan cannot be edited or reset.'))return;
+ if(!confirm('Permanently register these '+ids.length+' '+ctx.product+' configurations for 60 future regular-session dates (published holiday dates excluded)? Default simulated risk applies. Registration alone does not execute a test. No paid data or AI. The plan cannot be edited or reset; activate before the first session.'))return;
  freshPlanBusy=true;freshPlanControls();
- try{const result=await api('futuresResearchPlanRegister',{id:ctx.id,product:ctx.product,ids,confirm:true,researchPlanVersion:1});if(ctx.seq===researchAuditSeq)renderFreshPlan(result,ctx.product)}
+ try{const result=await api('futuresResearchPlanRegister',{id:ctx.id,product:ctx.product,ids,confirm:true,researchPlanVersion:2});if(ctx.seq===researchAuditSeq){renderFreshPlan(result,ctx.product);if(freshPlan)await loadForwardTest(ctx)}}
  catch(e){if(ctx.seq===researchAuditSeq){$('freshPlanStatus').textContent=e.message+' · Refresh saved research to verify registration before retrying.';freshPlanEligible=false}}
  finally{if(ctx.seq===researchAuditSeq){freshPlanBusy=false;freshPlanControls()}}
+};
+// V77.5: only the backend can activate a frozen test. No interim performance.
+function forwardControls(){
+ const auth=connected&&ready&&!!token,active=['collecting','benchmarking'].includes(freshForward?.status);
+ $('freshForwardRefresh').disabled=!auth||freshForwardBusy||!freshPlan;
+ $('freshForwardActivate').hidden=!freshForwardEligible||!!freshForward;
+ $('freshForwardActivate').disabled=!auth||freshForwardBusy||!freshForwardEligible||!!freshForward;
+ $('freshForwardCancel').hidden=!active;$('freshForwardCancel').disabled=!auth||freshForwardBusy||!active;
+ $('freshForwardExport').hidden=freshForward?.status!=='completed';$('freshForwardExport').disabled=!auth||freshForwardBusy||freshForward?.status!=='completed';
+}
+function renderForwardTest(data,ctx){
+ if(data.researchForwardVersion!==1)throw Error('Forward evaluator is not available yet.');
+ const j=data.run;freshForward=j;freshForwardEligible=data.eligible===true;
+ const out=$('freshForwardDetails');out.replaceChildren();
+ $('freshForwardStatus').textContent=j?({collecting:'Active · collecting completed cached sessions',benchmarking:'Active · independent benchmark evaluation',completed:'Completed · prospective research only',cancelled:'Cancelled · dates remain reserved',blocked:'Blocked · no validated result'}[j.status]??'Unknown state'):(data.reason||'Not active. Activate before the first scheduled session. $0 new data and AI.');
+ if(!j)return;
+ $('freshPlanStatus').textContent='Plan registered and locked · '+j.status+'.';
+ item(out,'Complete cached sessions',j.complete+' / 60','At least 40 total and 20 in each fixed half for adequate coverage; any unverified missing date prevents a positive verdict. Cache-only; no broker orders.');
+ item(out,'Fixed data cutoff',new Date(j.deadline).toLocaleString(),'Only sessions at least 24 hours old are eligible. Missing dates are never replaced.');
+ if(j.awaitingCache?.length){const d=document.createElement('details'),label=document.createElement('summary');label.textContent=j.awaitingCache.length+' elapsed dates need complete cached data';d.append(label);item(d,'Awaiting cache',j.awaitingCache.join(', '),'Use separately authorized historical data and cache retention if desired. No automatic download. Do not retune on these dates.');out.append(d)}
+ if(j.missing?.length)item(out,'Missing or closed dates',String(j.missing.length),j.missing.join(', '));
+ if(j.status==='benchmarking')item(out,'Benchmark progress',j.benchmarkDone+' / '+j.benchmarkTotal,'Performance remains hidden until all candidates finish.');
+ if(j.status==='collecting')item(out,'Results withheld','Until completion','No interim performance or strategy changes. Refresh checks progress only.');
+ if(j.reason)item(out,'Status detail',j.reason,'The frozen configuration and dates remain recorded.');
+ if(j.status!=='completed')return;
+ if(!Array.isArray(j.results)||j.results.length!==freshPlan.hypotheses.length||!freshPlan.hypotheses.every(h=>j.results.some(r=>r.id===h.id)))throw Error('Forward results do not reconcile with the registered plan.');
+ for(const r of j.results){
+  const d=document.createElement('details'),label=document.createElement('summary');label.textContent=auditName(r.id)+' · '+r.outcome;d.append(label);out.append(d);
+  item(d,'Base net / stressed net',money(r.base.pnl)+' / '+money(r.stress.pnl),r.base.trades+' base trades · '+r.base.sessions+' complete dates · session t '+(r.base.t==null?'unavailable':r.base.t.toFixed(2)));
+  item(d,'Fixed halves · base / stressed',r.halves.map((x,i)=>money(x.pnl)+' / '+money(r.stressHalves[i].pnl)).join(' | '),'Both halves must be positive at both costs.');
+  if(r.benchmark)item(d,'Random-entry p-value',r.benchmark.p.toFixed(4),'Required ≤ '+r.benchmark.threshold.toFixed(4)+' · direction t '+(r.benchmark.direction?.t==null?'unavailable':r.benchmark.direction.t.toFixed(2)));
+  if(r.drawdown)item(d,'Drawdown stress',money(r.drawdown.capital.stressDrawdown),'Capital stress fit: '+(r.drawdown.capital.fits?'yes':'no'));
+  item(d,'Evidence verdict',r.outcome,r.reasons.length?r.reasons.join(' · '):'Prospective evidence only; not authorization to trade.');
+  const diagnostic=document.createElement('details'),title=document.createElement('summary');title.textContent='Exploratory entry and exit controls · not eligible to lead';diagnostic.append(title);d.append(diagnostic);
+  for(const q of r.diagnostics)item(diagnostic,q.label,money(q.pnl),q.trades+' trades · '+q.overshoots+' daily risk overshoots · independent session replay');
+  item(diagnostic,'Interpretation','Not validation','Filters may duplicate the original configuration; different trade counts and overlapping dates are not independent. No control can become a candidate from this test.');
+ }
+}
+async function loadForwardTest(ctx,action='futuresResearchForwardStatus'){
+ if(!ctx||ctx!==freshPlanContext||ctx.seq!==researchAuditSeq||!freshPlan||freshForwardBusy||!connected||!ready||!token)return;
+ freshForwardBusy=true;show('freshForwardPanel');forwardControls();
+ try{
+  const result=await api(action,{id:ctx.id,product:ctx.product,...(action==='futuresResearchForwardStatus'?{}:{confirm:true,researchForwardVersion:1})});
+  if(ctx===freshPlanContext&&ctx.seq===researchAuditSeq)renderForwardTest(result,ctx);
+ }catch(e){if(ctx===freshPlanContext&&ctx.seq===researchAuditSeq){$('freshForwardStatus').textContent=e.message+' · Refresh to verify before retrying.';freshForwardEligible=false}}
+ finally{if(ctx===freshPlanContext&&ctx.seq===researchAuditSeq){freshForwardBusy=false;forwardControls()}}
+}
+$('freshForwardRefresh').onclick=()=>loadForwardTest(freshPlanContext);
+$('freshForwardActivate').onclick=()=>{if(!freshForwardEligible||freshForwardBusy||!freshPlan||!confirm('Activate the immutable 60-date prospective evaluator? It will automatically replay only complete, retained historical windows at least 24 hours old. No new data purchases, orders, or AI calls. Results are hidden until completion; missing dates are not replaced.'))return;loadForwardTest(freshPlanContext,'futuresResearchForwardActivate')};
+$('freshForwardCancel').onclick=()=>{if(freshForwardBusy||!['collecting','benchmarking'].includes(freshForward?.status)||!confirm('Cancel permanently? Dates stay reserved, evidence is retained, and this plan cannot be restarted.'))return;loadForwardTest(freshPlanContext,'futuresResearchForwardCancel')};
+$('freshForwardExport').onclick=async()=>{
+ const ctx=freshPlanContext,run=freshForward;if(!ctx||ctx.seq!==researchAuditSeq||run?.status!=='completed'||freshForwardBusy||!connected||!ready||!token)return;
+ freshForwardBusy=true;forwardControls();
+ try{
+  const rows=[];
+  for(let offset=0;offset<60;offset+=10){
+   const page=await api('futuresResearchForwardAudit',{id:ctx.id,product:ctx.product,offset});
+   if(ctx!==freshPlanContext||ctx.seq!==researchAuditSeq||!connected||!token)return;
+   if(page.researchForwardAuditVersion!==1||page.id!==ctx.id||page.product!==ctx.product||page.offset!==offset||page.nextOffset!==(offset+10<60?offset+10:null)||!Array.isArray(page.rows)||page.rows.some(r=>r.date!==freshPlan.dates[r.index]||r.index<offset||r.index>=offset+10||r.candidates.length!==freshPlan.hypotheses.length))throw Error('Invalid audit page.');
+   rows.push(...page.rows);
+  }
+  if(new Set(rows.map(r=>r.date)).size!==run.complete||rows.length!==run.complete||!run.completeDates.every(d=>rows.some(r=>r.date===d)))throw Error('Forward date coverage did not reconcile.');
+  for(const result of run.results)for(const scenario of ['base','stress']){
+   const records=rows.map(r=>r.candidates.find(c=>c.id===result.id)?.scenarios.find(s=>s.label===scenario));
+   if(records.some(r=>!r||!Array.isArray(r.tradeAudit)||r.trades!==r.tradeAudit.length||Math.abs(r.pnl-r.tradeAudit.reduce((n,t)=>n+t.pnl,0))>1e-6)||records.reduce((n,r)=>n+r.trades,0)!==result[scenario].trades||Math.abs(records.reduce((n,r)=>n+r.pnl,0)-result[scenario].pnl)>1e-6)throw Error('Forward trade totals did not reconcile.');
+  }
+  downloadStudyJSON({researchForwardAuditVersion:1,plan:freshPlan,run,rows},'TraderPrep-V77.5-'+ctx.product+'-forward-journal.json');
+  $('freshForwardStatus').textContent='Completed · reconciled trade journal exported.';
+ }catch(e){if(ctx===freshPlanContext&&ctx.seq===researchAuditSeq)$('freshForwardStatus').textContent=e.message+' · No export created.'}
+ finally{if(ctx===freshPlanContext&&ctx.seq===researchAuditSeq){freshForwardBusy=false;forwardControls()}}
 };
 function utcField(id){const v=$(id).value;if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v))throw Error('Enter both UTC times.');return v+':00.000Z'}
 const futureClock=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});

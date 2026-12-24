@@ -10,7 +10,7 @@
 <script defer src="paper.js"></script>
 </head>
 <body>
-<header class="standalone-header"><a href="./index.html">‹ Markets</a><strong>TraderPrep <small class="app-version">v77.4</small></strong><span id="standaloneMode">PAPER ONLY</span></header>
+<header class="standalone-header"><a href="./index.html">‹ Markets</a><strong>TraderPrep <small class="app-version">v77.5</small></strong><span id="standaloneMode">PAPER ONLY</span></header>
 <main>
 <div class="row page-heading"><div><small class="eyebrow">TRADING WORKSPACE</small><h1 id="pageTitle">Autopilot</h1></div><button id="refresh" hidden>↻ Refresh</button></div>
 <div class="row" id="standaloneLinks"><button id="historyOpen">Journal</button><button id="labOpen">Strategy Lab</button><button id="settingsOpen">Settings</button><button id="backAutopilot">Autopilot</button></div>
@@ -105,7 +105,7 @@
 <p class="futures-note">Training, validation and holdout remain separate. Extra costs are arithmetic on recorded trades, not a fresh execution replay.</p>
 <div class="intel-filters"><label>Stage<select id="researchIntelStage"></select></label><label>Recorded cost scenario<select id="researchIntelScenario"></select></label><label>Extra cost / trade<select id="researchIntelExtra"><option value="0">$0</option><option value="1">$1</option><option value="2">$2</option><option value="4.5">$4.50</option><option value="9">$9</option></select></label></div>
 <div id="researchIntelOutput"></div>
-<section id="freshPlanPanel" class="intel-part"><h3>Fresh-data validation plan</h3><p class="futures-note">Freeze up to three previously researched configurations for prospective replication. Dates and risk limits lock on registration. This registers a plan only — no execution, purchases or AI calls.</p><p id="freshPlanStatus" role="status"></p><details id="freshPlanChooser" hidden><summary>Choose configurations for future replication</summary><div id="freshPlanOptions"></div><button id="freshPlanRegister" disabled>Register fixed plan</button></details><div id="freshPlanDetails"></div></section>
+<section id="freshPlanPanel" class="intel-part"><h3>Fresh-data validation plan</h3><p class="futures-note">Freeze up to three previously researched configurations for prospective replication. Dates and risk limits lock on registration. Register a plan, then explicitly activate the automatic cache-only evaluator before its first session. No broker orders, purchases or AI calls.</p><p id="freshPlanStatus" role="status"></p><details id="freshPlanChooser" hidden><summary>Choose configurations for future replication</summary><div id="freshPlanOptions"></div><button id="freshPlanRegister" disabled>Register fixed plan</button></details><div id="freshPlanDetails"></div><div id="freshForwardPanel" hidden><p id="freshForwardStatus" role="status"></p><div class="actions"><button id="freshForwardRefresh" disabled>Refresh forward test</button><button id="freshForwardActivate" hidden disabled>Activate fixed forward test · $0</button><button id="freshForwardCancel" hidden disabled>Cancel forward test</button><button id="freshForwardExport" hidden disabled>Export forward trade journal</button></div><div id="freshForwardDetails"></div></div></section>
 </div>
 <div id="researchTradeHistory" hidden>
 <label for="researchAuditCandidate">Strategy and test stage</label><select id="researchAuditCandidate"></select>
@@ -313,7 +313,7 @@
 <label>ATR target / stop ratio<input id="tick_atrRewardRatio" type="number" min="0.5" max="4" step="0.25" value="2"></label>
 <label>CRT maximum risk (ticks)<input id="tick_crtMaxStop" type="number" min="1" max="200" step="1" value="24"></label>
 <label>CRT maximum target (0 = uncapped)<input id="tick_crtMaxTarget" type="number" min="0" max="400" step="1" value="0"></label><label>Daily modeled loss gate (USD)<input id="tick_maxDailyLoss" type="number" min="1" max="1000" step="1" value="50"></label><label>Maximum trades per session<input id="tick_maxTrades" type="number" min="1" max="10" step="1" value="3"></label></div><p class="futures-note">CRT skips setups outside its risk or target caps rather than moving its structural stop or target. The modeled loss gate can override a wide stop at the minute close; slippage and gaps can exceed the gate or planned stop.</p><div class="row"><button id="tickSettingsSave" class="primary">Save tick settings</button><button id="tickSettingsReset">Restore Preset A</button><button id="tickSettingsOriginal">Use original preset</button></div><p id="tickGateWarning" class="futures-note"></p><p id="tickSettingsSummary"></p><p id="tickSettingsStatus" role="status" aria-live="polite"></p></section>
-<section><h2>About</h2><p id="deskBuild">UI v77.4 · Paper v71</p><p> Supervised paper trading only. No live trading or futures execution. Databento historical replay is separate from the stock engine.</p></section>
+<section><h2>About</h2><p id="deskBuild">UI v77.5 · Paper v71</p><p> Supervised paper trading only. No live trading or futures execution. Databento historical replay is separate from the stock engine.</p></section>
 </div>
 <div id="autopilotPage" class="workspace-page">
 <section id="login" hidden>
