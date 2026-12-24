@@ -31,7 +31,7 @@ const server=http.createServer((req,res)=>{
      const headers={'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type'};
      if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
      const request=JSON.parse(req.postData()||'{}'),action=request.action;actions.push(action);
-     if(!['status','decisions','labReplay','labForward','stockOpenStatus','stockOpenRegister','stockOpenHistory','stockOpenArchive','futuresStatus','futuresCacheConfigure','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresBatchQuote','futuresRunSkip','futuresStudyStatus','futuresStudyAuthorize','futuresStudyPause','futuresStudyResume','futuresDiscoveryStatus','futuresDirectorStatus','futuresDirectorV2Status','futuresDirectorV2Start','futuresResearchAudit','futuresResearchPlanStatus','futuresResearchPlanRegister','futuresResearchForwardStatus','futuresResearchForwardActivate','futuresResearchForwardCancel'].includes(action))return route.fulfill({status:403,headers,json:{error:'Test disallows trading actions'}});
+     if(!['status','decisions','labReplay','labForward','stockOpenStatus','stockOpenRegister','stockOpenHistory','stockOpenArchive','futuresStatus','futuresCacheConfigure','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresBatchQuote','futuresRunSkip','futuresStudyStatus','futuresStudyAuthorize','futuresStudyPause','futuresStudyResume','futuresDiscoveryStatus','futuresDirectorStatus','futuresDirectorV2Status','futuresDirectorV2Start','futuresResearchAudit','futuresResearchPlanStatus','futuresResearchPlanRegister','futuresResearchForwardStatus','futuresResearchForwardActivate','futuresResearchForwardCancel','futuresResearchForwardAudit'].includes(action))return route.fulfill({status:403,headers,json:{error:'Test disallows trading actions'}});
      const now=Date.now();
      const signalRoute={kind:'signalFirst',regime:'pullback',strategy:'vwapBounce',candidates:2,estimatedRisk:18.25,netRatio:1.47,entryRisk:18.25,entryNetRatio:1.47};
      const mockRoute={kind:'pullback',strategy:'vwapBounce',efficiency:.35,volatilityRatio:1.1,direction:1};
@@ -69,6 +69,7 @@ const server=http.createServer((req,res)=>{
       if(action==='futuresResearchForwardActivate'){assert.equal(request.confirm,true);assert.equal(request.researchForwardVersion,1);assert.equal(forwardRun,null);forwardRun={status:'collecting',complete:0,deadline:'2027-04-01T20:00:00Z',awaitingCache:[],missing:[],results:null};}
       if(action==='futuresResearchForwardCancel'){assert.equal(request.confirm,true);forwardRun={...forwardRun,status:'cancelled',reason:'Cancelled by operator'};}
       body={researchForwardVersion:1,eligible:!forwardRun,run:forwardRun};
+      if(action==='futuresResearchForwardAudit'){assert.equal(forwardRun.status,'completed');const i=request.offset;body={researchForwardAuditVersion:1,id:request.id,product:request.product,offset:i,nextOffset:i+10<60?i+10:null,rows:i===0?[{index:0,date:freshPlan.dates[0],candidates:[{id:freshPlan.hypotheses[0].id,scenarios:[{label:'base',pnl:10,trades:1,tradeAudit:[{pnl:10}]},{label:'stress',pnl:7.5,trades:1,tradeAudit:[{pnl:7.5}]}]}]}]:[]};}
      }
      if(action==='futuresDirectorV2Status')body=directorV2Started?(directorV2Complete?directorV2.done:runningV2):directorV2.preflight;
      if(action==='futuresDirectorV2Start'){assert.deepEqual(request.markets,['MES','MNQ']);assert.deepEqual(request.maxTradeRisk,{MES:43.25,MNQ:43.25});assert.equal(request.maxCents,0);assert.equal(request.confirm,true);directorV2Started=true;body=runningV2;}
@@ -134,7 +135,7 @@ const server=http.createServer((req,res)=>{
    await desk.locator('#pass').fill('mock-desk-passcode-for-browser-smoke-test-only');
    await desk.locator('#unlock').click();
    await desk.locator('#balance').waitFor({state:'visible'});
-   assert.match(await desk.locator('#deskBuild').textContent(),/UI v77\.4.*Engine v71/);
+   assert.match(await desk.locator('#deskBuild').textContent(),/UI v77\.5.*Engine v71/);
    assert.equal(await desk.locator('#deskBuild').isVisible(),false);
    assert.equal(await page.locator('#appVersion').innerText(),'v77.5');
    assert.equal(await desk.locator('#demoBanner').isVisible(),false);
@@ -434,7 +435,7 @@ const server=http.createServer((req,res)=>{
    await page.screenshot({path:'test-screenshots/demo-'+viewport.width+'.png'});
    assert.ok(actions.includes('status')&&actions.includes('decisions'));
    await page.locator('[data-page="lab"]').click();await desk.locator('#futuresLabPage').waitFor({state:'visible'});assert.equal(await desk.locator('#futuresEstimate').isDisabled(),true);assert.equal(await desk.locator('#futuresResults').isVisible(),false);assert.equal(await desk.locator('#campaignRun').isVisible(),false);assert.equal(await desk.locator('#campaignCreate').isDisabled(),true);assert.equal(await desk.locator('#campaignExportAll').isDisabled(),true);
-   assert.ok(actions.every(a=>['status','decisions','labReplay','labForward','stockOpenStatus','stockOpenRegister','stockOpenHistory','stockOpenArchive','futuresStatus','futuresCacheConfigure','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresBatchQuote','futuresRunSkip','futuresStudyStatus','futuresStudyAuthorize','futuresStudyPause','futuresStudyResume','futuresDiscoveryStatus','futuresDirectorStatus','futuresDirectorV2Status','futuresDirectorV2Start','futuresResearchAudit','futuresResearchPlanStatus','futuresResearchPlanRegister','futuresResearchForwardStatus','futuresResearchForwardActivate','futuresResearchForwardCancel'].includes(a)));
+   assert.ok(actions.every(a=>['status','decisions','labReplay','labForward','stockOpenStatus','stockOpenRegister','stockOpenHistory','stockOpenArchive','futuresStatus','futuresCacheConfigure','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresBatchQuote','futuresRunSkip','futuresStudyStatus','futuresStudyAuthorize','futuresStudyPause','futuresStudyResume','futuresDiscoveryStatus','futuresDirectorStatus','futuresDirectorV2Status','futuresDirectorV2Start','futuresResearchAudit','futuresResearchPlanStatus','futuresResearchPlanRegister','futuresResearchForwardStatus','futuresResearchForwardActivate','futuresResearchForwardCancel','futuresResearchForwardAudit'].includes(a)));
    assert.deepEqual(errors,[]);
    await context.close();console.log('Browser smoke passed: '+viewport.width+'px');
   }

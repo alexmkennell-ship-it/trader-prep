@@ -1096,6 +1096,7 @@ function forwardControls(){
  $('freshForwardActivate').hidden=!freshForwardEligible||!!freshForward;
  $('freshForwardActivate').disabled=!auth||freshForwardBusy||!freshForwardEligible||!!freshForward;
  $('freshForwardCancel').hidden=!active;$('freshForwardCancel').disabled=!auth||freshForwardBusy||!active;
+ $('freshForwardExport').hidden=freshForward?.status!=='completed';$('freshForwardExport').disabled=!auth||freshForwardBusy||freshForward?.status!=='completed';
 }
 function renderForwardTest(data,ctx){
  if(data.researchForwardVersion!==1)throw Error('Forward evaluator is not available yet.');
@@ -1137,6 +1138,27 @@ async function loadForwardTest(ctx,action='futuresResearchForwardStatus'){
 $('freshForwardRefresh').onclick=()=>loadForwardTest(freshPlanContext);
 $('freshForwardActivate').onclick=()=>{if(!freshForwardEligible||freshForwardBusy||!freshPlan||!confirm('Activate the immutable 60-date prospective evaluator? It will automatically replay only complete, retained historical windows at least 24 hours old. No new data purchases, orders, or AI calls. Results are hidden until completion; missing dates are not replaced.'))return;loadForwardTest(freshPlanContext,'futuresResearchForwardActivate')};
 $('freshForwardCancel').onclick=()=>{if(freshForwardBusy||!['collecting','benchmarking'].includes(freshForward?.status)||!confirm('Cancel permanently? Dates stay reserved, evidence is retained, and this plan cannot be restarted.'))return;loadForwardTest(freshPlanContext,'futuresResearchForwardCancel')};
+$('freshForwardExport').onclick=async()=>{
+ const ctx=freshPlanContext,run=freshForward;if(!ctx||ctx.seq!==researchAuditSeq||run?.status!=='completed'||freshForwardBusy||!connected||!ready||!token)return;
+ freshForwardBusy=true;forwardControls();
+ try{
+  const rows=[];
+  for(let offset=0;offset<60;offset+=10){
+   const page=await api('futuresResearchForwardAudit',{id:ctx.id,product:ctx.product,offset});
+   if(ctx!==freshPlanContext||ctx.seq!==researchAuditSeq||!connected||!token)return;
+   if(page.researchForwardAuditVersion!==1||page.id!==ctx.id||page.product!==ctx.product||page.offset!==offset||page.nextOffset!==(offset+10<60?offset+10:null)||!Array.isArray(page.rows)||page.rows.some(r=>r.date!==freshPlan.dates[r.index]||r.index<offset||r.index>=offset+10||r.candidates.length!==freshPlan.hypotheses.length))throw Error('Invalid audit page.');
+   rows.push(...page.rows);
+  }
+  if(new Set(rows.map(r=>r.date)).size!==run.complete||rows.length!==run.complete||!run.completeDates.every(d=>rows.some(r=>r.date===d)))throw Error('Forward date coverage did not reconcile.');
+  for(const result of run.results)for(const scenario of ['base','stress']){
+   const records=rows.map(r=>r.candidates.find(c=>c.id===result.id)?.scenarios.find(s=>s.label===scenario));
+   if(records.some(r=>!r||!Array.isArray(r.tradeAudit)||r.trades!==r.tradeAudit.length||Math.abs(r.pnl-r.tradeAudit.reduce((n,t)=>n+t.pnl,0))>1e-6)||records.reduce((n,r)=>n+r.trades,0)!==result[scenario].trades||Math.abs(records.reduce((n,r)=>n+r.pnl,0)-result[scenario].pnl)>1e-6)throw Error('Forward trade totals did not reconcile.');
+  }
+  downloadStudyJSON({researchForwardAuditVersion:1,plan:freshPlan,run,rows},'TraderPrep-V77.5-'+ctx.product+'-forward-journal.json');
+  $('freshForwardStatus').textContent='Completed · reconciled trade journal exported.';
+ }catch(e){if(ctx===freshPlanContext&&ctx.seq===researchAuditSeq)$('freshForwardStatus').textContent=e.message+' · No export created.'}
+ finally{if(ctx===freshPlanContext&&ctx.seq===researchAuditSeq){freshForwardBusy=false;forwardControls()}}
+};
 function utcField(id){const v=$(id).value;if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v))throw Error('Enter both UTC times.');return v+':00.000Z'}
 const futureClock=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
 function futuresTime(s){const t=new Date(s);return Number.isFinite(+t)?futureClock.format(t):'—'}

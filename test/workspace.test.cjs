@@ -289,7 +289,7 @@ test('V77.2 panel shows eligibility, resumable stops and separates evidence from
  assert.equal(preflight.job,null);assert.deepEqual(preflight.preflight.markets.map(m=>[m.eligible,m.tradableShare['43.25']>.9]),[[true,true],[true,true]]);assert.equal(preflight.preflight.markets[1].tradableShare['18.5'],0);assert.match(paper,/id="directorV2MnqRisk"><option value="18\.5">/);assert.match(js,/You are approving a simulated MNQ loss/);assert.equal(done.job.products[0].result.outcome,'historical-candidate');
  assert.match(paper,/id="directorV2Risk"/);assert.match(js,/directorV2Stopped=\['paused','stalled','blocked'\]/);
  assert.match(js,/!directorV2Ready\(\)\.length/);assert.match(js,/will be left out of this campaign for good/);assert.match(js,/This does not change the trading limits/);
- const smoke=fs.readFileSync('tools/workspace-smoke.cjs','utf8');assert.equal(smoke.match(/'futuresDirectorV2Status','futuresDirectorV2Start','futuresResearchAudit','futuresResearchPlanStatus','futuresResearchPlanRegister','futuresResearchForwardStatus','futuresResearchForwardActivate','futuresResearchForwardCancel'\]/g).length,2);
+ const smoke=fs.readFileSync('tools/workspace-smoke.cjs','utf8');assert.equal(smoke.match(/'futuresDirectorV2Status','futuresDirectorV2Start','futuresResearchAudit','futuresResearchPlanStatus','futuresResearchPlanRegister','futuresResearchForwardStatus','futuresResearchForwardActivate','futuresResearchForwardCancel','futuresResearchForwardAudit'\]/g).length,2);
 });
 
 test('research audit loads saved rows only, reconciles totals, and clears private data on disconnect',()=>{
