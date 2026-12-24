@@ -10,7 +10,7 @@
 <script defer src="paper.js"></script>
 </head>
 <body>
-<header class="standalone-header"><a href="./index.html">‹ Markets</a><strong>TraderPrep <small class="app-version">v77.1</small></strong><span id="standaloneMode">PAPER ONLY</span></header>
+<header class="standalone-header"><a href="./index.html">‹ Markets</a><strong>TraderPrep <small class="app-version">v77.2</small></strong><span id="standaloneMode">PAPER ONLY</span></header>
 <main>
 <div class="row page-heading"><div><small class="eyebrow">TRADING WORKSPACE</small><h1 id="pageTitle">Autopilot</h1></div><button id="refresh" hidden>↻ Refresh</button></div>
 <div class="row" id="standaloneLinks"><button id="historyOpen">Journal</button><button id="labOpen">Strategy Lab</button><button id="settingsOpen">Settings</button><button id="backAutopilot">Autopilot</button></div>
@@ -74,8 +74,24 @@
 </div>
 <div id="futuresLabPage" hidden>
 <div class="row lab-kind"><button id="futuresSingleTab" aria-pressed="true">Single window</button><button id="futuresCampaignTab" aria-pressed="false">Multi-day study</button></div>
+<section class="futures-card" id="directorV2Panel">
+<div class="row"><h2>Research Director · Expanded</h2><span class="lab-tag">RESEARCH ONLY</span></div>
+<p>Three new rounds using eight rule families with stops and triggers sized to each market’s volatility. A candidate must hold up in walk-forward tests, beat random entries and simply following the market’s direction, then pass on later dates it has never seen. Prior experiments are kept.</p>
+<p id="directorV2Status" role="status" aria-live="polite">Connect and refresh to see the expanded director.</p>
+<p id="directorV2Budget" class="futures-note"></p>
+<p id="directorV2Risk" class="futures-note"></p>
+<label for="directorV2Allowance">New campaign AI allowance</label>
+<select id="directorV2Allowance"><option value="0">Cache only · $0</option><option value="100">OpenAI · up to $1 total</option></select>
+<label for="directorV2MnqRisk">Largest simulated MNQ loss per trade</label>
+<select id="directorV2MnqRisk"><option value="18.5">$18.50 · unchanged</option><option value="43.25">$43.25 · I approve the higher limit</option></select>
+<div class="row"><button id="directorV2Refresh">Refresh expanded research</button><button id="directorV2Start" disabled>Start expanded director</button><button id="directorV2Pause" disabled>Pause</button><button id="directorV2Resume" disabled>Resume</button><button id="directorV2Cancel" disabled>Cancel</button></div>
+<div id="directorV2Results"></div>
+<details><summary>Research library and safeguards</summary>
+<p>Research notes motivate experiments, not verified strategies. Markets V77.1 searched keep their original dates; a market it turned away for too little data uses the current cache. The same dates were searched previously. Any passing historical candidate still requires fresh registered paper validation. No paid historical downloads, orders, or changes to stock Autopilot. Fees, slippage, the per-trade cap, $50 daily risk gate and three-trade cap remain enforced; gaps can exceed intended stops. Temporary errors retry by themselves; if the campaign still stops, Resume continues with the same work and budget.</p>
+<div id="directorV2Sources"></div></details>
+</section>
 <section class="futures-card" id="directorPanel">
-<div class="row"><h2>AI Research Director</h2><span class="lab-tag">RESEARCH ONLY</span></div>
+<div class="row"><h2>AI Research Director · V77.1 archive</h2><span class="lab-tag">RESEARCH ONLY</span></div>
 <p>Three adaptive rounds per market. New hypotheses are generated from training-only diagnostics and six bounded rule families. No new data downloads or broker orders.</p>
 <p id="directorStatus" role="status" aria-live="polite">Connect and refresh to see the director.</p>
 <p id="directorBudget" class="futures-note"></p>
@@ -257,7 +273,7 @@
 <label>ATR target / stop ratio<input id="tick_atrRewardRatio" type="number" min="0.5" max="4" step="0.25" value="2"></label>
 <label>CRT maximum risk (ticks)<input id="tick_crtMaxStop" type="number" min="1" max="200" step="1" value="24"></label>
 <label>CRT maximum target (0 = uncapped)<input id="tick_crtMaxTarget" type="number" min="0" max="400" step="1" value="0"></label><label>Daily modeled loss gate (USD)<input id="tick_maxDailyLoss" type="number" min="1" max="1000" step="1" value="50"></label><label>Maximum trades per session<input id="tick_maxTrades" type="number" min="1" max="10" step="1" value="3"></label></div><p class="futures-note">CRT skips setups outside its risk or target caps rather than moving its structural stop or target. The modeled loss gate can override a wide stop at the minute close; slippage and gaps can exceed the gate or planned stop.</p><div class="row"><button id="tickSettingsSave" class="primary">Save tick settings</button><button id="tickSettingsReset">Restore Preset A</button><button id="tickSettingsOriginal">Use original preset</button></div><p id="tickGateWarning" class="futures-note"></p><p id="tickSettingsSummary"></p><p id="tickSettingsStatus" role="status" aria-live="polite"></p></section>
-<section><h2>About</h2><p id="deskBuild">UI v77.1 · Paper v71</p><p> Supervised paper trading only. No live trading or futures execution. Databento historical replay is separate from the stock engine.</p></section>
+<section><h2>About</h2><p id="deskBuild">UI v77.2 · Paper v71</p><p> Supervised paper trading only. No live trading or futures execution. Databento historical replay is separate from the stock engine.</p></section>
 </div>
 <div id="autopilotPage" class="workspace-page">
 <section id="login" hidden>
