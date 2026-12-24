@@ -248,3 +248,36 @@ a,summary{color:var(--tp-accent)}
 #researchAuditCurve{width:100%;height:auto;max-height:150px;color:var(--tp-accent)}
 #researchAuditRows .item{overflow-wrap:anywhere}
 #researchAuditContent>.row{flex-wrap:wrap;gap:8px}
+
+/* V77.4: three primary lab destinations; secondary tools remain available. */
+.lab-navigation{grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:6px}
+.lab-advanced{margin:0 0 16px;color:var(--tp-muted)}
+.lab-advanced>.row{flex-wrap:wrap;gap:6px;margin-top:8px}
+.lab-advanced button{flex:1;font-size:13px;min-width:92px}
+#researchAuditPanel{margin-top:10px;background:var(--tp-surface);min-width:0}
+#researchAuditPanel h2{margin:0;font-size:20px}
+.research-audit-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+.research-audit-filters label{min-width:0}
+@media(max-width:420px){.research-audit-filters{grid-template-columns:minmax(0,1fr)}}
+.intel-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:8px}
+.intel-filters label,.intel-filters select{min-width:0}
+.research-audit select,.research-audit input[type=date]{min-height:44px;padding:8px;border-radius:9px;background:var(--tp-input);color:var(--tp-text);border:1px solid var(--tp-line);font:inherit}
+.intel-part{border-top:1px solid var(--tp-line);padding:14px 0;margin:10px 0;min-width:0;overflow-wrap:anywhere}
+.intel-part h3{margin:0 0 10px;font-size:16px}
+.intel-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.intel-metric{border:1px solid var(--tp-line);background:var(--tp-input);border-radius:10px;padding:10px;margin:0}
+.intel-metric>.row{display:block}
+.intel-metric>.row span{display:block;font-size:19px;font-weight:750;margin:6px 0}
+.intel-scroll{max-width:100%;overflow-x:auto}
+.intel-heatmap{border-collapse:separate;border-spacing:4px;width:100%;font-size:12px}
+.intel-heatmap th,.intel-heatmap td{padding:8px;min-width:70px;background:var(--tp-input);text-align:center;border-radius:5px}
+.intel-heatmap th[scope=row]{text-align:left;min-width:115px}
+.intel-heatmap .intel-positive{color:#8ce2c4;background:#183a35}
+.intel-heatmap .intel-negative{color:#ffc0c0;background:#402c35}
+#freshPlanOptions label{display:flex;gap:8px;align-items:flex-start;font-size:13px}
+#freshPlanOptions input{height:20px;width:20px;min-width:20px;margin:0}
+#freshPlanDetails{overflow-wrap:anywhere}
+.intel-part{background:transparent;border:0;border-top:1px solid var(--tp-line);border-radius:0;padding:14px 0}
+.intel-metric{min-width:0}
+.intel-metric>.row>strong{display:block;font-size:12px;font-weight:600}
+#freshPlanChooser{margin:12px 0}

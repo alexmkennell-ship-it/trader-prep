@@ -150,7 +150,7 @@ function showStockClock(){
  label.dataset.state=state;
  const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
  if(next.textContent!==detail)next.textContent=detail;
- $('deskBuild').textContent='UI v77.3 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+ $('deskBuild').textContent='UI v77.4 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
 }
 let monitorServerAt=0,monitorReceivedAt=0;
 const monitorNow=()=>monitorServerAt?monitorServerAt+Math.max(0,Date.now()-monitorReceivedAt):Date.now();
@@ -691,10 +691,10 @@ function selectLab(kind,section='research'){
  if(batchRunning){batchStop=true;}
  labKind=kind;if(kind==='futures')futuresView=section;labSeq++;selection=null;
  $('stockLabTab').setAttribute('aria-pressed',kind==='stocks');
- for(const [id,key] of [['futuresLabTab','research'],['futuresToolsTab','tests'],['futuresArchiveTab','archive']])$(id).setAttribute('aria-pressed',kind==='futures'&&section===key);
+ for(const [id,key] of [['futuresLabTab','research'],['futuresResultsTab','results'],['futuresTradeTab','trades'],['futuresToolsTab','tests'],['futuresArchiveTab','archive']])$(id).setAttribute('aria-pressed',kind==='futures'&&section===key);
  $('stockLabPage').hidden=kind!=='stocks';$('futuresLabPage').hidden=kind!=='futures';
- $('directorV2Panel').hidden=futuresView!=='research';$('futuresToolsPanel').hidden=futuresView!=='tests';$('futuresArchivePanel').hidden=futuresView!=='archive';
- loadSelectedLab();window.scrollTo(0,0);
+ $('directorV2Panel').hidden=futuresView!=='research';$('researchAuditPanel').hidden=!['results','trades'].includes(futuresView);$('researchIntel').hidden=futuresView!=='results';$('researchTradeHistory').hidden=futuresView!=='trades';$('researchAuditTitle').textContent=futuresView==='results'?'Research results':'Trade history';$('futuresToolsPanel').hidden=futuresView!=='tests';$('futuresArchivePanel').hidden=futuresView!=='archive';
+ loadSelectedLab();if(kind==='futures'&&['results','trades'].includes(section)&&!researchAuditChoices.length&&!researchAuditBusy)loadResearchAudit();window.scrollTo(0,0);
 }
 let discoveryJob=null,discoveryBusy=false,discoverySeq=0;
 function discoveryControls(){
@@ -844,7 +844,7 @@ function renderDirectorV2(data){
   if(p.baselines?.length){const d=directorV2Details(target,'V77.1 reference settings ('+p.baselines.length+')',p.product+':reference');for(const b of p.baselines)item(d,b.id,money(b.net),b.trades+' trades · for comparison only, never selected')}
   if(p.journal?.length){const d=directorV2Details(target,'Experiment journal ('+p.journal.length+' rounds)',p.product+':journal');for(const r of p.journal){item(d,'Round '+r.round,r.source,r.analysis);for(const x of r.summary||[])item(d,x.id,money(x.pnl),x.trades+' trades · '+(x.rejections.join(', ')||'Training gate passed')+autopsy(x))}}
  }
- history(target);
+ history(target);if(researchAuditChoices.length&&$('researchIntelStage').value&&$('researchIntelScenario').value&&!intelligenceMemoryLoaded){renderResearchIntelligence()}
 }
 async function refreshDirectorV2(action='futuresDirectorV2Status'){
  if(directorV2Busy||!connected||!ready||!token){directorV2Controls();return}
@@ -871,7 +871,7 @@ function researchAuditControls(){
 function resetResearchAudit(){
  researchAuditSeq++;researchAuditBusy=false;researchAuditCatalog=null;researchAuditChoices=[];researchAuditRows=[];researchAuditPage=0;
  for(const id of ['researchAuditMarket','researchAuditCandidate','researchAuditSummary','researchAuditRows','researchAuditCurve'])$(id).replaceChildren();
- $('researchAuditStatus').textContent='Connect to view saved research.';hide('researchAuditContent');hide('researchAuditMarketPicker');$('researchAuditPanel').open=false;
+ $('researchAuditStatus').textContent='Connect to view saved research.';hide('researchAuditContent');hide('researchAuditMarketPicker');$('researchIntelOutput').replaceChildren();$('researchIntelStage').replaceChildren();$('researchIntelScenario').replaceChildren();$('researchIntelExtra').value='0';resetFreshPlan();
  $('researchAuditOutcome').value='all';$('researchAuditDate').value='';
 }
 const auditName=id=>{const name=id.split(':')[0].replace(/([a-z])([A-Z])/g,'$1 $2');return name.charAt(0).toUpperCase()+name.slice(1)};
@@ -925,7 +925,7 @@ async function loadResearchAuditMarket(seq,product){
  for(const {c,i} of order)auditOption(select,String(i),auditName(c.candidate.id)+' · '+auditRound(c.segment)+(c.candidate.reference?' · reference only':'')+(c.scenario==='stress'?' · stressed':'')+' · '+money(c.expected.pnl)+' · #'+(i+1));
  $('researchAuditStatus').textContent=product+' · '+all.length+' saved simulated trade rows across '+choices.length+' separate strategy/stage scenarios. Totals reconciled to the campaign.';
  $('researchAuditOutcome').value='all';$('researchAuditDate').value='';researchAuditPage=0;
- if(choices.length){show('researchAuditContent');renderResearchAudit()}
+ if(choices.length){show('researchAuditContent');renderResearchAudit();setupResearchIntelligence();loadFreshPlan(seq,product)}
 }
 function auditSelected(){return researchAuditChoices[Number($('researchAuditCandidate').value)]}
 function auditFiltered(c){
@@ -966,6 +966,127 @@ for(const id of ['researchAuditCandidate','researchAuditOutcome','researchAuditD
 $('researchAuditPrev').onclick=()=>{researchAuditPage--;renderResearchAudit()};$('researchAuditNext').onclick=()=>{researchAuditPage++;renderResearchAudit()};
 $('researchAuditExport').onclick=()=>{const c=auditSelected();if(c)exportResearchAudit(auditFiltered(c),'selection')};
 $('researchAuditExportAll').onclick=()=>exportResearchAudit(researchAuditRows,'all-scenarios');
+// V77.4 research intelligence: pure descriptive statistics of reconciled saved replays.
+const intelligenceClock=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const intelligenceBucket=t=>{const [h,m]=intelligenceClock.format(new Date(t.entryTime)).split(':').map(Number);return String(h).padStart(2,'0')+':'+(m<30?'00':'30')};
+const intelligenceFamily=c=>c.candidate.id.split(':')[0];
+function intelligenceStats(trades,extra=0){
+ const n=trades.length,net=auditSum(trades,'pnl'),fees=auditSum(trades,'fees'),slippage=auditSum(trades,'slippage'),losses=trades.filter(t=>t.pnl<0);
+ return {n,net,fees,slippage,gross:net+fees+slippage,adjusted:net-n*extra,avg:n?net/n:null,wins:trades.filter(t=>t.pnl>0).length,losses:losses.length,favorable:losses.filter(t=>t.mfe>0).length,favorable20:losses.filter(t=>t.mfe>=20).length,favorable30:losses.filter(t=>t.mfe>=30).length};
+}
+function intelligenceAnalyze(choices,stage,scenario,extra=0){
+ if(!['training','validation','holdout'].includes(stage)||!['base','stress'].includes(scenario)||!Number.isFinite(extra)||extra<0)throw Error('Invalid analysis scope.');
+ const selected=choices.filter(c=>!c.candidate.reference&&c.segment.stage===stage&&c.scenario===scenario);
+ const candidates=selected.map(c=>({...c,metrics:intelligenceStats(c.trades,extra)}));
+ const trades=selected.flatMap(c=>c.trades),families=[...new Set(selected.map(intelligenceFamily))].sort();
+ const groups=(key,values)=>values.map(value=>({key:value,...intelligenceStats(trades.filter(t=>key(t)===value),extra)}));
+ const times=[...new Set(trades.map(intelligenceBucket))].sort(),rounds=[...new Set(selected.map(c=>c.segment.round))].filter(Number.isInteger).sort((a,b)=>a-b);
+ const compare=new Map();
+ for(const c of candidates){const parts=c.candidate.id.split(':');if(parts.length!==10)continue;const mode=parts.pop(),key=parts.join(':');if(!compare.has(key))compare.set(key,[]);compare.get(key).push({mode,...c.metrics,id:c.candidate.id,round:c.segment.round});}
+ return {stage,scenario,extra,total:intelligenceStats(trades,extra),candidates,positive:candidates.filter(c=>c.metrics.net>0).length,adjustedPositive:candidates.filter(c=>c.metrics.adjusted>0).length,grossPositive:candidates.filter(c=>c.metrics.gross>0).length,dates:new Set(trades.map(t=>t.date)).size,
+  rounds:rounds.map(round=>{const cs=candidates.filter(c=>c.segment.round===round);return {round,count:cs.length,positive:cs.filter(c=>c.metrics.net>0).length,best:Math.max(...cs.map(c=>c.metrics.net)),...intelligenceStats(cs.flatMap(c=>c.trades),extra)}}),
+  directions:groups(t=>t.side,['long','short']),times:groups(intelligenceBucket,times),exits:groups(t=>t.reason,[...new Set(trades.map(t=>t.reason))].sort()),
+  families:families.map(family=>{const cs=candidates.filter(c=>intelligenceFamily(c)===family),ts=cs.flatMap(c=>c.trades);return {family,count:cs.length,positive:cs.filter(c=>c.metrics.net>0).length,best:Math.max(...cs.map(c=>c.metrics.net)),...intelligenceStats(ts,extra),cells:times.map(time=>intelligenceStats(ts.filter(t=>intelligenceBucket(t)===time),extra)),directions:['long','short'].map(side=>intelligenceStats(ts.filter(t=>t.side===side),extra))}}),
+  matchedExits:[...compare].filter(([,rows])=>new Set(rows.map(r=>r.mode)).size>1).map(([key,rows])=>({key,rows:rows.sort((a,b)=>b.net-a.net)}))};
+}
+// End pure intelligence calculations.
+function intelligencePart(parent,title){const section=document.createElement('section'),h=document.createElement('h3');h.textContent=title;section.className='intel-part';section.append(h);parent.append(section);return section}
+function intelligenceMetric(parent,label,value,detail){const box=item(parent,label,value,detail);box.classList.add('intel-metric');return box}
+function intelMoney(value){return value==null?'—':money(value)}
+let intelligenceMemoryLoaded=false;
+function renderResearchIntelligence(){
+ const panel=$('researchIntelOutput');panel.replaceChildren();
+ const stage=$('researchIntelStage').value,scenario=$('researchIntelScenario').value,extra=Number($('researchIntelExtra').value);
+ const a=intelligenceAnalyze(researchAuditChoices,stage,scenario,extra),m=a.total;
+ if(!a.candidates.length){panel.textContent='No saved non-reference results for this stage and cost scenario.';return}
+ const heading=intelligencePart(panel,'Evidence · '+stage+' / '+scenario);
+ const memo=directorV2Job?.id===researchAuditCatalog?.campaign?.id?directorV2Job.products.find(p=>p.product===$('researchAuditMarket').value):null;intelligenceMemoryLoaded=!!memo;
+ if(memo)item(heading,'Research verdict',String(memo.result?.outcome??memo.phase).replaceAll('-',' '),memo.rejections?.length?memo.rejections.join(', '):'See Research for independent-test evidence. Paper only.');
+ const p=document.createElement('p');p.className='futures-note';p.textContent='Independent replays on overlapping market sessions, not an account or a combined strategy. '+(stage==='training'?'Training only; not evidence of a validated edge.':'Unchanged recorded later-stage results; refer to the Research verdict for approval status.')+' '+a.dates+' distinct dates with recorded trades.';heading.append(p);
+ const metrics=document.createElement('div');metrics.className='intel-metrics';heading.append(metrics);
+ intelligenceMetric(metrics,'Strategies',a.candidates.length+'',a.positive+' positive after modeled costs');
+ intelligenceMetric(metrics,'Simulated rows',String(m.n),'Includes overlapping trades');
+ intelligenceMetric(metrics,'Before modeled costs · sum of tests',money(m.gross),a.grossPositive+' positive configurations');
+ intelligenceMetric(metrics,'After modeled costs · sum of tests',money(m.net),money(m.fees)+' fees · '+money(m.slippage)+' slippage');
+ intelligenceMetric(metrics,'Extra-cost sensitivity',money(m.adjusted),a.adjustedPositive+' positive at +'+money(extra)+' per recorded trade');
+ if(a.rounds.length){const s=intelligencePart(panel,'Training rounds');for(const r of a.rounds)item(s,'Round '+r.round,r.positive+' / '+r.count+' positive','Best '+money(r.best)+' · '+r.n+' trade rows · same training dates may repeat')}
+ const times=intelligencePart(panel,'Entry time · Central');for(const t of a.times){const x=item(times,t.key,intelMoney(t.avg),t.n+' trades · '+t.wins+' wins · net '+money(t.net));x.querySelector('.row span').className=t.avg<0?'down':'up'}
+ const direction=intelligencePart(panel,'Trade direction');for(const t of a.directions)item(direction,t.key,intelMoney(t.avg),t.n+' trades · net '+money(t.net));
+ const heat=intelligencePart(panel,'Strategy families · average net per trade');const note=document.createElement('p');note.className='futures-note';note.textContent='Cells show average P&L and trade count; a blank cell means no trades. Small samples are not robust evidence.';heat.append(note);
+ const scroll=document.createElement('div');scroll.className='intel-scroll';const table=document.createElement('table');table.className='intel-heatmap';const hr=table.createTHead().insertRow();for(const x of ['Family',...a.times.map(t=>t.key),'Long','Short']){const th=document.createElement('th');th.scope='col';th.textContent=x;hr.append(th)}
+ const tbody=table.createTBody();for(const f of a.families){const tr=tbody.insertRow(),name=document.createElement('th');name.scope='row';name.textContent=auditName(f.family);tr.append(name);for(const cell of [...f.cells,...f.directions]){const td=tr.insertCell();td.textContent=cell.n?intelMoney(cell.avg)+' · '+cell.n:'—';td.className=cell.avg==null?'':cell.avg>0?'intel-positive':cell.avg<0?'intel-negative':''}}
+ scroll.append(table);heat.append(scroll);
+ const family=intelligencePart(panel,'Strategy family comparison');for(const f of a.families)item(family,auditName(f.family),f.positive+' / '+f.count+' positive','Best '+money(f.best)+' · average '+intelMoney(f.avg)+' / trade · '+f.n+' rows');
+ const excursions=intelligencePart(panel,'Exit quality');item(excursions,'Losing trades with favorable excursion',m.favorable+' / '+m.losses,m.favorable20+' reached $20 and '+m.favorable30+' reached $30 of modeled favorable excursion. This does not prove those gains were executable.');
+ for(const e of a.exits)item(excursions,e.key,money(e.net),e.n+' rows · '+e.wins+' wins');
+ const matched=intelligencePart(panel,'Matched exit rules');if(!a.matchedExits.length)matched.append('No exact configuration matches with different exits in this scope.');
+ for(const group of a.matchedExits){const details=document.createElement('details'),label=document.createElement('summary');label.textContent=auditName(group.key)+' · '+group.rows.length+' exit variants';details.append(label);const cfg=document.createElement('p');cfg.textContent=group.key;details.append(cfg);for(const r of group.rows)item(details,r.mode,money(r.net),r.n+' rows · average '+intelMoney(r.avg)+' · round '+(r.round??'—'));matched.append(details)}
+ const memory=intelligencePart(panel,'Experiment memory');const list=document.createElement('details'),listLabel=document.createElement('summary');listLabel.textContent='All '+a.candidates.length+' configurations';list.append(listLabel);memory.append(list);
+ for(const c of [...a.candidates].sort((x,y)=>y.metrics.net-x.metrics.net)){
+  const d=document.createElement('details'),label=document.createElement('summary');label.textContent=auditName(c.candidate.id)+' · '+money(c.metrics.net)+' · '+c.metrics.n+' trades';d.append(label);
+  const found=stage==='training'?memo?.journal?.find(r=>r.round===c.segment.round)?.summary?.find(x=>x.id===c.candidate.id):null;
+  item(d,'Configuration',c.candidate.id,(stage==='training'?'Training gate: ':'Historical training gate not shown for this later stage: ')+(found?(found.rejections?.length?found.rejections.join(', '):'passed; not independent validation'):'not available in this audit')+' · net after extra costs '+money(c.metrics.adjusted));list.append(d);
+ }
+}
+
+function setupResearchIntelligence(){
+ intelligenceMemoryLoaded=false;
+ const stage=$('researchIntelStage');stage.replaceChildren();
+ for(const value of ['training','validation','holdout'])if(researchAuditChoices.some(c=>!c.candidate.reference&&c.segment.stage===value))auditOption(stage,value,value.charAt(0).toUpperCase()+value.slice(1));
+ if(stage.options.length){setupIntelScenario();renderResearchIntelligence()}else $('researchIntelOutput').textContent='No non-reference results available.';
+}
+function setupIntelScenario(){
+ const stage=$('researchIntelStage').value,scenario=$('researchIntelScenario');scenario.replaceChildren();
+ for(const value of ['base','stress'])if(researchAuditChoices.some(c=>!c.candidate.reference&&c.segment.stage===stage&&c.scenario===value))auditOption(scenario,value,value==='base'?'Base costs':'Recorded stress replay');
+}
+$('researchIntelStage').onchange=()=>{setupIntelScenario();renderResearchIntelligence()};
+$('researchIntelScenario').onchange=$('researchIntelExtra').onchange=renderResearchIntelligence;
+let freshPlan=null,freshPlanBusy=false,freshPlanEligible=false,freshPlanContext=null;
+function resetFreshPlan(){
+ freshPlan=null;freshPlanBusy=false;freshPlanEligible=false;freshPlanContext=null;
+ $('freshPlanStatus').textContent='Load saved results to check plan registration.';$('freshPlanOptions').replaceChildren();$('freshPlanDetails').replaceChildren();$('freshPlanRegister').disabled=true;$('freshPlanRegister').hidden=false;$('freshPlanChooser').hidden=true;$('freshPlanChooser').open=false;
+}
+function freshPlanControls(){
+ const checked=$('freshPlanOptions').querySelectorAll('input:checked').length,auth=connected&&ready&&!!token;
+ for(const x of $('freshPlanOptions').querySelectorAll('input'))x.disabled=!auth||freshPlanBusy||!!freshPlan||!x.checked&&checked>=3;
+ $('freshPlanRegister').disabled=!auth||freshPlanBusy||!!freshPlan||!freshPlanEligible||checked<1||checked>3;
+}
+function renderFreshPlan(response,product){
+ if(response.researchPlanVersion!==1)throw Error('Fresh-plan backend is not available yet.');
+ freshPlan=response.plan;freshPlanEligible=response.eligible===true;
+ const options=$('freshPlanOptions'),details=$('freshPlanDetails');options.replaceChildren();details.replaceChildren();
+ $('freshPlanRegister').hidden=!!freshPlan;$('freshPlanChooser').hidden=!!freshPlan||!freshPlanEligible;
+ if(freshPlan){
+  if(freshPlan.product!==product||freshPlan.sourceCampaign!==researchAuditCatalog.campaign.id||!Array.isArray(freshPlan.dates)||freshPlan.dates.length!==60||!Array.isArray(freshPlan.hypotheses))throw Error('Registered plan does not match the loaded campaign.');
+  $('freshPlanStatus').textContent='Plan registered and locked · not running. No dates have been evaluated.';
+  item(details,'Prospective dates',freshPlan.dates[0]+' to '+freshPlan.dates.at(-1),'60 planned weekdays · holidays or missing sessions must be reported, not replaced. Registered '+new Date(freshPlan.registeredAt).toLocaleString());
+  item(details,'Frozen simulated risk',money(freshPlan.risk.maxTradeRisk)+' / trade',freshPlan.risk.contracts+' contract · '+money(freshPlan.risk.maxDailyLoss)+' daily loss gate · '+freshPlan.risk.maxTrades+' trades/day · $0 new data and AI');
+  for(const h of freshPlan.hypotheses)item(details,auditName(h.id),h.id,'Source training round '+h.sourceRound+' · not a validated strategy.');
+  return;
+ }
+ $('freshPlanStatus').textContent=freshPlanEligible?'Choose up to three saved configurations. No selection is made automatically. This is a reservation of future dates, not a validation run.':'Only a completed campaign can be registered.';
+ if(freshPlanEligible){
+  const choices=researchAuditChoices.filter(c=>!c.candidate.reference&&c.segment.stage==='training'&&c.scenario==='base'&&c.trades.length>0);
+  for(const c of choices){const label=document.createElement('label'),input=document.createElement('input'),span=document.createElement('span');input.type='checkbox';input.value=c.candidate.id;input.onchange=freshPlanControls;span.textContent=auditName(c.candidate.id)+' · '+c.candidate.id+' · '+money(c.expected.pnl)+' training; '+c.trades.length+' trades';label.append(input,span);options.append(label)}
+ }
+ freshPlanControls();
+}
+async function loadFreshPlan(seq,product){
+ resetFreshPlan();const id=researchAuditCatalog?.campaign?.id;if(!id||seq!==researchAuditSeq)return;
+ freshPlanContext={seq,product,id};freshPlanBusy=true;freshPlanControls();
+ try{const result=await api('futuresResearchPlanStatus',{id,product});if(seq===researchAuditSeq)renderFreshPlan(result,product)}
+ catch(e){if(seq===researchAuditSeq)$('freshPlanStatus').textContent=e.message}
+ finally{if(seq===researchAuditSeq){freshPlanBusy=false;freshPlanControls()}}
+}
+$('freshPlanRegister').onclick=async()=>{
+ const ctx=freshPlanContext;if(!ctx||ctx.seq!==researchAuditSeq||freshPlanBusy||freshPlan||!freshPlanEligible||!connected||!ready||!token)return;
+ const ids=[...$('freshPlanOptions').querySelectorAll('input:checked')].map(x=>x.value);if(ids.length<1||ids.length>3)return;
+ if(!confirm('Permanently register these '+ids.length+' '+ctx.product+' configurations for 60 future weekdays? Default simulated risk applies. No execution, paid data or AI will occur. The plan cannot be edited or reset.'))return;
+ freshPlanBusy=true;freshPlanControls();
+ try{const result=await api('futuresResearchPlanRegister',{id:ctx.id,product:ctx.product,ids,confirm:true,researchPlanVersion:1});if(ctx.seq===researchAuditSeq)renderFreshPlan(result,ctx.product)}
+ catch(e){if(ctx.seq===researchAuditSeq){$('freshPlanStatus').textContent=e.message+' · Refresh saved research to verify registration before retrying.';freshPlanEligible=false}}
+ finally{if(ctx.seq===researchAuditSeq){freshPlanBusy=false;freshPlanControls()}}
+};
 function utcField(id){const v=$(id).value;if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v))throw Error('Enter both UTC times.');return v+':00.000Z'}
 const futureClock=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
 function futuresTime(s){const t=new Date(s);return Number.isFinite(+t)?futureClock.format(t):'—'}
@@ -1041,6 +1162,7 @@ async function runFuturesReplay(){
  finally{if(seq===futuresSeq){futuresBusy=false;futuresControls()}}
 }
 $('stockLabTab').onclick=()=>selectLab('stocks');$('futuresLabTab').onclick=()=>selectLab('futures','research');
+$('futuresResultsTab').onclick=()=>selectLab('futures','results');$('futuresTradeTab').onclick=()=>selectLab('futures','trades');
 $('futuresToolsTab').onclick=()=>selectLab('futures','tests');$('futuresArchiveTab').onclick=()=>selectLab('futures','archive');
 $('futuresCheck').onclick=futuresStatus;$('futuresEstimate').onclick=getFuturesEstimate;$('futuresDownload').onclick=runFuturesReplay;
 $('futuresSignIn').onclick=()=>{if(!connected&&!change(true))return;returnToLab=true;returnToJournal=false;navigate('autopilot')};
