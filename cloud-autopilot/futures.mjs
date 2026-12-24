@@ -1,4 +1,5 @@
-import {forwardActions,forwardCommand,forwardTick} from './research-forward.mjs';
+import {collectionActions,collectionCommand,collectionTick} from './research-collection.mjs';
+import {forwardActions,forwardCommand,forwardTick,forwardBlocksPurge} from './research-forward.mjs';
 import {researchPlan,researchPlanActions} from './research-plan.mjs';
 import {researchAudit,researchAuditAction} from './research-audit.mjs';
 import {directorActions as directorV2Actions,directorCommand as directorV2Command,directorTick as directorV2Tick,directorBlocksPurge as directorV2BlocksPurge} from './futures-director-v2.mjs';
@@ -156,6 +157,7 @@ async function manageStudy(storage,body,activeId){
 export async function futuresLab(obj,body,alarm=false){
  const storage=obj.ctx.storage;
  if(studyActions.includes(body.action)&&!studyId(body.runId))return {error:'Invalid saved run.'};
+ if(body.action===collectionActions[0]){try{return await collectionCommand(storage,body)}catch(e){return {error:e.message}}}
  if(body.action==='futuresStudyStatus')return studyStatus(storage,body.runId);
  if([forwardActions[0],forwardActions[3]].includes(body.action)){try{return await forwardCommand(storage,body)}catch(e){return {error:e.message}}}
  if(body.action===researchPlanActions[0]){try{return await researchPlan(storage,body)}catch(e){return {error:e.message}}}
@@ -174,12 +176,15 @@ export async function futuresLab(obj,body,alarm=false){
  obj.futuresBusy=true;
  let job=null;
  try{
+  if(collectionActions.includes(body.action)){try{return await collectionCommand(storage,body)}catch(e){throw new LabError(e.message)}}
   if([forwardActions[1],forwardActions[2]].includes(body.action)){try{return await forwardCommand(storage,body)}catch(e){throw new LabError(e.message)}}
   if(body.action===researchPlanActions[1]){try{return await researchPlan(storage,body)}catch(e){throw new LabError(e.message)}}
   if(discoveryActions.includes(body.action)){try{if(body.action==='futuresDiscoveryStart')need(!await directorBlocksPurge(storage)&&!await directorV2BlocksPurge(storage),'The research director is already using the frozen cache.');return await discoveryCommand(storage,body)}catch(e){throw new LabError(e.message)}}
   if(directorV2Actions.includes(body.action)){try{return await directorV2Command(storage,body)}catch(e){throw new LabError(e.message)}}
   if(directorActions.includes(body.action)){try{if(body.action==='futuresDirectorStart')need(!await directorV2BlocksPurge(storage),'V77.2 is using the frozen cache.');return await directorCommand(storage,body)}catch(e){throw new LabError(e.message)}}
-  if(body.action==='futuresDiscoveryTick'){const prior=await discoveryTick(storage,{autoStart:obj.env.V77_RESEARCH_AUTOSTART==='YES'});if(prior?.job&&!['running','paused'].includes(prior.job.status)){const v1=await directorTick(storage,obj.env);if(v1?.job?.status==='completed')await directorV2Tick(storage,obj.env);}await forwardTick(storage);return prior;}
+  if(body.action==='futuresDiscoveryTick'){const prior=await discoveryTick(storage,{autoStart:obj.env.V77_RESEARCH_AUTOSTART==='YES'});if(prior?.job&&!['running','paused'].includes(prior.job.status)){const v1=await directorTick(storage,obj.env);if(v1?.job?.status==='completed')await directorV2Tick(storage,obj.env);}await forwardTick(storage);
+   if(new Date().getUTCMinutes()%15===0)await collectionTick(storage,{limits,estimate:s=>estimate(obj.env,s),download:async s=>decodeBars(await provider(obj.env,'timeseries.get_range',s,{encoding:'json',compression:'none',pretty_px:'true',pretty_ts:'true',map_symbols:'false',limit:String(limits.maxMinutes+1)},true),s)});
+   return prior;}
   const activeId=await storage.get(activeKey);
   if(studyActions.includes(body.action))return await manageStudy(storage,body,activeId);
   const active=activeId?await storage.get(jobKey(activeId)):null;
@@ -203,7 +208,7 @@ export async function futuresLab(obj,body,alarm=false){
   if(state.day!==day()){state.day=day();state.estimated=0;state.downloads=0;state.ticket=null}
   if(body.action==='futuresStatus')return {futuresVersion:1,comparisonVersion:1,strategyRevision,campaignVersion,forwardStudyVersion,studyAutomationVersion:1,maxStudyCents,configured:!!env.DATABENTO_API_KEY,cache:cacheInfo(cache),defaultTickSettings,limits,estimatedReserved:state.estimated,downloads:state.downloads};
   if(body.action==='futuresCacheConfigure'){
-   need(!await discoveryBlocksPurge(storage)&&!await directorBlocksPurge(storage)&&!await directorV2BlocksPurge(storage),'Cancel the active research campaign before changing its cache.');
+   need(!await discoveryBlocksPurge(storage)&&!await directorBlocksPurge(storage)&&!await directorV2BlocksPurge(storage)&&(body.enabled===true||!await forwardBlocksPurge(storage)),'Cancel the active research campaign before changing its cache.');
    need(body.strategyRevision===strategyRevision&&body.confirm===true&&typeof body.enabled==='boolean','Explicitly confirm the current private cache setting.');
    state.ticket=null;await storage.put('futuresBudget',state);
    try{await configureCache(storage,cache,body.enabled)}catch(e){throw new LabError('Cache setting or purge failed. Check status and retry before using the cache.')}
