@@ -456,7 +456,8 @@ const server=http.createServer((req,res)=>{
    assert.match(await desk.locator('#practiceResults').innerText(),/100/);
    assert.equal(await desk.locator('#practiceResults details').count(),4);
    assert.equal(actions.length,practiceRequestCount);
-   assert.ok(await page.frames().find(f=>f.parentFrame()).evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+   const outside=await page.frames().find(f=>f.parentFrame()).evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1?[]:Array.from(document.querySelectorAll('body *')).filter(e=>{const r=e.getBoundingClientRect();return r.width&&r.right>innerWidth+1}).map(e=>({tag:e.tagName,id:e.id,cls:String(e.className),right:Math.round(e.getBoundingClientRect().right)})).slice(0,15));
+   assert.ok(await page.frames().find(f=>f.parentFrame()).evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Simulator must fit mobile viewport: '+JSON.stringify(outside));
    await page.screenshot({path:'test-screenshots/practice-'+viewport.width+'.png'});
    assert.ok(actions.every(a=>['status','decisions','labReplay','labForward','stockOpenStatus','stockOpenRegister','stockOpenHistory','stockOpenArchive','futuresStatus','futuresCacheConfigure','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresBatchQuote','futuresRunSkip','futuresStudyStatus','futuresStudyAuthorize','futuresStudyPause','futuresStudyResume','futuresDiscoveryStatus','futuresDirectorStatus','futuresDirectorV2Status','futuresDirectorV2Start','futuresResearchAudit','futuresResearchPlanStatus','futuresResearchPlanRegister','futuresResearchForwardStatus','futuresResearchForwardActivate','futuresResearchForwardCancel','futuresResearchForwardAudit','futuresResearchCollectionStatus','futuresResearchCollectionAuthorize','futuresResearchCollectionPause'].includes(a)));
    assert.deepEqual(errors,[]);

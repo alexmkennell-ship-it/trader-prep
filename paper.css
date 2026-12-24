@@ -288,3 +288,10 @@ a,summary{color:var(--tp-accent)}
 #practiceProgress{width:100%;accent-color:var(--tp-accent)}
 .practice-chart{display:block;width:100%;height:auto;max-height:220px;color:var(--tp-accent);margin-top:12px}
 #practiceResults details{padding:12px 0;border-top:1px solid var(--tp-line)}
+#practicePanel,#practiceResults,#practicePanel details,#practicePanel .intel-filters{min-width:0;max-width:100%;overflow-wrap:anywhere}
+#practicePanel .intel-filters label{display:block;min-width:0;max-width:100%}
+#practicePanel .intel-filters select,#practicePanel .intel-filters input{display:block;width:100%;max-width:100%;min-width:0;min-height:44px;margin:5px 0 8px;padding:8px;border:1px solid var(--tp-line);border-radius:9px;background:var(--tp-input);color:var(--tp-text);font:inherit;font-size:16px}
+#practicePanel .actions,#collectionPanel .actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+#practicePanel .actions button,#collectionPanel .actions button{min-width:0;max-width:100%}
+#practicePanel details summary{overflow-wrap:anywhere;cursor:pointer}
+@media(max-width:500px){#practicePanel .intel-filters{grid-template-columns:repeat(2,minmax(0,1fr))}#practicePanel .intel-filters label:has(#practiceScenario){grid-column:1/-1}}
