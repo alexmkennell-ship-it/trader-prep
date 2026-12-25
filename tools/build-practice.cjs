@@ -16,4 +16,5 @@ const parts=files.map((name,i)=>{
 });
 const core=fs.readFileSync('practice/core.js','utf8').replace(/return Object.freeze\(\{revision,scenarios,grammar,createInput,experiment\}\);\s*$/,'');
 const adaptive=fs.readFileSync('practice/adaptive.js','utf8');
-fs.writeFileSync('practice/engine.js','// Generated from production replay sources; do not edit by hand.\nconst TraderPrepPractice=(()=>{\n'+parts.join('\n')+'\n'+core+'\n'+adaptive+'\nreturn Object.freeze({revision,scenarios,grammar,createInput,experiment,adaptiveExperiment,adaptiveSchedule,detectRegime,adaptiveRevision});\n})();\n');
+const regime=fs.readFileSync('practice/regime.js','utf8');
+fs.writeFileSync('practice/engine.js','// Generated from production replay sources; do not edit by hand.\nconst TraderPrepPractice=(()=>{\n'+parts.join('\n')+'\n'+core+'\n'+adaptive+'\n'+regime+'\nreturn Object.freeze({revision,scenarios,grammar,createInput,experiment,adaptiveExperiment,adaptiveSchedule,detectRegime,adaptiveRevision,regimeExperiment,regimeObservation,regimeSchedule,regimeRoute,regimeSeeds,regimeRevision});\n})();\n');

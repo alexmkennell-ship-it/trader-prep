@@ -66,7 +66,7 @@ function tradeJournal(r,schedule,bars){
  const byTime=new Map(schedule.map(s=>[bars[s.i+1].time,s]));
  return r.trades.map(t=>{const signal=byTime.get(t.entryTime);if(!signal)throw Error('Unattributed adaptive fill');return {...t,family:signal.family,regime:signal.regime,signalBar:signal.i}});
 }
-function trainingStats(){return Object.fromEntries(Object.entries(contexts).map(([regime,families])=>[regime,Object.fromEntries(families.map(f=>[f,{base:[0,0],stress:[0,0],baseTrades:[0,0],stressTrades:[0,0],baseSessions:[0,0],stressSessions:[0,0]}]))]))}
+function trainingStats(groups=contexts){return Object.fromEntries(Object.entries(groups).map(([regime,families])=>[regime,Object.fromEntries(families.map(f=>[f,{base:[0,0],stress:[0,0],baseTrades:[0,0],stressTrades:[0,0],baseSessions:[0,0],stressSessions:[0,0]}]))]))}
 function recordTraining(stats,trades,half,stress){
  const active=new Set();
  for(const t of trades){const r=stats[t.regime][t.family],key=stress?'stress':'base';r[key][half]+=t.pnl;r[key+'Trades'][half]++;active.add(t.regime+':'+t.family)}
@@ -76,8 +76,8 @@ function recordTraining(stats,trades,half,stress){
 // contexts competed for the same family's risk budget. Require positive net
 // after both cost assumptions and 5 distinct active days in each half; weak
 // or sparse evidence yields no route. Verification never refits this map.
-function choosePolicy(stats){
- return Object.freeze(Object.fromEntries(Object.entries(contexts).map(([regime,families])=>{
+function choosePolicy(stats,groups=contexts){
+ return Object.freeze(Object.fromEntries(Object.entries(groups).map(([regime,families])=>{
   const eligible=families.filter(f=>{const x=stats[regime][f];return x.base.every(v=>v>0)&&x.stress.every(v=>v>0)&&x.baseSessions.every(v=>v>=5)&&x.stressSessions.every(v=>v>=5)});
   eligible.sort((a,b)=>stats[regime][b].stress.reduce((s,v)=>s+v,0)-stats[regime][a].stress.reduce((s,v)=>s+v,0)||families.indexOf(a)-families.indexOf(b));
   return [regime,eligible[0]??null];
