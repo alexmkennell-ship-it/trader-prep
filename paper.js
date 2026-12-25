@@ -150,7 +150,7 @@ function showStockClock(){
  label.dataset.state=state;
  const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
  if(next.textContent!==detail)next.textContent=detail;
- $('deskBuild').textContent='UI v77.8 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+ $('deskBuild').textContent='UI v77.9 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
 }
 let monitorServerAt=0,monitorReceivedAt=0;
 const monitorNow=()=>monitorServerAt?monitorServerAt+Math.max(0,Date.now()-monitorReceivedAt):Date.now();
@@ -1839,7 +1839,7 @@ function practiceControls(running){
  for(const id of practiceInputs)$(id).disabled=running;
  $('practiceRun').disabled=running;$('practiceNewSeed').disabled=running;$('practiceStopRun').disabled=!running;
  $('practiceExport').hidden=!practiceResult||running;
- $('adaptiveTab').disabled=running;$('manualPracticeTab').disabled=running;$('regimeTab').disabled=running;
+ $('adaptiveTab').disabled=running;$('manualPracticeTab').disabled=running;$('regimeTab').disabled=running;$('diagnosticTab').disabled=running;
 }
 function practiceOptions(){
  const engine=TraderPrepPractice;
@@ -1886,7 +1886,7 @@ if(typeof TraderPrepPractice!=='undefined'){
  practiceOptions();
  $('practiceNewSeed').onclick=()=>{$('practiceSeed').value=String(crypto.getRandomValues(new Uint32Array(1))[0]>>>1)};
  $('practiceRun').onclick=()=>{
-  if(practiceJob||adaptiveJob||regimeJob)return;practiceResult=null;hide('practiceResults');hide('practiceExport');
+  if(practiceJob||adaptiveJob||regimeJob||diagnosticJob)return;practiceResult=null;hide('practiceResults');hide('practiceExport');
   try{
    const config={exit:'bracket'};for(const [key,id] of Object.entries(practiceFields)){const value=$(id).value;config[key]=['lookback','threshold','stop','ratio'].includes(key)?Number(value):value}
    if(!$('practiceSeed').value.trim())throw Error('Enter a whole-number seed.');
@@ -1902,12 +1902,12 @@ if(typeof TraderPrepPractice!=='undefined'){
 const adaptiveRegimes={compression:'Compression',opening:'Opening momentum',trend:'Trend',range:'Range',quiet:'Quiet',shock:'Volatility shock',uncertain:'Uncertain'};
 let adaptiveJob=null,adaptiveReport=null,adaptiveSerial=0;
 function chooseSimulator(mode){
- for(const [key,tab,panel] of [['regime','regimeTab','regimePanel'],['adaptive','adaptiveTab','adaptivePanel'],['manual','manualPracticeTab','manualPracticePanel']]){
+ for(const [key,tab,panel] of [['diagnostic','diagnosticTab','diagnosticPanel'],['regime','regimeTab','regimePanel'],['adaptive','adaptiveTab','adaptivePanel'],['manual','manualPracticeTab','manualPracticePanel']]){
   $(tab).setAttribute('aria-pressed',mode===key);$(panel).hidden=mode!==key;
  }
 }
 function adaptiveControls(running){
- for(const id of ['adaptiveProduct','adaptiveSessions','adaptiveSeed','adaptiveRun','adaptiveNewSeed','adaptiveTab','manualPracticeTab','regimeTab'])$(id).disabled=running;
+ for(const id of ['adaptiveProduct','adaptiveSessions','adaptiveSeed','adaptiveRun','adaptiveNewSeed','adaptiveTab','manualPracticeTab','regimeTab','diagnosticTab'])$(id).disabled=running;
  $('adaptiveStop').disabled=!running;$('adaptiveExport').hidden=!adaptiveReport||running;
 }
 function adaptiveSeedNote(){
@@ -1954,7 +1954,7 @@ if(typeof TraderPrepPractice!=='undefined'&&TraderPrepPractice.adaptiveExperimen
  $('adaptiveNewSeed').onclick=()=>{$('adaptiveSeed').value=String(crypto.getRandomValues(new Uint32Array(1))[0]>>>1);adaptiveSeedNote()};
  adaptiveSeedNote();
  $('adaptiveRun').onclick=()=>{
-  if(adaptiveJob||practiceJob||regimeJob)return;adaptiveReport=null;hide('adaptiveResults');hide('adaptiveExport');
+  if(adaptiveJob||practiceJob||regimeJob||diagnosticJob)return;adaptiveReport=null;hide('adaptiveResults');hide('adaptiveExport');
   try{
    if(!$('adaptiveSeed').value.trim())throw Error('Enter a whole-number seed.');
    adaptiveJob=TraderPrepPractice.adaptiveExperiment({product:$('adaptiveProduct').value,seed:Number($('adaptiveSeed').value),sessions:Number($('adaptiveSessions').value)});
@@ -1969,7 +1969,7 @@ if(typeof TraderPrepPractice!=='undefined'&&TraderPrepPractice.adaptiveExperimen
 const regimeNames={legacy:'V77.7-style route map',split:'Breakout-aware map',volume:'Volume confirmation',volatility:'Volatility confirmation',both:'Both confirmations',noPlantBoth:'Primary · no planted training'};
 let regimeJob=null,regimeReport=null,regimeSerial=0;
 function regimeControls(running){
- for(const id of ['regimeProduct','regimeSessions','regimeSeed','regimeRun','regimeNewSeed','regimeTab','adaptiveTab','manualPracticeTab'])$(id).disabled=running;
+ for(const id of ['regimeProduct','regimeSessions','regimeSeed','regimeRun','regimeNewSeed','regimeTab','adaptiveTab','manualPracticeTab','diagnosticTab'])$(id).disabled=running;
  $('regimeStop').disabled=!running;$('regimeExport').hidden=!regimeReport||running;
 }
 function regimeSeedNote(){
@@ -2024,7 +2024,7 @@ if(typeof TraderPrepPractice!=='undefined'&&TraderPrepPractice.regimeExperiment)
  $('regimeNewSeed').onclick=()=>{$('regimeSeed').value=String(crypto.getRandomValues(new Uint32Array(1))[0]>>>1);regimeSeedNote()};
  regimeSeedNote();
  $('regimeRun').onclick=()=>{
-  if(regimeJob||adaptiveJob||practiceJob)return;regimeReport=null;hide('regimeResults');hide('regimeExport');
+  if(regimeJob||adaptiveJob||practiceJob||diagnosticJob)return;regimeReport=null;hide('regimeResults');hide('regimeExport');
   try{
    if(!$('regimeSeed').value.trim())throw Error('Enter a whole-number seed.');
    regimeJob=TraderPrepPractice.regimeExperiment({product:$('regimeProduct').value,seed:Number($('regimeSeed').value),sessions:Number($('regimeSessions').value)});
@@ -2033,6 +2033,88 @@ if(typeof TraderPrepPractice!=='undefined'&&TraderPrepPractice.regimeExperiment)
  };
  $('regimeStop').onclick=()=>{regimeSerial++;regimeJob=null;regimeReport=null;regimeControls(false);hide('regimeResults');$('regimeStatus').textContent='Stopped · partial results discarded. No research records changed.'};
  $('regimeExport').onclick=()=>{if(regimeReport)downloadStudyJSON(regimeReport,'TraderPrep-regime-'+regimeReport.options.product+'-'+regimeReport.options.seeds.discovery+'.json')};
+}
+
+// V77.9: diagnostics are browser-local and do not access paper desk state.
+const diagnosticNames={none:'No confirmation',volume:'Volume',volatility:'Volatility',both:'Both confirmations',primary:'Discovery-selected routes'};
+const diagnosticContext=k=>k==='breakout'?'Developing breakout':adaptiveRegimes[k]??k;
+let diagnosticJob=null,diagnosticReport=null,diagnosticSerial=0;
+function diagnosticControls(running){
+ for(const id of ['diagnosticProduct','diagnosticSessions','diagnosticSeed','diagnosticRun','diagnosticNewSeed','diagnosticTab','regimeTab','adaptiveTab','manualPracticeTab'])$(id).disabled=running;
+ $('diagnosticStop').disabled=!running;$('diagnosticExport').hidden=!diagnosticReport||running;
+}
+function diagnosticSeedNote(){
+ const raw=$('diagnosticSeed').value,seed=Number(raw);$('diagnosticSeedNote').textContent=raw.trim()&&Number.isInteger(seed)&&seed>=0&&seed<=2147483647?'Verification seeds: '+TraderPrepPractice.regimeSeeds(seed).join(' / ')+' · fixed at start.':'Enter a whole-number seed.';
+}
+function diagnosticMean(sum,n){return n?money(sum/n):'—'}
+function renderDiagnostic(r){
+ const out=$('diagnosticResults');out.replaceChildren();show('diagnosticResults');
+ item(out,'Primary verdict',r.status,'Frozen routes · only non-planted verification contributes to the verdict. No strategy approved for trading.');
+ adaptiveMetric(out,'Primary · non-planted',r.results.overall.primary.ordinary);
+ adaptiveMetric(out,'Primary · planted',r.results.overall.primary.planted);
+ const control=regimeDetail(out,'Calibration · can the lab detect a known edge?');control.open=true;
+ item(control,'Paired control check',r.calibration.passed?'Passed':'Inconclusive / failed','Known artificial cue must pass; paired random continuation must not pass. This validates a fixed control, not general market skill.');
+ for(const [k,v] of Object.entries(r.calibration.verdicts)){
+  item(control,k==='edge'?'Known planted continuation':'No-edge random continuation',v.accepted?'Accepted':'Not accepted','Discovery '+(v.discoveryEligible?'eligible':'ineligible')+' · verification stress '+r.calibration.verification.map(x=>money(x[k].stress)).join(' / '));
+ }
+ const independent=regimeDetail(out,'Independent confirmation maps · verification');independent.open=true;
+ for(const [k,m] of Object.entries(r.results.overall)){
+  const n=k==='primary'?Object.values(r.policies.primary).filter(Boolean).length:Object.values(r.policies[k]).filter(Boolean).length;
+  item(independent,diagnosticNames[k],money(m.ordinary.pnl),n+' frozen routes · '+m.ordinary.trades+' non-planted trades · stress '+money(m.ordinary.stress)+' · shuffled '+money(m.ordinary.random)+' · planted '+money(m.planted.pnl));
+ }
+ const seeds=regimeDetail(out,'Primary · three independent verification sets');
+ for(const set of r.results.verification)adaptiveMetric(seeds,'Seed '+set.seed,set.variants.primary.ordinary);
+ const route=regimeDetail(out,'Primary frozen route map');
+ for(const [context,p] of Object.entries(r.policies.primary))item(route,diagnosticContext(context),p?practiceNames[p.family]:'Stand aside',p?diagnosticNames[p.filter]:'No eligible candidate');
+ const training=regimeDetail(out,'Discovery evidence · all entry candidates');
+ for(const [k,contexts] of Object.entries(r.training)){
+  const d=regimeDetail(training,diagnosticNames[k]+' · independent fitting');
+  const candidates=Object.entries(contexts).flatMap(([regime,fs])=>Object.entries(fs).map(([family,x])=>({regime,family,x}))).sort((a,b)=>b.x.stress.reduce((s,v)=>s+v,0)-a.x.stress.reduce((s,v)=>s+v,0));
+  for(const {regime,family,x} of candidates){
+   const eligible=r.policies[k][regime]===family;
+   item(d,practiceNames[family]+' · '+diagnosticContext(regime),money(x.stress.reduce((s,v)=>s+v,0)),(eligible?'Selected · ':'')+'Base halves '+x.base.map(money).join(' / ')+' · stress halves '+x.stress.map(money).join(' / ')+' · stress active days '+x.stressSessions.join(' / '));
+  }
+ }
+ const entry=regimeDetail(out,'Entry quality · discovery only');entry.open=true;
+ item(entry,'10-bar mark','Diagnostic only','Earliest raw signal per family and session, even outside the route map. When modeled entry fills, compare its 10-bar mark after costs (ignores actual protective exits). Repeated families can overlap.');
+ for(const [f,bins] of Object.entries(r.diagnostics.entry)){
+  const b=bins.all;if(!b)continue;
+  const d=regimeDetail(entry,practiceNames[f]+' · '+diagnosticMean(b.horizonNet,b.fills)+' / filled entry');
+  for(const [k,x] of Object.entries(bins)){
+   const [type,value]=k.split(':');const label=type==='regime'?diagnosticContext(value):type==='confirmation'?diagnosticNames[value]:value?type+' · '+value:'All sampled entries';
+   item(d,label,diagnosticMean(x.horizonNet,x.fills),x.fills+' / '+x.signals+' fills · '+x.horizonPositive+' positive 10-bar marks · '+x.bracketWins+' bracket wins · bracket avg '+diagnosticMean(x.bracketNet,x.fills));
+  }
+ }
+ const exit=regimeDetail(out,'Exit quality · matched discovery entries');exit.open=true;
+ for(const [f,b] of Object.entries(r.diagnostics.exits)){
+  const d=regimeDetail(exit,practiceNames[f]+' · '+b.matched+' matched entries');
+  for(const [k,x] of Object.entries(b.base))item(d,practiceNames[k],diagnosticMean(x,b.matched),'Average stressed '+diagnosticMean(b.stress[k],b.matched)+' · same entry and original bracket risk; no replacement trades');
+ }
+ const note=document.createElement('p');note.className='futures-note';note.textContent='Discovery diagnostics are exploratory; raw signals outside the predefined route map are not candidates for automatic selection. Control pairs are separate from normal training and deliberately simplified. Synthetic results do not establish market profitability. Export the report for full discovery samples and verification fills.';out.append(note);
+}
+function diagnosticStep(serial){
+ if(serial!==diagnosticSerial||!diagnosticJob)return;
+ try{
+  const s=diagnosticJob.step(2);$('diagnosticProgress').value=100*s.done/s.total;
+  $('diagnosticStatus').textContent=(s.phase==='discovery'?'Discovery':'Verification '+s.verification+'/3')+(s.calibration?' · paired calibration':'')+' · '+s.done+' / '+s.total+' work units';
+  if(!s.completed){setTimeout(()=>diagnosticStep(serial),0);return}
+  diagnosticReport=diagnosticJob.report();diagnosticJob=null;renderDiagnostic(diagnosticReport);$('diagnosticStatus').textContent='Completed · synthetic strategy diagnostics only.';
+ }catch(e){diagnosticJob=null;diagnosticReport=null;hide('diagnosticResults');$('diagnosticStatus').textContent=e.message}
+ diagnosticControls(false);
+}
+if(typeof TraderPrepPractice!=='undefined'&&TraderPrepPractice.diagnosticExperiment){
+ $('diagnosticTab').onclick=()=>chooseSimulator('diagnostic');$('diagnosticSeed').oninput=diagnosticSeedNote;
+ $('diagnosticNewSeed').onclick=()=>{$('diagnosticSeed').value=String(crypto.getRandomValues(new Uint32Array(1))[0]>>>1);diagnosticSeedNote()};diagnosticSeedNote();
+ $('diagnosticRun').onclick=()=>{
+  if(diagnosticJob||regimeJob||adaptiveJob||practiceJob)return;diagnosticReport=null;hide('diagnosticResults');hide('diagnosticExport');
+  try{
+   if(!$('diagnosticSeed').value.trim())throw Error('Enter a whole-number seed.');
+   diagnosticJob=TraderPrepPractice.diagnosticExperiment({product:$('diagnosticProduct').value,seed:Number($('diagnosticSeed').value),sessions:Number($('diagnosticSessions').value)});
+   diagnosticControls(true);show('diagnosticProgress');$('diagnosticProgress').value=0;diagnosticStep(++diagnosticSerial);
+  }catch(e){diagnosticJob=null;diagnosticControls(false);$('diagnosticStatus').textContent=e.message}
+ };
+ $('diagnosticStop').onclick=()=>{diagnosticSerial++;diagnosticJob=null;diagnosticReport=null;diagnosticControls(false);hide('diagnosticResults');$('diagnosticStatus').textContent='Stopped · partial results discarded. No research records changed.'};
+ $('diagnosticExport').onclick=()=>{if(diagnosticReport)downloadStudyJSON(diagnosticReport,'TraderPrep-diagnostic-'+diagnosticReport.options.product+'-'+diagnosticReport.options.seeds.discovery+'.json')};
 }
 
 // Separate acquisition authorization, never sent by the simulator.
