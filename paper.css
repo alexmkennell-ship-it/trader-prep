@@ -306,3 +306,10 @@ a,summary{color:var(--tp-accent)}
 #regimeProgress{width:100%;accent-color:var(--tp-accent)}
 #regimeResults details{padding:10px 0;border-top:1px solid var(--tp-line)}
 #regimeResults details details{margin-left:10px}
+
+/* V77.9 diagnostic lab */
+#practicePanel .lab-navigation{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(min-width:680px){#practicePanel .lab-navigation{grid-template-columns:repeat(4,minmax(0,1fr))}}
+#diagnosticProgress{width:100%;accent-color:var(--tp-accent)}
+#diagnosticResults details{padding:10px 0;border-top:1px solid var(--tp-line)}
+#diagnosticResults details details{margin-left:10px}

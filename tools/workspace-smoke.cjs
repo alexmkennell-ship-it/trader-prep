@@ -142,9 +142,9 @@ const server=http.createServer((req,res)=>{
    await desk.locator('#pass').fill('mock-desk-passcode-for-browser-smoke-test-only');
    await desk.locator('#unlock').click();
    await desk.locator('#balance').waitFor({state:'visible'});
-   assert.match(await desk.locator('#deskBuild').textContent(),/UI v77\.8.*Engine v71/);
+   assert.match(await desk.locator('#deskBuild').textContent(),/UI v77\.9.*Engine v71/);
    assert.equal(await desk.locator('#deskBuild').isVisible(),false);
-   assert.equal(await page.locator('#appVersion').innerText(),'v77.8');
+   assert.equal(await page.locator('#appVersion').innerText(),'v77.9');
    assert.equal(await desk.locator('#demoBanner').isVisible(),false);
    await page.locator('[data-page="journal"]').click();
    await desk.locator('#historyModal').waitFor({state:'visible'});
@@ -485,6 +485,21 @@ const server=http.createServer((req,res)=>{
     await desk.locator('#regimeStatus').filter({hasText:'Completed · synthetic regime'}).waitFor({timeout:120000});
     assert.match(await desk.locator('#regimeResults').innerText(),/Primary verdict/);
     assert.equal(await desk.locator('#regimeExport').isVisible(),true);
+    assert.equal(actions.length,practiceRequestCount);
+   }
+
+   await desk.locator('#diagnosticTab').click();
+   assert.equal(await desk.locator('#diagnosticRun').isDisabled(),false);
+   assert.ok(await page.frames().find(f=>f.parentFrame()).evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Diagnostics fit viewport');
+   await desk.locator('#diagnosticRun').click();await desk.locator('#diagnosticStop').click();
+   assert.match(await desk.locator('#diagnosticStatus').innerText(),/Stopped/);
+   assert.equal(actions.length,practiceRequestCount);
+   if(viewport.width>500){
+    await desk.locator('#diagnosticRun').click();
+    await desk.locator('#diagnosticStatus').filter({hasText:'Completed · synthetic strategy diagnostics'}).waitFor({timeout:120000});
+    assert.match(await desk.locator('#diagnosticResults').innerText(),/Calibration/);
+    assert.match(await desk.locator('#diagnosticResults').innerText(),/Entry quality/);
+    assert.equal(await desk.locator('#diagnosticExport').isVisible(),true);
     assert.equal(actions.length,practiceRequestCount);
    }
 
