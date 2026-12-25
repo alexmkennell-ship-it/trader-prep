@@ -142,9 +142,9 @@ const server=http.createServer((req,res)=>{
    await desk.locator('#pass').fill('mock-desk-passcode-for-browser-smoke-test-only');
    await desk.locator('#unlock').click();
    await desk.locator('#balance').waitFor({state:'visible'});
-   assert.match(await desk.locator('#deskBuild').textContent(),/UI v77\.9.*Engine v71/);
+   assert.match(await desk.locator('#deskBuild').textContent(),/UI v78\.0.*Engine v71/);
    assert.equal(await desk.locator('#deskBuild').isVisible(),false);
-   assert.equal(await page.locator('#appVersion').innerText(),'v77.9');
+   assert.equal(await page.locator('#appVersion').innerText(),'v78.0');
    assert.equal(await desk.locator('#demoBanner').isVisible(),false);
    await page.locator('[data-page="journal"]').click();
    await desk.locator('#historyModal').waitFor({state:'visible'});
@@ -500,6 +500,22 @@ const server=http.createServer((req,res)=>{
     assert.match(await desk.locator('#diagnosticResults').innerText(),/Calibration/);
     assert.match(await desk.locator('#diagnosticResults').innerText(),/Entry quality/);
     assert.equal(await desk.locator('#diagnosticExport').isVisible(),true);
+    assert.equal(actions.length,practiceRequestCount);
+   }
+
+   await desk.locator('#hypothesisTab').click();
+   assert.equal(await desk.locator('#hypothesisRun').isDisabled(),false);
+   assert.ok(await page.frames().find(f=>f.parentFrame()).evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Hypotheses fit viewport');
+   await desk.locator('#hypothesisSessions').selectOption('100');
+   await desk.locator('#hypothesisRun').click();await desk.locator('#hypothesisStop').click();
+   assert.match(await desk.locator('#hypothesisStatus').innerText(),/Stopped/);
+   assert.equal(actions.length,practiceRequestCount);
+   if(viewport.width>500){
+    await desk.locator('#hypothesisRun').click();
+    await desk.locator('#hypothesisStatus').filter({hasText:'Completed · frozen synthetic hypotheses'}).waitFor({timeout:120000});
+    assert.match(await desk.locator('#hypothesisResults').innerText(),/Hypothesis verdict/);
+    assert.match(await desk.locator('#hypothesisResults').innerText(),/Shuffled/);
+    assert.equal(await desk.locator('#hypothesisExport').isVisible(),true);
     assert.equal(actions.length,practiceRequestCount);
    }
 

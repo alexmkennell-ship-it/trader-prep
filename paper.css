@@ -313,3 +313,9 @@ a,summary{color:var(--tp-accent)}
 #diagnosticProgress{width:100%;accent-color:var(--tp-accent)}
 #diagnosticResults details{padding:10px 0;border-top:1px solid var(--tp-line)}
 #diagnosticResults details details{margin-left:10px}
+
+/* V78.0 frozen hypothesis lab */
+#practicePanel .lab-navigation #hypothesisTab{grid-column:1/-1}
+#hypothesisProgress{width:100%;accent-color:var(--tp-accent)}
+#hypothesisResults details{padding:10px 0;border-top:1px solid var(--tp-line)}
+#hypothesisResults details details{margin-left:10px}
