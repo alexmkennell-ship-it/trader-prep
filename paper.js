@@ -150,7 +150,7 @@ function showStockClock(){
  label.dataset.state=state;
  const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
  if(next.textContent!==detail)next.textContent=detail;
- $('deskBuild').textContent='UI v77.7 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+ $('deskBuild').textContent='UI v77.8 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
 }
 let monitorServerAt=0,monitorReceivedAt=0;
 const monitorNow=()=>monitorServerAt?monitorServerAt+Math.max(0,Date.now()-monitorReceivedAt):Date.now();
@@ -1839,7 +1839,7 @@ function practiceControls(running){
  for(const id of practiceInputs)$(id).disabled=running;
  $('practiceRun').disabled=running;$('practiceNewSeed').disabled=running;$('practiceStopRun').disabled=!running;
  $('practiceExport').hidden=!practiceResult||running;
- $('adaptiveTab').disabled=running;$('manualPracticeTab').disabled=running;
+ $('adaptiveTab').disabled=running;$('manualPracticeTab').disabled=running;$('regimeTab').disabled=running;
 }
 function practiceOptions(){
  const engine=TraderPrepPractice;
@@ -1886,7 +1886,7 @@ if(typeof TraderPrepPractice!=='undefined'){
  practiceOptions();
  $('practiceNewSeed').onclick=()=>{$('practiceSeed').value=String(crypto.getRandomValues(new Uint32Array(1))[0]>>>1)};
  $('practiceRun').onclick=()=>{
-  if(practiceJob)return;practiceResult=null;hide('practiceResults');hide('practiceExport');
+  if(practiceJob||adaptiveJob||regimeJob)return;practiceResult=null;hide('practiceResults');hide('practiceExport');
   try{
    const config={exit:'bracket'};for(const [key,id] of Object.entries(practiceFields)){const value=$(id).value;config[key]=['lookback','threshold','stop','ratio'].includes(key)?Number(value):value}
    if(!$('practiceSeed').value.trim())throw Error('Enter a whole-number seed.');
@@ -1901,12 +1901,13 @@ if(typeof TraderPrepPractice!=='undefined'){
 // V77.7 browser-only adaptive research. Separate from desk and forward state.
 const adaptiveRegimes={compression:'Compression',opening:'Opening momentum',trend:'Trend',range:'Range',quiet:'Quiet',shock:'Volatility shock',uncertain:'Uncertain'};
 let adaptiveJob=null,adaptiveReport=null,adaptiveSerial=0;
-function chooseSimulator(adaptive){
- $('adaptiveTab').setAttribute('aria-pressed',adaptive);$('manualPracticeTab').setAttribute('aria-pressed',!adaptive);
- $('adaptivePanel').hidden=!adaptive;$('manualPracticePanel').hidden=adaptive;
+function chooseSimulator(mode){
+ for(const [key,tab,panel] of [['regime','regimeTab','regimePanel'],['adaptive','adaptiveTab','adaptivePanel'],['manual','manualPracticeTab','manualPracticePanel']]){
+  $(tab).setAttribute('aria-pressed',mode===key);$(panel).hidden=mode!==key;
+ }
 }
 function adaptiveControls(running){
- for(const id of ['adaptiveProduct','adaptiveSessions','adaptiveSeed','adaptiveRun','adaptiveNewSeed','adaptiveTab','manualPracticeTab'])$(id).disabled=running;
+ for(const id of ['adaptiveProduct','adaptiveSessions','adaptiveSeed','adaptiveRun','adaptiveNewSeed','adaptiveTab','manualPracticeTab','regimeTab'])$(id).disabled=running;
  $('adaptiveStop').disabled=!running;$('adaptiveExport').hidden=!adaptiveReport||running;
 }
 function adaptiveSeedNote(){
@@ -1948,12 +1949,12 @@ function adaptiveStep(serial){
  adaptiveControls(false);
 }
 if(typeof TraderPrepPractice!=='undefined'&&TraderPrepPractice.adaptiveExperiment){
- $('adaptiveTab').onclick=()=>chooseSimulator(true);$('manualPracticeTab').onclick=()=>chooseSimulator(false);
+ $('adaptiveTab').onclick=()=>chooseSimulator('adaptive');$('manualPracticeTab').onclick=()=>chooseSimulator('manual');
  $('adaptiveSeed').oninput=adaptiveSeedNote;
  $('adaptiveNewSeed').onclick=()=>{$('adaptiveSeed').value=String(crypto.getRandomValues(new Uint32Array(1))[0]>>>1);adaptiveSeedNote()};
  adaptiveSeedNote();
  $('adaptiveRun').onclick=()=>{
-  if(adaptiveJob||practiceJob)return;adaptiveReport=null;hide('adaptiveResults');hide('adaptiveExport');
+  if(adaptiveJob||practiceJob||regimeJob)return;adaptiveReport=null;hide('adaptiveResults');hide('adaptiveExport');
   try{
    if(!$('adaptiveSeed').value.trim())throw Error('Enter a whole-number seed.');
    adaptiveJob=TraderPrepPractice.adaptiveExperiment({product:$('adaptiveProduct').value,seed:Number($('adaptiveSeed').value),sessions:Number($('adaptiveSessions').value)});
@@ -1962,6 +1963,76 @@ if(typeof TraderPrepPractice!=='undefined'&&TraderPrepPractice.adaptiveExperimen
  };
  $('adaptiveStop').onclick=()=>{adaptiveSerial++;adaptiveJob=null;adaptiveReport=null;adaptiveControls(false);hide('adaptiveResults');$('adaptiveStatus').textContent='Stopped · partial results discarded. No research records changed.'};
  $('adaptiveExport').onclick=()=>{if(adaptiveReport)downloadStudyJSON(adaptiveReport,'TraderPrep-adaptive-'+adaptiveReport.options.product+'-'+adaptiveReport.options.seeds.discovery+'.json')};
+}
+
+// V77.8 multi-seed synthetic research, isolated from all desk APIs.
+const regimeNames={legacy:'V77.7-style route map',split:'Breakout-aware map',volume:'Volume confirmation',volatility:'Volatility confirmation',both:'Both confirmations',noPlantBoth:'Primary · no planted training'};
+let regimeJob=null,regimeReport=null,regimeSerial=0;
+function regimeControls(running){
+ for(const id of ['regimeProduct','regimeSessions','regimeSeed','regimeRun','regimeNewSeed','regimeTab','adaptiveTab','manualPracticeTab'])$(id).disabled=running;
+ $('regimeStop').disabled=!running;$('regimeExport').hidden=!regimeReport||running;
+}
+function regimeSeedNote(){
+ const raw=$('regimeSeed').value,seed=Number(raw);$('regimeSeedNote').textContent=raw.trim()&&Number.isInteger(seed)&&seed>=0&&seed<=2147483647?'Verification seeds: '+TraderPrepPractice.regimeSeeds(seed).join(' / ')+' · fixed at start.':'Enter a whole-number seed.';
+}
+function regimeDetail(parent,label){
+ const d=document.createElement('details'),s=document.createElement('summary');s.textContent=label;d.append(s);parent.append(d);return d;
+}
+function renderRegime(report){
+ const out=$('regimeResults');out.replaceChildren();show('regimeResults');
+ const v=report.results.overall,p=v.noPlantBoth;
+ item(out,'Primary verdict',report.status,'Synthetic only · no planted breakouts in discovery or primary score. No strategy is approved for trading.');
+ adaptiveMetric(out,'Primary · non-planted sessions',p.ordinary);
+ adaptiveMetric(out,'Same policy · planted sessions',p.planted);
+ item(out,'Stand aside benchmark','$0.00','No-trade remains available; all portfolios use separate daily risk budgets.');
+ const seeds=regimeDetail(out,'Three independent verification sets');seeds.open=true;
+ for(const set of report.results.verification)adaptiveMetric(seeds,'Seed '+set.seed+' · non-planted',set.variants.noPlantBoth.ordinary);
+ const variants=regimeDetail(out,'Compare confirmation filters');variants.open=true;
+ for(const [k,m] of Object.entries(v)){
+  item(variants,regimeNames[k],money(m.ordinary.pnl),m.ordinary.trades+' non-planted trades · stressed '+money(m.ordinary.stress)+' · shuffled '+money(m.ordinary.random)+' · planted '+money(m.planted.pnl)+' · all '+money(m.all.pnl));
+ }
+ const maps=regimeDetail(out,'Frozen discovery route maps');
+ for(const [name,policy] of Object.entries(report.policies)){
+  const d=regimeDetail(maps,regimeNames[name]);
+  for(const [regime,f] of Object.entries(policy)){
+   const x=f&&report.training[name][regime][f];
+   item(d,regime==='breakout'?'Developing breakout':adaptiveRegimes[regime],f?practiceNames[f]:'Stand aside',x?'Discovery stressed halves '+x.stress.map(money).join(' / ')+' · active days '+x.stressSessions.join(' / '):'No eligible route');
+  }
+ }
+ const diagnostics=regimeDetail(out,'Detected market contexts · non-planted');
+ const rows=report.journal.filter(x=>x.condition!=='breakout'),baseTrades=rows.flatMap(x=>x.variants.noPlantBoth.trades);
+ for(const regime of Object.keys(report.contexts)){
+  const n=rows.reduce((sum,x)=>sum+x.regimeBars[regime],0),trades=baseTrades.filter(x=>x.regime===regime);
+  item(diagnostics,regime==='breakout'?'Developing breakout':adaptiveRegimes[regime],String(n)+' bars',trades.length+' primary fills · '+money(trades.reduce((sum,t)=>sum+t.pnl,0)));
+ }
+ const conditions=regimeDetail(out,'Primary results by generated condition');
+ for(const [key,r] of Object.entries(p.all.conditions))item(conditions,TraderPrepPractice.scenarios[key],money(r.pnl),r.sessions+' sessions · '+r.trades+' trades · stressed '+money(r.stress));
+ const note=document.createElement('p');note.className='futures-note';note.textContent='The volume and volatility thresholds are fixed at 1.25× trailing averages. Comparison filters share a discovery map; the primary map is fitted only on non-planted sessions. These are simplified synthetic conditions, not independent evidence of a real market edge. Export all verification fills and the frozen maps.';out.append(note);
+}
+function regimeStep(serial){
+ if(serial!==regimeSerial||!regimeJob)return;
+ try{
+  const s=regimeJob.step(2);$('regimeProgress').value=100*s.done/s.total;
+  $('regimeStatus').textContent=(s.phase==='discovery'?'Discovery':'Verification '+s.verification+'/3')+' · '+s.done+' / '+s.total+' sessions';
+  if(!s.completed){setTimeout(()=>regimeStep(serial),0);return}
+  regimeReport=regimeJob.report();regimeJob=null;renderRegime(regimeReport);$('regimeStatus').textContent='Completed · synthetic regime research only.';
+ }catch(e){regimeJob=null;regimeReport=null;hide('regimeResults');$('regimeStatus').textContent=e.message}
+ regimeControls(false);
+}
+if(typeof TraderPrepPractice!=='undefined'&&TraderPrepPractice.regimeExperiment){
+ $('regimeTab').onclick=()=>chooseSimulator('regime');$('regimeSeed').oninput=regimeSeedNote;
+ $('regimeNewSeed').onclick=()=>{$('regimeSeed').value=String(crypto.getRandomValues(new Uint32Array(1))[0]>>>1);regimeSeedNote()};
+ regimeSeedNote();
+ $('regimeRun').onclick=()=>{
+  if(regimeJob||adaptiveJob||practiceJob)return;regimeReport=null;hide('regimeResults');hide('regimeExport');
+  try{
+   if(!$('regimeSeed').value.trim())throw Error('Enter a whole-number seed.');
+   regimeJob=TraderPrepPractice.regimeExperiment({product:$('regimeProduct').value,seed:Number($('regimeSeed').value),sessions:Number($('regimeSessions').value)});
+   regimeControls(true);show('regimeProgress');$('regimeProgress').value=0;regimeStep(++regimeSerial);
+  }catch(e){regimeJob=null;regimeControls(false);$('regimeStatus').textContent=e.message}
+ };
+ $('regimeStop').onclick=()=>{regimeSerial++;regimeJob=null;regimeReport=null;regimeControls(false);hide('regimeResults');$('regimeStatus').textContent='Stopped · partial results discarded. No research records changed.'};
+ $('regimeExport').onclick=()=>{if(regimeReport)downloadStudyJSON(regimeReport,'TraderPrep-regime-'+regimeReport.options.product+'-'+regimeReport.options.seeds.discovery+'.json')};
 }
 
 // Separate acquisition authorization, never sent by the simulator.
