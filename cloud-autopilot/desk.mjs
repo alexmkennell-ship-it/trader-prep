@@ -1,3 +1,4 @@
+import {stockHistory,stockHistoryAction} from './stock-history.mjs';
 import {collectionActions} from './research-collection.mjs';
 import {stockOpen,stockOpenActions} from './stock-open.mjs';
 import {selectedModel,responseOptions} from './ai-model.mjs';
@@ -38,7 +39,7 @@ export async function route(req,env){
  let action;
  try{action=JSON.parse(body)?.action}catch{return response({error:'Invalid request'},400)}
  if(action==='futuresDiscoveryTick')return response({error:'Internal action'},404);
- const dest=stockOpenActions.has(action)?'stock-open-v1':futuresActions.has(action)?futuresObjectName:action==='labReplay'||action==='labForward'?'strategy-lab-v1':'singleton';
+ const dest=action===stockHistoryAction?'stock-history-v1':stockOpenActions.has(action)?'stock-open-v1':futuresActions.has(action)?futuresObjectName:action==='labReplay'||action==='labForward'?'strategy-lab-v1':'singleton';
  return env.AUTOPILOT.getByName(dest).fetch('https://internal/desk',{method:'POST',body});
 }
 async function api(env,path,body,method=body?'POST':'GET'){
@@ -546,6 +547,7 @@ async function run(obj,body,tick){
 export async function handle(obj,req,tick=false){
  let body={};
  if(!tick)try{body=await req.json();if(!body?.action)throw Error()}catch{return response({error:'Invalid request.'},400)}
+ if(body.action===stockHistoryAction){const result=await stockHistory(obj,body);return response(result,result.error?400:200);}
  if(stockOpenActions.has(body.action)){const result=await stockOpen(obj,body);return response(result,result.error?400:200);}
  if(futuresActions.has(body.action)){
   const result=await futuresLab(obj,body);return response(result,result.error?400:200);
@@ -599,3 +601,4 @@ export async function handle(obj,req,tick=false){
  catch(e){return response({error:safe(e)},400)}
  finally{obj.tradeGeneration=(obj.tradeGeneration||0)+1;if(!emergency)obj.deskBusy=false;const state=await obj.deskReady;if(state?.lateWatch?.length&&!state.auto){try{await obj.ctx.storage.setAlarm(Date.now()+60000)}catch{console.warn('Late-order alarm unavailable')}}}
 }
+
