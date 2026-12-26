@@ -14,7 +14,7 @@ export function stockHistoryRequest(body,now=Date.now()){
 }
 async function get(env,url,fetcher){
  if(!env.ALPACA_PAPER_KEY||!env.ALPACA_PAPER_SECRET)throw Error('Alpaca data credentials unavailable.');
- const r=await fetcher(url,{method:'GET',redirect:'error',signal:AbortSignal.timeout(12000),headers:{'APCA-API-KEY-ID':env.ALPACA_PAPER_KEY,'APCA-API-SECRET-KEY':env.ALPACA_PAPER_SECRET}});
+ const r=await fetcher(url,{method:'GET',redirect:'manual',signal:AbortSignal.timeout(12000),headers:{'APCA-API-KEY-ID':env.ALPACA_PAPER_KEY,'APCA-API-SECRET-KEY':env.ALPACA_PAPER_SECRET}});
  if(!r.ok)throw Error('Alpaca historical data HTTP '+r.status+'. No alternative feed was requested.');
  return r.json();
 }
