@@ -1,5 +1,6 @@
 // Research-only Alpaca historical data. No order, AI, or paid data endpoints.
 export const stockHistoryAction='stockHistoryWeek';
+export const stockHistoryCacheAction='stockHistoryCacheWeek';
 export const stockHistorySymbols=['SPY','QQQ','NVDA','AAPL','TSLA'];
 const DAY=86400000,MAX_NEW_WEEKS=60,MIN_DATE=Date.UTC(2016,0,1);
 const tz=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
@@ -7,10 +8,10 @@ const day=ms=>new Date(ms).toISOString().slice(0,10);
 function date(v){if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v))throw Error('Invalid history week.');const t=Date.parse(v+'T00:00:00Z');if(!Number.isFinite(t)||day(t)!==v)throw Error('Invalid history week.');return t}
 function wall(ms){const p=Object.fromEntries(tz.formatToParts(ms).map(x=>[x.type,x.value]));return {date:p.year+'-'+p.month+'-'+p.day,m:+p.hour*60+ +p.minute}}
 export function stockHistoryRequest(body,now=Date.now()){
- if(body?.action!==stockHistoryAction||body.historyVersion!==1||body.confirm!==true||!stockHistorySymbols.includes(body.symbol)||!['iex','sip'].includes(body.feed))throw Error('Unsupported research symbol, feed or version.');
+ if(![stockHistoryAction,stockHistoryCacheAction].includes(body?.action)||body.historyVersion!==1||body.confirm!==true||!stockHistorySymbols.includes(body.symbol)||!['iex','sip'].includes(body.feed))throw Error('Unsupported research symbol, feed or version.');
  const start=date(body.week),end=start+7*DAY;
  if(start<MIN_DATE||new Date(start).getUTCDay()!==1||end>now-15*60000)throw Error('Choose a completed Monday–Sunday week since 2016.');
- return {symbol:body.symbol,feed:body.feed,week:body.week,start,end,key:'stock-history:v1:'+body.symbol+':'+body.feed+':'+body.week};
+ return {cacheOnly:body.action===stockHistoryCacheAction,symbol:body.symbol,feed:body.feed,week:body.week,start,end,key:'stock-history:v1:'+body.symbol+':'+body.feed+':'+body.week};
 }
 async function get(env,url,fetcher){
  if(!env.ALPACA_PAPER_KEY||!env.ALPACA_PAPER_SECRET)throw Error('Alpaca data credentials unavailable.');
@@ -50,6 +51,7 @@ export async function stockHistory(obj,body,{now=Date.now(),fetcher=fetch}={}){
  try{
   const storage=obj.ctx.storage,hit=await storage.get(q.key);
   if(hit&&hit.historyVersion===1&&hit.symbol===q.symbol&&hit.feed===q.feed&&hit.week===q.week)return {...hit,cached:true};
+  if(q.cacheOnly)return {error:'Requested week is not cached. Discovery stopped without a market-data call.'};
   const key='stock-history:budget:'+day(now),n=await storage.get(key)||0;
   if(!Number.isInteger(n)||n<0||n>=MAX_NEW_WEEKS)return {error:'Daily new-history limit reached (60 weeks). Cached weeks remain available.'};
   // Reserve before requesting; failures count and are not retried automatically.
