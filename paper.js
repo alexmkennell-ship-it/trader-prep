@@ -150,7 +150,7 @@ function showStockClock(){
  label.dataset.state=state;
  const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
  if(next.textContent!==detail)next.textContent=detail;
- $('deskBuild').textContent='UI v78.0 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+ $('deskBuild').textContent='UI v78.1 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
 }
 let monitorServerAt=0,monitorReceivedAt=0;
 const monitorNow=()=>monitorServerAt?monitorServerAt+Math.max(0,Date.now()-monitorReceivedAt):Date.now();
@@ -625,7 +625,7 @@ function saveTickSettings(reset=false){
   clearFuturesQuote();clearCampaignQuote();renderTickSettings();$('tickSettingsStatus').textContent=saved?'Saved on this browser. New studies and replays use these settings. Existing studies are unchanged.':'Applied for this session; browser storage unavailable. Existing studies are unchanged.';
  }catch(e){$('tickSettingsStatus').textContent=e.message}
 }
-let labKind='futures',futuresView='research',futuresSeq=0,futuresBusy=false,futuresConfigured=false,futuresQuote=null,futuresResult=null,futuresDailyLimit=null,futuresDailyBudget=null,futuresCache=null,futuresProviderReady=false;
+let labKind='futures',futuresView='intelligence',futuresSeq=0,futuresBusy=false,futuresConfigured=false,futuresQuote=null,futuresResult=null,futuresDailyLimit=null,futuresDailyBudget=null,futuresCache=null,futuresProviderReady=false;
 const futuresFields=['futuresProduct','futuresStart','futuresEnd'];
 function futuresControls(){
  const auth=connected&&ready&&!!token;
@@ -691,9 +691,9 @@ function selectLab(kind,section='research'){
  if(batchRunning){batchStop=true;}
  labKind=kind;if(kind==='futures')futuresView=section;labSeq++;selection=null;
  $('stockLabTab').setAttribute('aria-pressed',kind==='stocks');
- for(const [id,key] of [['futuresLabTab','research'],['futuresResultsTab','results'],['futuresTradeTab','trades'],['futuresPracticeTab','practice'],['futuresToolsTab','tests'],['futuresArchiveTab','archive']])$(id).setAttribute('aria-pressed',kind==='futures'&&section===key);
+ for(const [id,key] of [['futuresIntelTab','intelligence'],['futuresLabTab','research'],['futuresResultsTab','results'],['futuresTradeTab','trades'],['futuresPracticeTab','practice'],['futuresToolsTab','tests'],['futuresArchiveTab','archive']])$(id).setAttribute('aria-pressed',kind==='futures'&&section===key);
  $('stockLabPage').hidden=kind!=='stocks';$('futuresLabPage').hidden=kind!=='futures';
- $('practicePanel').hidden=futuresView!=='practice';$('directorV2Panel').hidden=futuresView!=='research';$('researchAuditPanel').hidden=!['results','trades'].includes(futuresView);$('researchIntel').hidden=futuresView!=='results';$('researchTradeHistory').hidden=futuresView!=='trades';$('researchAuditTitle').textContent=futuresView==='results'?'Research results':'Trade history';$('futuresToolsPanel').hidden=futuresView!=='tests';$('futuresArchivePanel').hidden=futuresView!=='archive';
+ $('researchOverview').hidden=futuresView!=='intelligence';$('practicePanel').hidden=futuresView!=='practice';$('directorV2Panel').hidden=futuresView!=='research';$('researchAuditPanel').hidden=!['results','trades'].includes(futuresView);$('researchIntel').hidden=futuresView!=='results';$('researchTradeHistory').hidden=futuresView!=='trades';$('researchAuditTitle').textContent=futuresView==='results'?'Research results':'Trade history';$('futuresToolsPanel').hidden=futuresView!=='tests';$('futuresArchivePanel').hidden=futuresView!=='archive';
  loadSelectedLab();if(kind==='futures'&&['results','trades'].includes(section)&&!researchAuditChoices.length&&!researchAuditBusy)loadResearchAudit();window.scrollTo(0,0);
 }
 let discoveryJob=null,discoveryBusy=false,discoverySeq=0;
@@ -729,8 +729,8 @@ async function refreshDiscovery(action='futuresDiscoveryStatus'){
 }
 $('discoveryRefresh').onclick=()=>refreshDiscovery();
 for(const kind of ['Start','Pause','Resume','Cancel'])$('discovery'+kind).onclick=()=>refreshDiscovery('futuresDiscovery'+kind);
-setInterval(()=>{if(currentPage==='lab'&&labKind==='futures'&&!document.hidden&&!futuresBusy&&!batchRunning)refreshDiscovery()},30000);
-function loadSelectedLab(){if(labKind==='futures'&&futuresView==='practice')return;if(labKind==='futures'){refreshDirectorV2();refreshDirector();refreshDiscovery();futuresControls();if(!futuresBusy&&(!futuresConfigured||campaignMode&&!campaignAvailable))futuresStatus();else if(campaignMode&&!futuresBusy)listCampaigns()}else loadLab()}
+setInterval(()=>{if(currentPage==='lab'&&labKind==='futures'&&futuresView!=='intelligence'&&!document.hidden&&!futuresBusy&&!batchRunning)refreshDiscovery()},30000);
+function loadSelectedLab(){if(labKind==='futures'&&['practice','intelligence'].includes(futuresView))return;if(labKind==='futures'){refreshDirectorV2();refreshDirector();refreshDiscovery();futuresControls();if(!futuresBusy&&(!futuresConfigured||campaignMode&&!campaignAvailable))futuresStatus();else if(campaignMode&&!futuresBusy)listCampaigns()}else loadLab()}
 let directorJob=null,directorBusy=false,directorSeq=0;
 function directorControls(){
  const auth=connected&&ready&&!!token,status=directorJob?.status;
@@ -771,7 +771,7 @@ async function refreshDirector(action='futuresDirectorStatus'){
 }
 $('directorRefresh').onclick=()=>refreshDirector();
 for(const kind of ['Start','Pause','Resume','Cancel'])$('director'+kind).onclick=()=>refreshDirector('futuresDirector'+kind);
-setInterval(()=>{if(currentPage==='lab'&&labKind==='futures'&&!document.hidden&&!futuresBusy&&!batchRunning)refreshDirector()},30000);
+setInterval(()=>{if(currentPage==='lab'&&labKind==='futures'&&futuresView!=='intelligence'&&!document.hidden&&!futuresBusy&&!batchRunning)refreshDirector()},30000);
 let directorV2Job=null,directorV2Preflight=null,directorV2Data=null,directorV2Busy=false,directorV2Seq=0;
 const directorV2Risks=()=>({MES:43.25,MNQ:Number($('directorV2MnqRisk').value)});
 const directorV2Fits=m=>m.tradableShare[directorV2Risks()[m.product]]>=.25;
@@ -859,7 +859,7 @@ async function refreshDirectorV2(action='futuresDirectorV2Status'){
 $('directorV2MnqRisk').onchange=()=>{if(directorV2Data&&!directorV2Job)renderDirectorV2(directorV2Data);directorV2Controls()};
 $('directorV2Refresh').onclick=()=>refreshDirectorV2();
 for(const kind of ['Start','Pause','Resume','Cancel'])$('directorV2'+kind).onclick=()=>refreshDirectorV2('futuresDirectorV2'+kind);
-setInterval(()=>{if(currentPage==='lab'&&labKind==='futures'&&!document.hidden&&!futuresBusy&&!batchRunning)refreshDirectorV2()},30000);
+setInterval(()=>{if(currentPage==='lab'&&labKind==='futures'&&futuresView!=='intelligence'&&!document.hidden&&!futuresBusy&&!batchRunning)refreshDirectorV2()},30000);
 // The trade journal only reads committed simulation records. Nothing here starts research.
 let researchAuditSeq=0,researchAuditBusy=false,researchAuditCatalog=null,researchAuditChoices=[],researchAuditPage=0,researchAuditRows=[];
 const researchAuditPageSize=20;
@@ -1233,7 +1233,7 @@ async function runFuturesReplay(){
  catch(e){if(seq===futuresSeq)$('futuresMessage').textContent=e.message+' Check Databento usage before requesting another download.'}
  finally{if(seq===futuresSeq){futuresBusy=false;futuresControls()}}
 }
-$('stockLabTab').onclick=()=>selectLab('stocks');$('futuresLabTab').onclick=()=>selectLab('futures','research');
+$('futuresIntelTab').onclick=()=>selectLab('futures','intelligence');$('stockLabTab').onclick=()=>selectLab('stocks');$('futuresLabTab').onclick=()=>selectLab('futures','research');
 $('futuresPracticeTab').onclick=()=>selectLab('futures','practice');$('futuresResultsTab').onclick=()=>selectLab('futures','results');$('futuresTradeTab').onclick=()=>selectLab('futures','trades');
 $('futuresToolsTab').onclick=()=>selectLab('futures','tests');$('futuresArchiveTab').onclick=()=>selectLab('futures','archive');
 $('futuresCheck').onclick=futuresStatus;$('futuresEstimate').onclick=getFuturesEstimate;$('futuresDownload').onclick=runFuturesReplay;
@@ -2220,6 +2220,97 @@ $('collectionAuthorize').onclick=()=>{
  loadCollection(ctx,'futuresResearchCollectionAuthorize',cents);
 };
 $('collectionPause').onclick=()=>{if(collectionBusy||collectionState?.job?.status!=='enabled'||!confirm('Pause future automatic downloads? Previously reserved estimates remain recorded. Forward evaluation will continue using cached sessions.'))return;loadCollection(freshPlanContext,'futuresResearchCollectionPause')};
+
+/* V78.1: read-only aggregate local research. No provider or broker access. */
+function initResearchOverview(){
+ const data=JSON.parse($('researchSnapshot').content.textContent);
+ const dollars=n=>Number.isFinite(n)?money(n):'—',count=n=>Number.isFinite(n)?n.toLocaleString('en-US'):'—',pct=n=>Number.isFinite(n)?(100*n).toFixed(1)+'%':'—';
+ const readable={baseline20:'Original 20-minute baseline',dense3:'Dense confirmation',stableReturn:'Stable return',stableBoundaryRetry:'Stable boundary retry',perfect:'Perfect current label',causalSame:'Adaptive causal selector',causalRaw:'Without confidence filter',causalStatic:'Static classifier',baseline5:'Existing · 5-minute refresh',baseline1:'Existing · 1-minute refresh',refitLong5:'Refit long · 5 minutes',refitLong1:'Refit long · 1 minute',fast1:'Fast detector',medium1:'Medium detector',adaptive1:'Adaptive detector',slowVeto1:'Disagreement veto',consensus1:'Fast/medium consensus',alarmConsensus1:'Price-alarm consensus',oracle5:'Perfect label · 5 minutes',oracle1:'Perfect label · 1 minute'};
+ const title=k=>readable[k]||k.replace(/([a-z])([A-Z])/g,'$1 $2');
+ const make=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e};
+ const fill=(id,rows)=>{const body=$(id).querySelector('tbody');body.replaceChildren();for(const row of rows){const tr=make('tr');for(const v of row)tr.append(make('td',String(v)));body.append(tr)}};
+ const batches=data.batches,latest=batches.at(-1),b8=batches.find(b=>b.batch===8),p9=latest.details.diagnostic;
+ $('riAsOf').textContent='Snapshot '+data.asOf;$('riUnique').textContent=count(data.uniqueSyntheticSessions);$('riLatest').textContent=String(data.newestBatch).padStart(2,'0');
+ const mapRows=[['Directional','Channel Break · fixed bracket','candidate'],['Mean-reverting','Failed Sweep · trailing stop','candidate'],['Compression','Stand aside','hold'],['Other / uncertain','Stand aside','hold']];
+ for(const [ctx,strat,state] of mapRows){const row=make('div',undefined,'ri-map-row');row.append(make('strong',ctx),make('span',strat,state));$('riMap').append(row)}
+ const bars=[['Perfect current label',p9.pools.oracle1.stress],['1-minute refresh',p9.pools.baseline1.stress],['5-minute refresh',p9.pools.baseline5.stress],['Static label',b8.pools.causalStatic.stress]];
+ const max=Math.max(...bars.map(x=>x[1]));
+ for(const [label,value] of bars){const row=make('div',undefined,'ri-bar-row'),legend=make('div',undefined,'ri-bar-label'),track=make('div',undefined,'ri-bar-track'),bar=make('progress');legend.append(make('span',label),make('strong',dollars(value)));bar.max=max;bar.value=value;bar.setAttribute('aria-label',label+' '+dollars(value));track.append(bar);row.append(legend,track);$('riBars').append(row)}
+ fill('riRecognition',['baseline5','baseline1','fast1','adaptive1'].map(k=>[title(k),pct(p9.lag[k].directional.within10Fraction),pct(p9.lag[k]['mean-reverting'].within10Fraction)]));
+ for(const b of [...batches].reverse()){const o=make('option',String(b.batch).padStart(2,'0')+' · '+b.title);o.value=String(b.batch);$('riBatch').append(o)}
+ for(const b of data.earlier){const e=make('p',String(b.batch).padStart(2,'0')+' · '+b.title+' — '+b.assessment);$('riEarlier').append(e)}
+ const defaultKeys={4:'dense3',5:'stableReturn',6:'stableBoundaryRetry',7:'stableBoundaryRetry',8:'causalSame',9:'baseline1'};
+ function current(){return batches.find(b=>String(b.batch)===$('riBatch').value)||latest}
+ function renderPolicy(){
+  const b=current(),k=$('riPolicy').value,m=b.pools[k];if(!m)return;
+  $('riVerdict').textContent=b.stage+' · '+b.assessment;
+  const metrics=[['Simulated trades',count(m.trades)],['Stressed net',dollars(m.stress)],['Base net',dollars(m.base)],['Observed gate overshoots',count(m.overshoots)]];
+  $('riMetrics').replaceChildren();for(const [label,value] of metrics){const e=make('div');e.append(make('small',label),make('strong',value));$('riMetrics').append(e)}
+  fill('riGroupTable',b.groups.map((g,i)=>{const x=g.metrics[k]||{};return [g.model+' · '+(i+1),count(x.trades),dollars(x.base),dollars(x.stress)]}));
+  fill('riPoolTable',Object.entries(b.pools).map(([key,x])=>[title(key),count(x.trades),dollars(x.stress)]));
+  $('riArchive').textContent='Source: '+b.archive+' · SHA-256 '+b.sha256.slice(0,12)+'… · aggregate only; full checkpoint contains journal.';
+ }
+ function renderBatch(){const b=current();$('riPolicy').replaceChildren();for(const k of Object.keys(b.pools)){const o=make('option',title(k));o.value=k;$('riPolicy').append(o)}$('riPolicy').value=defaultKeys[b.batch]||Object.keys(b.pools)[0];renderPolicy()}
+ $('riBatch').onchange=renderBatch;$('riPolicy').onchange=renderPolicy;$('riExport').onclick=()=>downloadStudyJSON(data,'TraderPrep-Local-Research-Intelligence-2026-12-26.json');
+ $('riHistorical').onclick=()=>selectLab('futures','research');$('riForward').onclick=()=>selectLab('futures','results');$('riSimulator').onclick=()=>selectLab('futures','practice');
+ renderBatch();
+}
+try{initResearchOverview()}catch(e){console.error(e);$('riVerdict').textContent='Research snapshot unavailable. Existing paper controls remain available.'}
+// V78.1 stock regime replay: pure, offline, provisional transfer hypotheses.
+function stockReplayCSV(text){
+ const lines=text.trim().replace(/^\uFEFF/,'').split(/\r?\n/);if(lines.length>200001)throw Error('Maximum 200,000 rows.');
+ const headers=lines.shift().split(',').map(x=>x.trim().toLowerCase());const fields=['timestamp','open','high','low','close'];
+ if(!fields.every(k=>headers.includes(k)))throw Error('CSV needs timestamp, open, high, low, close.');
+ const bars=lines.filter(x=>x.trim()).map(line=>{const cols=line.split(',');const t=cols[headers.indexOf('timestamp')]?.trim();if(!t||!/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(t))throw Error('Timestamp must be ISO with explicit timezone.');
+ const time=Date.parse(t),[o,h,l,c]=fields.slice(1).map(k=>{const v=cols[headers.indexOf(k)]?.trim();return v?Number(v):NaN});
+ if(!Number.isFinite(time)||time%60000||![o,h,l,c].every(x=>Number.isFinite(x)&&x>0)||h<Math.max(o,c,l)||l>Math.min(o,c))throw Error('Invalid minute or OHLC row.');
+ return {time,o,h,l,c}});
+ return bars;
+}
+function stockReplaySessions(bars){
+ const fmt=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}),days=new Map(),seen=new Set();
+ for(const b of bars){if(seen.has(b.time))throw Error('Duplicate timestamp. Use one symbol only.');seen.add(b.time);const p=Object.fromEntries(fmt.formatToParts(b.time).map(x=>[x.type,x.value])),m=+p.hour*60+ +p.minute;if(m<570||m>=690)continue;const d=p.year+'-'+p.month+'-'+p.day;if(!days.has(d))days.set(d,[]);days.get(d).push({...b,m})}
+ let excluded=0;const sessions=[];for(const [date,rows] of [...days].sort(([a],[b])=>a.localeCompare(b))){rows.sort((a,b)=>a.time-b.time);if(rows.length!==120||rows.some((r,i)=>r.m!==570+i)){excluded++;continue}sessions.push({date,rows})}return {sessions,excluded};
+}
+function stockRegime(rows,i){
+ if(i<19)return 'uncertain';const w=rows.slice(i-19,i+1),first=w[0].c,last=w.at(-1).c,move=(last-first)/first,travel=w.slice(1).reduce((a,b,j)=>a+Math.abs(b.c-w[j].c),0),eff=travel?Math.abs(last-first)/travel:0,span=(Math.max(...w.map(b=>b.h))-Math.min(...w.map(b=>b.l)))/first;
+ if(span<.0018)return 'compression';if(eff>=.45&&move>.0015)return 'up';if(eff>=.45&&move<-.0015)return 'down';if(eff<=.27)return 'range';return 'uncertain';
+}
+function stockReplayPolicy(rows,policy,bps){
+ let cash=0,peak=0,drawdown=0,p=null,pending=null,regime='uncertain',confirmed='uncertain',streak=0,trades=0;const fills=[];
+ const cost=bps/10000;function exit(price,i,reason){const pnl=p.qty*price*(1-cost)-50;cash+=pnl;peak=Math.max(peak,cash);drawdown=Math.max(drawdown,peak-cash);fills.push({entryMinute:p.i,exitMinute:i,regime:p.regime,reason,pnl});p=null;trades++}
+ for(let i=0;i<rows.length;i++){const b=rows[i];
+  if(pending&&!p){const entry=b.o*(1+cost);p={entry,qty:50/entry,stop:entry*.995,target:entry*1.01,i,regime:pending,max:entry};pending=null}
+  if(p){if(b.o<=p.stop)exit(b.o,i,'gap-stop');else if(b.l<=p.stop)exit(p.stop,i,'stop');else if(p.regime==='up'&&b.h>=p.target)exit(p.target,i,'target');else if(i===rows.length-1)exit(b.c,i,'session-end');else if(p.regime==='range'){p.max=Math.max(p.max,b.h);if(p.max>=p.entry*1.003)p.stop=Math.max(p.stop,p.max*.997)}}
+  if(policy!=='reserve'&&i>=19&&i<rows.length-1){
+   const cadence=policy==='selector5'?5:1;if((i-19)%cadence===0){const next=stockRegime(rows,i);if(next!==regime){regime=next;streak=1;confirmed='uncertain'}else streak++;if(policy!=='abstain1'||streak>=3)confirmed=regime}
+   if(!p&&trades<3&&cash> -1){const prev=rows.slice(i-10,i),hi=Math.max(...prev.map(r=>r.h)),lo=Math.min(...prev.map(r=>r.l));if(confirmed==='up'&&b.c>hi)pending='up';else if(confirmed==='range'&&b.l<lo&&b.c>lo)pending='range'}
+  }
+ }
+ return {net:cash,trades,drawdown,fills};
+}
+function stockReplayRun(bars,source,symbol){
+ const {sessions,excluded}=stockReplaySessions(bars);if(sessions.length<2)throw Error('At least two complete 120-minute sessions are needed.');
+ const cut=Math.max(1,Math.floor(sessions.length*.6)),policies=['reserve','selector5','selector1','abstain1'];const results=[];
+ for(const policy of policies)for(const [segment,days] of [['Earlier',sessions.slice(0,cut)],['Later',sessions.slice(cut)]]){
+  const calc=bps=>{let net=0,peak=0,drawdown=0,trades=0;const journal=[];for(const day of days){const r=stockReplayPolicy(day.rows,policy,bps);for(const f of r.fills){net+=f.pnl;peak=Math.max(peak,net);drawdown=Math.max(drawdown,peak-net);journal.push({date:day.date,...f})}trades+=r.trades}return {net,drawdown,trades,journal}};
+  results.push({policy,segment,sessions:days.length,base:calc(2),stress:calc(5)});
+ }
+ return {schema:1,source,symbol,sessions:sessions.length,excluded,first:sessions[0].date,last:sessions.at(-1).date,cut,results,promotion:false};
+}
+function stockReplayDemo(){
+ const bars=[];for(let d=0;d<10;d++){const start=Date.UTC(2026,0,5+d+2*Math.floor(d/5),14,30);let prior=100;for(let i=0;i<120;i++){const slope=d%3===0?.023:d%3===1?-.018:0,c=100+slope*i+.13*Math.sin(i*.75+d),o=prior;bars.push({time:start+i*60000,o,c,h:Math.max(o,c)+.015,l:Math.min(o,c)-.015});prior=c}}return bars;
+}
+// End pure stock regime replay.
+function initStockReplay(){
+ let result=null;const render=r=>{result=r;$('stockReplayExport').disabled=false;$('stockReplayStatus').textContent=(r.source==='synthetic'?'SYNTHETIC — mechanics only. ':'Imported data — provenance not independently verified. ')+r.symbol+' · '+r.sessions+' complete sessions · '+r.excluded+' excluded · '+r.first+' to '+r.last+' · no promotion';const tbody=$('stockReplayTable').querySelector('tbody');tbody.replaceChildren();for(const x of r.results){const tr=document.createElement('tr');for(const v of [{reserve:'No trade',selector5:'5-min selector',selector1:'1-min selector',abstain1:'1-min + abstention'}[x.policy],x.segment+' · '+x.sessions,x.stress.trades,money(x.base.net),money(x.stress.net),money(x.stress.drawdown)]){const td=document.createElement('td');td.textContent=v;tr.append(td)}tbody.append(tr)}};
+ const fail=e=>{$('stockReplayStatus').textContent=e.message;$('stockReplayExport').disabled=true;$('stockReplayTable').querySelector('tbody').replaceChildren();result=null};
+ $('stockReplayRun').onclick=async()=>{try{const f=$('stockReplayFile').files[0],symbol=$('stockReplaySymbol').value.trim().toUpperCase();if(!f||f.size>20000000)throw Error('Choose a CSV file under 20 MB.');if(!/^[A-Z][A-Z0-9.]{0,9}$/.test(symbol))throw Error('Enter a valid symbol.');render(stockReplayRun(stockReplayCSV(await f.text()),'user-import',symbol))}catch(e){fail(e)}};
+ $('stockReplayDemo').onclick=()=>{try{render(stockReplayRun(stockReplayDemo(),'synthetic','DEMO'))}catch(e){fail(e)}};
+ $('stockReplayExport').onclick=()=>{if(result)downloadStudyJSON(result,'TraderPrep-Stock-Regime-Replay.json')};
+}
+
+try{initStockReplay()}catch(e){console.error(e)}
 
 change(true);
 for(const [i,b] of Array.from($('modes').children).entries())b.setAttribute('aria-pressed',i===mode);

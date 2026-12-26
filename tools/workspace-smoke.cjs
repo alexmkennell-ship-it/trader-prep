@@ -144,7 +144,7 @@ const server=http.createServer((req,res)=>{
    await desk.locator('#balance').waitFor({state:'visible'});
    assert.match(await desk.locator('#deskBuild').textContent(),/UI v78\.0.*Engine v71/);
    assert.equal(await desk.locator('#deskBuild').isVisible(),false);
-   assert.equal(await page.locator('#appVersion').innerText(),'v78.0');
+   assert.equal(await page.locator('#appVersion').innerText(),'v78.1');
    assert.equal(await desk.locator('#demoBanner').isVisible(),false);
    await page.locator('[data-page="journal"]').click();
    await desk.locator('#historyModal').waitFor({state:'visible'});
@@ -213,7 +213,7 @@ const server=http.createServer((req,res)=>{
    await page.screenshot({path:'test-screenshots/late-'+viewport.width+'.png'});
    await refresh('idle');await desk.locator('#lateOrderInfo').waitFor({state:'hidden'});
    await page.locator('[data-page="lab"]').click();await desk.locator('#lab').waitFor({state:'visible'});
-   assert.equal(await desk.locator('#directorV2Panel').isVisible(),true);assert.equal(await desk.locator('#futuresArchivePanel').isVisible(),false);assert.equal(await desk.locator('#futuresToolsPanel').isVisible(),false);assert.equal(await desk.locator('#stockLabPage').isVisible(),false);
+   assert.equal(await desk.locator('#researchOverview').isVisible(),true);assert.equal(await desk.locator('#directorV2Panel').isVisible(),false);await desk.locator('#riBatch').selectOption('7');assert.match(await desk.locator('#riVerdict').innerText(),/failed/);await desk.locator('#riBatch').selectOption('9');await desk.locator('#riHistorical').click();assert.equal(await desk.locator('#directorV2Panel').isVisible(),true);assert.equal(await desk.locator('#futuresArchivePanel').isVisible(),false);assert.equal(await desk.locator('#futuresToolsPanel').isVisible(),false);assert.equal(await desk.locator('#stockLabPage').isVisible(),false);
    await desk.locator('.lab-advanced summary').click();await desk.locator('#stockLabTab').click();await desk.locator('#stockOpenModel').filter({hasText:'gpt-6-luna'}).waitFor();
    acceptDialog=false;await desk.locator('#stockOpenRegister').click();assert.equal(actions.includes('stockOpenRegister'),false);
    acceptDialog=true;await desk.locator('#stockOpenRegister').click();await desk.locator('#stockOpenStatus').filter({hasText:'registered'}).waitFor();
