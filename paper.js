@@ -74,7 +74,7 @@ async function api(action,params={}){
  try{r=await fetch('https://trader-prep-autopilot.alexmkennell.workers.dev/desk',{
  method:'POST',redirect:'error',cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(action==='futuresBatchQuote'?120000:40000),
  headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action,...params})})}
- catch{throw Error('No response. Refresh and verify order status before retrying.')}
+ catch{throw Error(action==='stockHistoryWeek'?'Historical data request unavailable. No order was requested.':'No response. Refresh and verify order status before retrying.')}
  const data=await r.json();
  if(!r.ok||data.error)throw Error(data.error||'Connection unavailable.');
  return data;
@@ -2301,12 +2301,50 @@ function stockReplayRun(bars,source,symbol){
 function stockReplayDemo(){
  const bars=[];for(let d=0;d<10;d++){const start=Date.UTC(2026,0,5+d+2*Math.floor(d/5),14,30);let prior=100;for(let i=0;i<120;i++){const slope=d%3===0?.023:d%3===1?-.018:0,c=100+slope*i+.13*Math.sin(i*.75+d),o=prior;bars.push({time:start+i*60000,o,c,h:Math.max(o,c)+.015,l:Math.min(o,c)-.015});prior=c}}return bars;
 }
+function stockHistoryWeeks(end,weeks,now=Date.now()){
+ const day=86400000,t=Date.parse(end+'T00:00:00Z');if(!/^\d{4}-\d{2}-\d{2}$/.test(end)||!Number.isFinite(t)||new Date(t).toISOString().slice(0,10)!==end||new Date(t).getUTCDay()!==1||t+7*day>now-15*60000||![4,13,26,52].includes(weeks)||t-(weeks-1)*7*day<Date.UTC(2016,0,1))throw Error('Choose a completed Monday and supported lookback since 2016.');
+ return Array.from({length:weeks},(_,i)=>new Date(t-(weeks-1-i)*7*day).toISOString().slice(0,10));
+}
+function stockHistoryValidate(r,symbol,feed,week){
+ if(r?.historyVersion!==1||r.source!=='alpaca'||r.adjustment!=='raw'||r.symbol!==symbol||r.feed!==feed||r.week!==week||!Array.isArray(r.bars)||r.bars.length>600||!Array.isArray(r.coverage)||r.coverage.length>5||typeof r.cached!=='boolean')throw Error('Unexpected Alpaca history response.');
+ const start=Date.parse(week+'T00:00:00Z'),end=start+7*86400000;
+ for(const b of r.bars)if(!Number.isFinite(b.time)||b.time%60000||b.time<start||b.time>=end||![b.o,b.h,b.l,b.c].every(x=>Number.isFinite(x)&&x>0)||b.h<Math.max(b.o,b.c,b.l)||b.l>Math.min(b.o,b.c))throw Error('Invalid historical bar.');
+ const counts=new Map();for(const c of r.coverage){if(!/^\d{4}-\d{2}-\d{2}$/.test(c.date)||counts.has(c.date)||Date.parse(c.date)<start||Date.parse(c.date)>=end||!Number.isInteger(c.count)||c.count<0||c.count>120||c.complete!==(c.count===120))throw Error('Invalid history coverage.');counts.set(c.date,c.count)}
+ const fmt=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}),actual=new Map(),seen=new Set();
+ for(const b of r.bars){const p=Object.fromEntries(fmt.formatToParts(b.time).map(x=>[x.type,x.value])),d=p.year+'-'+p.month+'-'+p.day,m=+p.hour*60+ +p.minute;if(m<570||m>=690||seen.has(b.time)||!counts.has(d))throw Error('Invalid opening-window history.');seen.add(b.time);actual.set(d,(actual.get(d)||0)+1)}
+ for(const [d,n] of counts)if((actual.get(d)||0)!==n)throw Error('Alpaca coverage does not reconcile.');
+ return r;
+}
 // End pure stock regime replay.
 function initStockReplay(){
- let result=null;const render=r=>{result=r;$('stockReplayExport').disabled=false;$('stockReplayStatus').textContent=(r.source==='synthetic'?'SYNTHETIC — mechanics only. ':'Imported data — provenance not independently verified. ')+r.symbol+' · '+r.sessions+' complete sessions · '+r.excluded+' excluded · '+r.first+' to '+r.last+' · no promotion';const tbody=$('stockReplayTable').querySelector('tbody');tbody.replaceChildren();for(const x of r.results){const tr=document.createElement('tr');for(const v of [{reserve:'No trade',selector5:'5-min selector',selector1:'1-min selector',abstain1:'1-min + abstention'}[x.policy],x.segment+' · '+x.sessions,x.stress.trades,money(x.base.net),money(x.stress.net),money(x.stress.drawdown)]){const td=document.createElement('td');td.textContent=v;tr.append(td)}tbody.append(tr)}};
+ let result=null,historyBusy=false,historyStop=false;const render=r=>{result=r;$('stockReplayExport').disabled=false;$('stockReplayStatus').textContent=(r.source==='synthetic'?'SYNTHETIC — mechanics only. ':r.source==='alpaca'?'ALPACA · '+r.feed.toUpperCase()+' historical opening bars. ':'Imported data — provenance not independently verified. ')+r.symbol+' · '+r.sessions+' complete sessions · '+r.excluded+' excluded · '+r.first+' to '+r.last+' · no promotion';const tbody=$('stockReplayTable').querySelector('tbody');tbody.replaceChildren();for(const x of r.results){const tr=document.createElement('tr');for(const v of [{reserve:'No trade',selector5:'5-min selector',selector1:'1-min selector',abstain1:'1-min + abstention'}[x.policy],x.segment+' · '+x.sessions,x.base.trades,x.stress.trades,money(x.base.net),money(x.stress.net),money(x.stress.drawdown)]){const td=document.createElement('td');td.textContent=v;tr.append(td)}tbody.append(tr)}};
  const fail=e=>{$('stockReplayStatus').textContent=e.message;$('stockReplayExport').disabled=true;$('stockReplayTable').querySelector('tbody').replaceChildren();result=null};
  $('stockReplayRun').onclick=async()=>{try{const f=$('stockReplayFile').files[0],symbol=$('stockReplaySymbol').value.trim().toUpperCase();if(!f||f.size>20000000)throw Error('Choose a CSV file under 20 MB.');if(!/^[A-Z][A-Z0-9.]{0,9}$/.test(symbol))throw Error('Enter a valid symbol.');render(stockReplayRun(stockReplayCSV(await f.text()),'user-import',symbol))}catch(e){fail(e)}};
  $('stockReplayDemo').onclick=()=>{try{render(stockReplayRun(stockReplayDemo(),'synthetic','DEMO'))}catch(e){fail(e)}};
+ const histStatus=$('stockHistoryStatus'),today=new Date(),mid=Date.UTC(today.getUTCFullYear(),today.getUTCMonth(),today.getUTCDate()),monday=mid-((today.getUTCDay()+6)%7)*86400000;
+ $('stockHistoryEnd').value=new Date(monday-7*86400000).toISOString().slice(0,10);
+ function histControls(busy){historyBusy=busy;for(const id of ['stockHistoryRun','stockHistorySymbol','stockHistoryFeed','stockHistoryWeeks','stockHistoryEnd','stockReplayRun','stockReplayDemo'])$(id).disabled=busy;$('stockHistoryCancel').disabled=!busy}
+ $('stockHistoryCancel').onclick=()=>{historyStop=true;histStatus.textContent='Stopping after current week. Completed weeks remain cached.'};
+ $('stockHistoryRun').onclick=async()=>{
+  if(historyBusy)return;
+  try{
+   if(!connected||!token)throw Error('Connect with the existing paper desk passcode first.');
+   const symbol=$('stockHistorySymbol').value,feed=$('stockHistoryFeed').value,weeks=stockHistoryWeeks($('stockHistoryEnd').value,Number($('stockHistoryWeeks').value)),auth=token;
+   if(!confirm('Retrieve '+weeks.length+' completed weeks of '+symbol+' '+feed.toUpperCase()+' historical opening bars? Read-only market data; no broker orders, AI calls or subscription purchase.'))return;
+   historyStop=false;histControls(true);result=null;$('stockReplayExport').disabled=true;$('stockReplayTable').querySelector('tbody').replaceChildren();$('stockReplayStatus').textContent='Historical replay awaiting complete download.';let bars=[],coverage=[],cached=0;
+   for(let i=0;i<weeks.length;i++){
+    if(historyStop||!connected||token!==auth||document.hidden||currentPage!=='lab'||labKind!=='stocks')throw Error('Stopped. Completed weeks remain cached; no partial replay is displayed.');
+    histStatus.textContent='Fetching '+(i+1)+' / '+weeks.length+' · '+weeks[i]+' · '+cached+' cached';
+    const r=stockHistoryValidate(await api('stockHistoryWeek',{historyVersion:1,confirm:true,symbol,feed,week:weeks[i]}),symbol,feed,weeks[i]);bars.push(...r.bars);coverage.push(...r.coverage);if(r.cached)cached++;
+   }
+   if(historyStop||!connected||token!==auth||document.hidden||currentPage!=='lab'||labKind!=='stocks')throw Error('Stopped. Completed weeks remain cached; no partial replay is displayed.');
+   const expected=coverage.length,complete=coverage.filter(x=>x.complete).length,missing=expected-complete;
+   histStatus.textContent=expected+' calendar sessions · '+complete+' complete · '+missing+' incomplete or absent · '+bars.length+' bars · '+cached+' cached weeks.';
+   if(complete<2)throw Error('Insufficient complete windows. Try a wider range or the explicit historical SIP feed. '+histStatus.textContent);
+   const r=stockReplayRun(bars,'alpaca',symbol);if(r.sessions!==complete)throw Error('Replay coverage disagrees with exchange calendar.');
+   render({...r,feed,coverage,expectedSessions:expected,excluded:missing,requestedWeeks:weeks,cachedWeeks:cached,adjustment:'raw',openingMinutes:120});
+  }catch(e){histStatus.textContent=e.message;}finally{histControls(false)}
+ };
  $('stockReplayExport').onclick=()=>{if(result)downloadStudyJSON(result,'TraderPrep-Stock-Regime-Replay.json')};
 }
 
