@@ -17,7 +17,7 @@ test('only known symbols, feeds and completed weeks; malformed dates rejected',(
 test('fetch market calendar and paginated opening bars; explicitly disclose missing session',async()=>{
  const q=stockHistoryRequest(body,now),m=mock({pages:[{bars:bars.slice(0,60),next_page_token:'p2'},{bars:bars.slice(60),next_page_token:null}]});
  const r=await fetchStockHistory(env,q,m.fetcher);assert.equal(r.bars.length,120);assert.deepEqual(r.coverage,[{date:week,count:120,complete:true},{date:'2026-12-15',count:0,complete:false}]);assert.equal(m.calls.length,3);
- for(const c of m.calls){assert.equal(c.opts.method,'GET');assert.equal(c.opts.redirect,'error');assert.equal(c.opts.headers['APCA-API-KEY-ID'],'mock-key');assert.doesNotMatch(c.url,/orders|openai/)}
+ for(const c of m.calls){assert.equal(c.opts.method,'GET');assert.equal(c.opts.redirect,'manual');assert.equal(c.opts.headers['APCA-API-KEY-ID'],'mock-key');assert.doesNotMatch(c.url,/orders|openai/)}
  const url=new URL(m.calls[1].url);assert.equal(url.searchParams.get('feed'),'iex');assert.equal(url.searchParams.get('timeframe'),'1Min');assert.equal(new URL(m.calls[2].url).searchParams.get('page_token'),'p2');
 });
 test('invalid OHLC, duplicate, unexpected calendar date and excess pagination fail closed',async()=>{
@@ -46,4 +46,9 @@ test('desk route authenticates before forwarding exclusively to isolated histori
  assert.equal((await route(req('Bearer incorrect-test-token-not-a-real-secret-1234567890'),e)).status,401);assert.equal(calls,0);
  assert.equal((await route(req('Bearer '+token),e)).status,200);assert.equal(calls,1);
  const r=await handle({ctx:{storage:{get:async()=>assert.fail('invalid request accessed storage')}},env},new Request('https://internal/desk',{method:'POST',body:JSON.stringify({...body,confirm:false})}));assert.equal(r.status,400);
+});
+test('redirect is rejected without following or sending credentials to another host',async()=>{
+ const q=stockHistoryRequest(body,now);let requests=0;
+ const fetcher=async(url,opt)=>{requests++;assert.equal(opt.redirect,'manual');assert.ok(url.startsWith('https://paper-api.alpaca.markets/'));return new Response(null,{status:302,headers:{Location:'https://example.invalid'}})};
+ await assert.rejects(fetchStockHistory(env,q,fetcher),/302/);assert.equal(requests,1);
 });
