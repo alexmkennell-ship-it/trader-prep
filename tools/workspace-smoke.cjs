@@ -150,7 +150,7 @@ const server=http.createServer((req,res)=>{
    await desk.locator('#balance').waitFor({state:'visible'});
    assert.match(await desk.locator('#deskBuild').textContent(),/UI v78\.2.*Engine v71/);
    assert.equal(await desk.locator('#deskBuild').isVisible(),false);
-   assert.equal(await page.locator('#appVersion').innerText(),'v78.2');
+   assert.equal(await page.locator('#appVersion').innerText(),'v78.3');
    assert.equal(await desk.locator('#demoBanner').isVisible(),false);
    await page.locator('[data-page="journal"]').click();
    await desk.locator('#historyModal').waitFor({state:'visible'});
@@ -226,6 +226,7 @@ const server=http.createServer((req,res)=>{
    acceptDialog=true;await desk.locator('#stockHistoryRun').click();await desk.locator('#stockReplayStatus').filter({hasText:'ALPACA · IEX historical opening bars'}).waitFor();assert.match(await desk.locator('#stockHistoryStatus').innerText(),/4 calendar sessions · 4 complete/);assert.equal(actions.filter(a=>a==='stockHistoryWeek').length,4);assert.equal(await desk.locator('#stockReplayTable tbody tr').count(),8);
    assert.ok(await page.frames().find(f=>f.parentFrame()).evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await page.screenshot({path:'test-screenshots/stock-history-'+viewport.width+'.png'});
    acceptDialog=true;await desk.locator('#stockHistoryDiscovery').click();await desk.locator('#stockDiscoveryStatus').filter({hasText:'not cached'}).waitFor();assert.equal(actions.filter(a=>a==='stockHistoryCacheWeek').length,1);assert.equal(actions.filter(a=>a==='stockHistoryWeek').length,4);
+   acceptDialog=true;await desk.locator('#stockHistoryDiagnostic').click();await desk.locator('#stockDiscoveryStatus').filter({hasText:'not cached'}).waitFor();assert.equal(actions.filter(a=>a==='stockHistoryCacheWeek').length,2);
    acceptDialog=false;await desk.locator('#stockOpenRegister').click();assert.equal(actions.includes('stockOpenRegister'),false);
    acceptDialog=true;await desk.locator('#stockOpenRegister').click();await desk.locator('#stockOpenStatus').filter({hasText:'registered'}).waitFor();
    await desk.locator('#stockOpenRanking').filter({hasText:'Strict VWAP'}).waitFor();assert.equal(await desk.locator('#stockOpenRegister').isDisabled(),true);assert.equal(await desk.locator('#stockOpenAI').isChecked(),false);
