@@ -74,7 +74,7 @@ async function api(action,params={}){
  try{r=await fetch('https://trader-prep-autopilot.alexmkennell.workers.dev/desk',{
  method:'POST',redirect:'error',cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(action==='futuresBatchQuote'?120000:40000),
  headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action,...params})})}
- catch{throw Error(action==='stockHistoryWeek'?'Historical data request unavailable. No order was requested.':'No response. Refresh and verify order status before retrying.')}
+ catch{throw Error(['stockHistoryWeek','stockHistoryCacheWeek'].includes(action)?'Historical data request unavailable. No order was requested.':'No response. Refresh and verify order status before retrying.')}
  const data=await r.json();
  if(!r.ok||data.error)throw Error(data.error||'Connection unavailable.');
  return data;
@@ -150,7 +150,7 @@ function showStockClock(){
  label.dataset.state=state;
  const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
  if(next.textContent!==detail)next.textContent=detail;
- $('deskBuild').textContent='UI v78.1 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+ $('deskBuild').textContent='UI v78.2 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
 }
 let monitorServerAt=0,monitorReceivedAt=0;
 const monitorNow=()=>monitorServerAt?monitorServerAt+Math.max(0,Date.now()-monitorReceivedAt):Date.now();
@@ -2315,36 +2315,80 @@ function stockHistoryValidate(r,symbol,feed,week){
  for(const [d,n] of counts)if((actual.get(d)||0)!==n)throw Error('Alpaca coverage does not reconcile.');
  return r;
 }
+// Stock discovery v1: fixed configurations; only training ranks candidates.
+function stockDiscoveryConfigs(){
+ const out=[];for(const setup of ['breakout','pullback','failed-sweep'])for(const [lookback,cadence] of [[15,5],[30,15],[45,30]])for(const stop of [1.5,2.5])for(const reward of [1.5,2.5])for(const [hold,cap] of [[30,1],[60,2]])out.push({id:[setup,lookback,cadence,stop,reward,hold,cap].join('/'),setup,lookback,cadence,stop,reward,hold,cap});
+ return out;
+}
+function stockDiscoveryDay(rows,config,bps,cutoff=rows.length){
+ let pos=null,pending=null,net=0,regime='uncertain',prevRegime='uncertain',trades=0;const fills=[],cost=bps/10000;
+ const close=(price,i,reason)=>{const pnl=pos.qty*price*(1-cost)-50;net+=pnl;trades++;fills.push({entry:pos.i,exit:i,pnl,reason});pos=null};
+ for(let i=0;i<cutoff;i++){
+  const b=rows[i];if(pending&&!pos){const entry=b.o*(1+cost),risk=Math.max(entry*.0012,pending.atr*config.stop);pos={i,qty:50/entry,stop:entry-risk,target:entry+risk*config.reward};pending=null}
+  if(pos){if(b.o<=pos.stop)close(b.o,i,'gap-stop');else if(b.l<=pos.stop)close(pos.stop,i,'stop');else if(b.h>=pos.target)close(pos.target,i,'target');else if(i-pos.i+1>=config.hold||i===rows.length-1)close(b.c,i,'time');}
+  if(i<config.lookback||i>=rows.length-1)continue;
+  const w=rows.slice(i-config.lookback+1,i+1),prior=rows.slice(i-10,i),hi=Math.max(...prior.map(x=>x.h)),lo=Math.min(...prior.map(x=>x.l)),first=w[0].c,travel=w.slice(1).reduce((n,x,j)=>n+Math.abs(x.c-w[j].c),0),move=(b.c-first)/first,eff=travel?Math.abs(b.c-first)/travel:0,span=(Math.max(...w.map(x=>x.h))-Math.min(...w.map(x=>x.l)))/first;
+  const current=span<.0018?'compression':eff>=.40&&move>.001?'up':eff>=.40&&move<-.001?'down':eff<=.30?'range':'uncertain';
+  if((i-config.lookback)%config.cadence===0){prevRegime=regime;regime=current}
+  // Require current closed-bar state to agree with two cadence observations; do not trade disagreement.
+  if(!pos&&!pending&&trades<config.cap&&net> -1&&current===regime&&regime===prevRegime){
+   const mean=prior.reduce((n,x)=>n+x.c,0)/prior.length;
+   const signal=config.setup==='breakout'?regime==='up'&&b.c>hi:config.setup==='pullback'?regime==='up'&&rows[i-1].c<=mean&&b.c>mean:regime==='range'&&b.l<lo&&b.c>lo;
+   if(signal){const atr=rows.slice(i-13,i+1).reduce((n,x,j)=>{const priorClose=rows[i-14+j].c;return n+Math.max(x.h-x.l,Math.abs(x.h-priorClose),Math.abs(x.l-priorClose))},0)/14;if(atr>0)pending={atr}}
+  }
+ }
+ return {net,trades,fills};
+}
+function stockDiscoveryMetrics(days,config,bps){
+ let net=0,peak=0,drawdown=0,trades=0,positive=0;const group=[0,0,0],journal=[];
+ for(let i=0;i<days.length;i++){const d=days[i],r=stockDiscoveryDay(d.rows,config,bps);if(r.net>0)positive++;group[Math.min(2,Math.floor(i*3/days.length))]+=r.net;for(const f of r.fills){net+=f.pnl;trades++;peak=Math.max(peak,net);drawdown=Math.max(drawdown,peak-net);journal.push({date:d.date,...f})}}
+ return {net,trades,drawdown,positive,groups:group,journal};
+}
+function stockDiscoveryRun(bars,source,symbol,feed){
+ const {sessions,excluded}=stockReplaySessions(bars);if(sessions.length<40)throw Error('Discovery requires at least 40 complete sessions.');
+ const trainEnd=Math.floor(sessions.length*.5),validateEnd=Math.floor(sessions.length*.75),train=sessions.slice(0,trainEnd),validation=sessions.slice(trainEnd,validateEnd),reserved=sessions.slice(validateEnd);
+ const configs=stockDiscoveryConfigs(),summary=m=>({net:m.net,trades:m.trades,drawdown:m.drawdown,positive:m.positive,groups:m.groups});
+ const scored=configs.map(config=>{const base=summary(stockDiscoveryMetrics(train,config,2)),stress=summary(stockDiscoveryMetrics(train,config,5));return {config,base,stress,eligible:base.net>0&&stress.net>0&&stress.trades>=15&&stress.groups.every(x=>x>0)}});
+ scored.sort((a,b)=>b.stress.net-a.stress.net||a.config.id.localeCompare(b.config.id));const qualified=scored.filter(x=>x.eligible),chosen=qualified[0]||null;
+ let later=null,holdout=null;
+ if(chosen){const config=chosen.config,base=stockDiscoveryMetrics(validation,config,2),stress=stockDiscoveryMetrics(validation,config,5),passed=base.net>0&&stress.net>0&&stress.trades>=8&&stress.groups.every(x=>x>0);later={base,stress,passed};if(passed){const base=stockDiscoveryMetrics(reserved,config,2),stress=stockDiscoveryMetrics(reserved,config,5);holdout={base,stress,passed:base.net>0&&stress.net>0&&stress.trades>=8&&stress.groups.every(x=>x>0)}}}
+ return {version:1,source,symbol,feed,sessions:sessions.length,excluded,split:{training:train.length,validation:validation.length,reserved:reserved.length,trainingFirst:train[0].date,trainingLast:train.at(-1).date,validationFirst:validation[0].date,validationLast:validation.at(-1).date,reservedFirst:reserved[0].date,reservedLast:reserved.at(-1).date},candidates:scored.length,eligible:qualified.length,scored,selected:chosen,later,holdout,promotion:false,limitation:'Prior baseline exposed aggregate results across these dates. New configurations are frozen before validation; reserved data are not fully independent prospective evidence.'};
+}
+
 // End pure stock regime replay.
 function initStockReplay(){
- let result=null,historyBusy=false,historyStop=false;const render=r=>{result=r;$('stockReplayExport').disabled=false;$('stockReplayStatus').textContent=(r.source==='synthetic'?'SYNTHETIC — mechanics only. ':r.source==='alpaca'?'ALPACA · '+r.feed.toUpperCase()+' historical opening bars. ':'Imported data — provenance not independently verified. ')+r.symbol+' · '+r.sessions+' complete sessions · '+r.excluded+' excluded · '+r.first+' to '+r.last+' · no promotion';const tbody=$('stockReplayTable').querySelector('tbody');tbody.replaceChildren();for(const x of r.results){const tr=document.createElement('tr');for(const v of [{reserve:'No trade',selector5:'5-min selector',selector1:'1-min selector',abstain1:'1-min + abstention'}[x.policy],x.segment+' · '+x.sessions,x.base.trades,x.stress.trades,money(x.base.net),money(x.stress.net),money(x.stress.drawdown)]){const td=document.createElement('td');td.textContent=v;tr.append(td)}tbody.append(tr)}};
+ let result=null,discoveryResult=null,historyBusy=false,historyStop=false;const render=r=>{result=r;$('stockReplayExport').disabled=false;$('stockReplayStatus').textContent=(r.source==='synthetic'?'SYNTHETIC — mechanics only. ':r.source==='alpaca'?'ALPACA · '+r.feed.toUpperCase()+' historical opening bars. ':'Imported data — provenance not independently verified. ')+r.symbol+' · '+r.sessions+' complete sessions · '+r.excluded+' excluded · '+r.first+' to '+r.last+' · no promotion';const tbody=$('stockReplayTable').querySelector('tbody');tbody.replaceChildren();for(const x of r.results){const tr=document.createElement('tr');for(const v of [{reserve:'No trade',selector5:'5-min selector',selector1:'1-min selector',abstain1:'1-min + abstention'}[x.policy],x.segment+' · '+x.sessions,x.base.trades,x.stress.trades,money(x.base.net),money(x.stress.net),money(x.stress.drawdown)]){const td=document.createElement('td');td.textContent=v;tr.append(td)}tbody.append(tr)}};
  const fail=e=>{$('stockReplayStatus').textContent=e.message;$('stockReplayExport').disabled=true;$('stockReplayTable').querySelector('tbody').replaceChildren();result=null};
  $('stockReplayRun').onclick=async()=>{try{const f=$('stockReplayFile').files[0],symbol=$('stockReplaySymbol').value.trim().toUpperCase();if(!f||f.size>20000000)throw Error('Choose a CSV file under 20 MB.');if(!/^[A-Z][A-Z0-9.]{0,9}$/.test(symbol))throw Error('Enter a valid symbol.');render(stockReplayRun(stockReplayCSV(await f.text()),'user-import',symbol))}catch(e){fail(e)}};
  $('stockReplayDemo').onclick=()=>{try{render(stockReplayRun(stockReplayDemo(),'synthetic','DEMO'))}catch(e){fail(e)}};
  const histStatus=$('stockHistoryStatus'),today=new Date(),mid=Date.UTC(today.getUTCFullYear(),today.getUTCMonth(),today.getUTCDate()),monday=mid-((today.getUTCDay()+6)%7)*86400000;
  $('stockHistoryEnd').value=new Date(monday-7*86400000).toISOString().slice(0,10);
- function histControls(busy){historyBusy=busy;for(const id of ['stockHistoryRun','stockHistorySymbol','stockHistoryFeed','stockHistoryWeeks','stockHistoryEnd','stockReplayRun','stockReplayDemo'])$(id).disabled=busy;$('stockHistoryCancel').disabled=!busy}
+ function histControls(busy){historyBusy=busy;for(const id of ['stockHistoryRun','stockHistoryDiscovery','stockHistorySymbol','stockHistoryFeed','stockHistoryWeeks','stockHistoryEnd','stockReplayRun','stockReplayDemo'])$(id).disabled=busy;$('stockHistoryCancel').disabled=!busy}
  $('stockHistoryCancel').onclick=()=>{historyStop=true;histStatus.textContent='Stopping after current week. Completed weeks remain cached.'};
- $('stockHistoryRun').onclick=async()=>{
+ const discoveryStatus=$('stockDiscoveryStatus');
+ function renderDiscovery(r){discoveryResult=r;$('stockDiscoveryExport').disabled=false;const t=$('stockDiscoveryTable').querySelector('tbody');t.replaceChildren();const add=(label,segment,basic,stress)=>{const tr=document.createElement('tr');for(const v of [label,segment,stress.trades,money(basic.net),money(stress.net),money(stress.drawdown)]){const td=document.createElement('td');td.textContent=v;tr.append(td)}t.append(tr)};const split=r.split;discoveryStatus.textContent=r.candidates+' frozen candidates · '+r.eligible+' passed training · '+split.training+'/'+split.validation+'/'+split.reserved+' sessions · '+(r.selected?'Frozen '+r.selected.config.id+' · validation '+(r.later.passed?'passed':'failed')+' · '+(r.holdout?(r.holdout.passed?'reserved passed':'reserved failed'):'reserved untouched'):'No candidate selected; validation and reserved segments untouched')+' · no promotion';add('No trade','Training',{net:0},{trades:0,net:0,drawdown:0});for(const c of r.scored.filter(x=>x.stress.trades>0).slice(0,8))add(c.config.id,'Training',c.base,c.stress);if(r.selected){add(r.selected.config.id,'Frozen training',r.selected.base,r.selected.stress);add(r.selected.config.id,'Validation',r.later.base,r.later.stress);if(r.holdout)add(r.selected.config.id,'Reserved',r.holdout.base,r.holdout.stress)}}
+ const historyRun=async(discovery=false)=>{
   if(historyBusy)return;
   try{
    if(!connected||!token)throw Error('Connect with the existing paper desk passcode first.');
    const symbol=$('stockHistorySymbol').value,feed=$('stockHistoryFeed').value,weeks=stockHistoryWeeks($('stockHistoryEnd').value,Number($('stockHistoryWeeks').value)),auth=token;
-   if(!confirm('Retrieve '+weeks.length+' completed weeks of '+symbol+' '+feed.toUpperCase()+' historical opening bars? Read-only market data; no broker orders, AI calls or subscription purchase.'))return;
-   historyStop=false;histControls(true);result=null;$('stockReplayExport').disabled=true;$('stockReplayTable').querySelector('tbody').replaceChildren();$('stockReplayStatus').textContent='Historical replay awaiting complete download.';let bars=[],coverage=[],cached=0;
+   if(!confirm((discovery?'Cache-only discovery: read existing ':'Retrieve ')+weeks.length+' completed weeks of '+symbol+' '+feed.toUpperCase()+' historical opening bars? Read-only market data; no broker orders, AI calls or subscription purchase.'))return;
+   historyStop=false;histControls(true);if(discovery){discoveryResult=null;$('stockDiscoveryExport').disabled=true;$('stockDiscoveryTable').querySelector('tbody').replaceChildren();discoveryStatus.textContent='Waiting for complete cached sample.'}result=null;$('stockReplayExport').disabled=true;$('stockReplayTable').querySelector('tbody').replaceChildren();$('stockReplayStatus').textContent='Historical replay awaiting complete download.';let bars=[],coverage=[],cached=0;
    for(let i=0;i<weeks.length;i++){
     if(historyStop||!connected||token!==auth||document.hidden||currentPage!=='lab'||labKind!=='stocks')throw Error('Stopped. Completed weeks remain cached; no partial replay is displayed.');
     histStatus.textContent='Fetching '+(i+1)+' / '+weeks.length+' · '+weeks[i]+' · '+cached+' cached';
-    const r=stockHistoryValidate(await api('stockHistoryWeek',{historyVersion:1,confirm:true,symbol,feed,week:weeks[i]}),symbol,feed,weeks[i]);bars.push(...r.bars);coverage.push(...r.coverage);if(r.cached)cached++;
+    const r=stockHistoryValidate(await api(discovery?'stockHistoryCacheWeek':'stockHistoryWeek',{historyVersion:1,confirm:true,symbol,feed,week:weeks[i]}),symbol,feed,weeks[i]);if(discovery&&!r.cached)throw Error('Cache-only contract was not satisfied. Discovery stopped.');bars.push(...r.bars);coverage.push(...r.coverage);if(r.cached)cached++;
    }
    if(historyStop||!connected||token!==auth||document.hidden||currentPage!=='lab'||labKind!=='stocks')throw Error('Stopped. Completed weeks remain cached; no partial replay is displayed.');
    const expected=coverage.length,complete=coverage.filter(x=>x.complete).length,missing=expected-complete;
    histStatus.textContent=expected+' calendar sessions · '+complete+' complete · '+missing+' incomplete or absent · '+bars.length+' bars · '+cached+' cached weeks.';
    if(complete<2)throw Error('Insufficient complete windows. Try a wider range or the explicit historical SIP feed. '+histStatus.textContent);
+   if(discovery){discoveryStatus.textContent='Evaluating frozen training grid locally…';await new Promise(resolve=>setTimeout(resolve,0));const d=stockDiscoveryRun(bars,'alpaca-cache',symbol,feed);if(d.sessions!==complete)throw Error('Discovery coverage disagrees with exchange calendar.');renderDiscovery({...d,coverage,requestedWeeks:weeks,cachedWeeks:cached});$('stockReplayStatus').textContent='Cache-only discovery complete; see research table below.';return}
    const r=stockReplayRun(bars,'alpaca',symbol);if(r.sessions!==complete)throw Error('Replay coverage disagrees with exchange calendar.');
    render({...r,feed,coverage,expectedSessions:expected,excluded:missing,requestedWeeks:weeks,cachedWeeks:cached,adjustment:'raw',openingMinutes:120});
-  }catch(e){histStatus.textContent=e.message;}finally{histControls(false)}
+  }catch(e){histStatus.textContent=e.message;if(discovery)discoveryStatus.textContent=e.message;}finally{histControls(false)}
  };
+ $('stockHistoryRun').onclick=()=>historyRun(false);$('stockHistoryDiscovery').onclick=()=>historyRun(true);$('stockDiscoveryExport').onclick=()=>{if(discoveryResult)downloadStudyJSON(discoveryResult,'TraderPrep-Stock-Discovery.json')};
  $('stockReplayExport').onclick=()=>{if(result)downloadStudyJSON(result,'TraderPrep-Stock-Regime-Replay.json')};
 }
 

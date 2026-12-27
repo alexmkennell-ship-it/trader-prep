@@ -1,7 +1,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
 const s=fs.readFileSync('paper.js','utf8'),html=fs.readFileSync('paper.html','utf8'),data=JSON.parse(fs.readFileSync('research/intelligence-data.json','utf8'));
 const pure=s.slice(s.indexOf('// V78.1 stock regime replay:'),s.indexOf('// End pure stock regime replay.'));
-const {stockReplayCSV,stockReplaySessions,stockReplayPolicy,stockReplayRun,stockReplayDemo,stockRegime,stockHistoryWeeks,stockHistoryValidate}=Function(pure+';return {stockReplayCSV,stockReplaySessions,stockReplayPolicy,stockReplayRun,stockReplayDemo,stockRegime,stockHistoryWeeks,stockHistoryValidate}')();
+const {stockReplayCSV,stockReplaySessions,stockReplayPolicy,stockReplayRun,stockReplayDemo,stockRegime,stockHistoryWeeks,stockHistoryValidate,stockDiscoveryConfigs,stockDiscoveryDay,stockDiscoveryRun}=Function(pure+';return {stockReplayCSV,stockReplaySessions,stockReplayPolicy,stockReplayRun,stockReplayDemo,stockRegime,stockHistoryWeeks,stockHistoryValidate,stockDiscoveryConfigs,stockDiscoveryDay,stockDiscoveryRun}')();
 test('batch snapshot matches verified checkpoint evidence; no promotion',()=>{
  assert.equal(data.uniqueSyntheticSessions,106100);assert.equal(data.productionPromotion,false);assert.deepEqual(data.batches.map(b=>b.batch),[4,5,6,7,8,9]);assert.equal(data.batches.at(-1).details.diagnostic.pools.baseline1.stress,35917);assert.equal(data.batches.at(-1).details.diagnostic.pools.baseline5.stress,33255);
  const raw=html.match(/<template id="researchSnapshot">([\s\S]*?)<\/template>/)[1].replaceAll('&lt;','<').replaceAll('&gt;','>').replaceAll('&amp;','&');assert.deepEqual(JSON.parse(raw),data);
@@ -27,8 +27,8 @@ test('historical API requests are completed weeks only and feed response cannot 
 });
 test('data fetch is user authorized, single route, bounded and not coupled to execution',()=>{
  const section=s.slice(s.indexOf('const histStatus='),s.indexOf(" $('stockReplayExport').onclick="));
- assert.ok(section.indexOf('if(!confirm(')<section.indexOf("api('stockHistoryWeek'"));assert.match(section,/historyStop\|\|!connected\|\|token!==auth/);
- assert.equal((section.match(/api\('/g)||[]).length,1);assert.match(section,/r.sessions!==complete/);assert.match(html,/id="stockHistoryRun"/);
+ assert.ok(section.indexOf('if(!confirm(')<section.indexOf("api(discovery?'stockHistoryCacheWeek'"));assert.match(section,/historyStop\|\|!connected\|\|token!==auth/);
+ assert.equal((section.match(/api\(/g)||[]).length,1);assert.match(section,/r.sessions!==complete/);assert.match(html,/id="stockHistoryRun"/);
 });
 test('52 synthetic weeks / 31,200 opening bars replay without losing sessions or changing fixed sleeve',()=>{
  const weeks=stockHistoryWeeks('2025-12-29',52,Date.parse('2026-01-06T00:00Z')),day=86400000;
@@ -39,4 +39,11 @@ test('52 synthetic weeks / 31,200 opening bars replay without losing sessions or
   stockHistoryValidate({historyVersion:1,source:'alpaca',adjustment:'raw',symbol:'SPY',feed:'iex',week,bars,coverage,cached:false},'SPY','iex',week);all.push(...bars)
  }
  const r=stockReplayRun(all,'synthetic','DEMO');assert.equal(all.length,31200);assert.equal(r.sessions,260);assert.equal(r.cut,156);assert.equal(r.excluded,0);assert.equal(r.promotion,false);assert.ok(r.results.every(x=>x.base.trades<=x.sessions*3&&x.stress.trades<=x.sessions*3));
+});
+test('stock discovery freezes a 72-candidate grid; causal fills and gating reserve later data',()=>{
+ const configs=stockDiscoveryConfigs();assert.equal(configs.length,72);assert.equal(new Set(configs.map(c=>c.id)).size,72);
+ const rows=stockReplaySessions(stockReplayDemo()).sessions[0].rows;for(const c of configs){const full=stockDiscoveryDay(rows,c,5),partial=stockDiscoveryDay(rows,c,5,60);assert.deepEqual(partial.fills,full.fills.filter(x=>x.exit<60));assert.ok(full.trades<=c.cap);assert.ok(full.fills.every(x=>x.entry>c.lookback&&x.exit>=x.entry))}
+ const sample=stockReplaySessions(stockReplayDemo()).sessions,bars=[];for(let j=0;j<60;j++)for(const [i,b] of sample[j%sample.length].rows.entries())bars.push({...b,time:Date.parse('2025-12-01T14:30:00Z')+j*86400000+i*60000});const r=stockDiscoveryRun(bars,'synthetic','DEMO','iex');assert.equal(r.sessions,60);assert.equal(r.candidates,72);assert.deepEqual([r.split.training,r.split.validation,r.split.reserved],[30,15,15]);assert.equal(r.promotion,false);if(!r.selected){assert.equal(r.later,null);assert.equal(r.holdout,null)}else if(!r.later.passed)assert.equal(r.holdout,null);
+ // Alter only the reserved/validation paths: training ranking and selection must not change.
+ const late=bars.map((b,i)=>i>=bars.length/2?{...b,o:b.o*2,h:b.h*2,l:b.l*2,c:b.c*2}:b),r2=stockDiscoveryRun(late,'synthetic','DEMO','iex');assert.deepEqual(r.scored,r2.scored);assert.deepEqual(r.selected,r2.selected);
 });
