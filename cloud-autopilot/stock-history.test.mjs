@@ -52,3 +52,9 @@ test('redirect is rejected without following or sending credentials to another h
  const fetcher=async(url,opt)=>{requests++;assert.equal(opt.redirect,'manual');assert.ok(url.startsWith('https://paper-api.alpaca.markets/'));return new Response(null,{status:302,headers:{Location:'https://example.invalid'}})};
  await assert.rejects(fetchStockHistory(env,q,fetcher),/302/);assert.equal(requests,1);
 });
+test('cache-only action refuses a miss without spending a request or writing quota',async()=>{
+ const s=storage(),obj={ctx:{storage:s},env},only={...body,action:'stockHistoryCacheWeek'};
+ const result=await stockHistory(obj,only,{now,fetcher:()=>assert.fail('no provider request on cache-only miss')});assert.match(result.error,/not cached/);assert.equal(s.m.size,0);
+ const m=mock();assert.equal((await stockHistory(obj,body,{now,fetcher:m.fetcher})).cached,false);
+ const hit=await stockHistory(obj,only,{now,fetcher:()=>assert.fail('no provider request on cache hit')});assert.equal(hit.cached,true);assert.equal(m.calls.length,2);
+});
