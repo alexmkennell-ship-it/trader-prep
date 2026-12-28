@@ -1,0 +1,7 @@
+# V78.5 — Resumable stock research
+
+The stock-history request remains a single explicitly confirmed completed-week request with the existing 60 new weeks per UTC day limit. Each week is persisted by the existing isolated Worker before the next request. A hidden tab waits and resumes on return; navigation, user stop, network errors, or quota exhaustion pause with a visible progress message. Resume continues at the in-memory cursor if the authorization and selection are unchanged. Reloads restore the last selection only, then restart from the first week using server-cached weeks without consuming new-week budget. Browser suspension or closing the page does not run downloads in the background. Partial results are not replayed or exported.
+
+The desk owner may explicitly generate a short-lived stock research code from the authenticated Strategy Lab > Advanced tools > Alpaca research. It is signed with the existing desk secret on the Worker, expires after 24 hours, and is accepted only by the stock history/cache/check actions. No account, order, position, futures, AI, or access-minting actions are allowed. The token is not stored in localStorage, committed, or embedded in the frontend. Use a private channel to share it; rotating the desk secret invalidates issued codes. The normal paper-desk login is unchanged. No new secrets or provider subscriptions required.
+
+IWM is added to the historical research symbol whitelist only. Cache export remains strict cache-only and explicit, preserving IEX/SIP separation.

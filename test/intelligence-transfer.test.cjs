@@ -26,8 +26,8 @@ test('historical API requests are completed weeks only and feed response cannot 
  const replay=stockReplayRun(bars,'alpaca','SPY');assert.equal(replay.sessions,5);assert.equal(replay.promotion,false);
 });
 test('data fetch is user authorized, single route, bounded and not coupled to execution',()=>{
- const section=s.slice(s.indexOf('const histStatus='),s.indexOf(" $('stockReplayExport').onclick="));
- assert.ok(section.indexOf('if(!confirm(')<section.indexOf("api(discovery?'stockHistoryCacheWeek'"));assert.match(section,/historyStop\|\|!connected\|\|token!==auth/);
+ const section=s.slice(s.indexOf('const historyRun=async'),s.indexOf(" $('stockReplayExport').onclick="));
+ assert.ok(section.indexOf('if(!confirm(')<section.indexOf("api(discovery?'stockHistoryCacheWeek'"));assert.match(section,/historyStop\|\|historyAuth\(\)!==auth/);
  assert.equal((section.match(/api\(/g)||[]).length,1);assert.match(section,/r.sessions!==complete/);assert.match(html,/id="stockHistoryRun"/);
 });
 test('52 synthetic weeks / 31,200 opening bars replay without losing sessions or changing fixed sleeve',()=>{
