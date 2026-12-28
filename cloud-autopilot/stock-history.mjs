@@ -1,7 +1,7 @@
 // Research-only Alpaca historical data. No order, AI, or paid data endpoints.
 export const stockHistoryAction='stockHistoryWeek';
 export const stockHistoryCacheAction='stockHistoryCacheWeek';
-export const stockHistorySymbols=['SPY','QQQ','NVDA','AAPL','TSLA'];
+export const stockHistorySymbols=['SPY','QQQ','IWM','NVDA','AAPL','TSLA'];
 const DAY=86400000,MAX_NEW_WEEKS=60,MIN_DATE=Date.UTC(2016,0,1);
 const tz=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const day=ms=>new Date(ms).toISOString().slice(0,10);
