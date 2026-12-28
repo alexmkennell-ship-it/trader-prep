@@ -26,6 +26,25 @@ function safe(e){return e instanceof DeskError?e.message:'Provider unavailable. 
 function response(payload,status=200){
  return Response.json(payload,{status,headers:{'Cache-Control':'no-store','Access-Control-Allow-Origin':origin,'Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Allow-Methods':'POST, OPTIONS','Vary':'Origin'}});
 }
+// Delegated research credentials are signed server-side, expire after 24 hours,
+// and are never accepted for paper-account, futures, AI or order actions.
+const researchTTL=24*60*60*1000;
+const researchScope=new Set([stockHistoryAction,stockHistoryCacheAction,'stockHistoryAccessCheck']);
+const researchKey=token=>crypto.subtle.importKey('raw',new TextEncoder().encode('traderprep:stock-history:v1:'+token),{name:'HMAC',hash:'SHA-256'},false,['sign','verify']);
+const hex=bytes=>Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('');
+async function mintResearch(token,now=Date.now()){
+ const expiresAt=now+researchTTL;
+ const payload='research-v1.'+expiresAt+'.'+crypto.randomUUID();
+ const signature=hex(await crypto.subtle.sign('HMAC',await researchKey(token),new TextEncoder().encode(payload)));
+ return {researchAccessVersion:1,code:payload+'.'+signature,expiresAt,scope:'stock-history-only'};
+}
+async function verifyResearch(code,token,now=Date.now()){
+ const m=/^(research-v1\.(\d{13})\.[0-9a-f-]{36})\.([0-9a-f]{64})$/.exec(code);
+ if(!m)return null;
+ const end=Number(m[2]);if(end<=now||end>now+researchTTL)return null;
+ const signature=Uint8Array.from(m[3].match(/../g),x=>parseInt(x,16));
+ return await crypto.subtle.verify('HMAC',await researchKey(token),signature,new TextEncoder().encode(m[1]))?end:null;
+}
 export async function route(req,env){
  if(req.headers.get('Origin')!==origin||new URL(req.url).pathname!='/desk')return new Response(null,{status:404});
  if(req.method==='OPTIONS')return response({});
@@ -33,11 +52,16 @@ export async function route(req,env){
  if(req.method!=='POST'||token===env.OPENAI_API_KEY||token===env.ALPACA_PAPER_SECRET||token===env.ALPACA_PAPER_KEY||token===env.DATABENTO_API_KEY||token.length<32||auth.length>300||auth.length<39)return response({error:'Check your desk passcode and Cloudflare setup.'},401);
  const digest=s=>crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));
  const [a,b]=await Promise.all([digest(auth),digest('Bearer '+token)]);
- if(!crypto.subtle.timingSafeEqual(a,b))return response({error:'Invalid desk passcode.'},401);
+ const full=crypto.subtle.timingSafeEqual(a,b);
+ const expiresAt=!full&&auth.startsWith('Bearer research-v1.')?await verifyResearch(auth.slice(7),token):null;
+ if(!full&&!expiresAt)return response({error:auth.startsWith('Bearer research-v1.')?'Invalid or expired research passcode.':'Invalid desk passcode.'},401);
  const body=await req.text();
  if(body.length>1024)return response({error:'Request too large'},400);
- let action;
- try{action=JSON.parse(body)?.action}catch{return response({error:'Invalid request'},400)}
+ let action,parsed;
+ try{parsed=JSON.parse(body);action=parsed?.action}catch{return response({error:'Invalid request'},400)}
+ if(!full&&!researchScope.has(action))return response({error:'Research access is restricted to stock historical data.'},403);
+ if(action==='stockHistoryAccessCheck')return response({researchAccessVersion:1,scope:full?'desk':'stock-history-only',expiresAt:full?null:expiresAt});
+ if(action==='stockHistoryResearchAccess')return parsed.confirm===true?response(await mintResearch(token)):response({error:'Confirm the temporary research access first.'},400);
  if(action==='futuresDiscoveryTick')return response({error:'Internal action'},404);
  const dest=[stockHistoryAction,stockHistoryCacheAction].includes(action)?'stock-history-v1':stockOpenActions.has(action)?'stock-open-v1':futuresActions.has(action)?futuresObjectName:action==='labReplay'||action==='labForward'?'strategy-lab-v1':'singleton';
  return env.AUTOPILOT.getByName(dest).fetch('https://internal/desk',{method:'POST',body});
