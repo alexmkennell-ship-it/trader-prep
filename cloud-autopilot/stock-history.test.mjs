@@ -11,7 +11,7 @@ function mock({pages=[{bars,next_page_token:null}],cal=calendar}={}){
 }
 const storage=()=>{const m=new Map();return {m,get:async k=>m.get(k),put:async(k,v)=>m.set(k,v)}};
 test('only known symbols, feeds and completed weeks; malformed dates rejected',()=>{
- assert.equal(stockHistoryRequest(body,now).week,week);
+ assert.equal(stockHistoryRequest(body,now).week,week);assert.equal(stockHistoryRequest({...body,symbol:'IWM'},now).symbol,'IWM');
  for(const override of [{symbol:'../../orders'},{feed:'opra'},{week:'2026-12-21'},{week:'2026-12-13'},{week:'2026-02-30'},{historyVersion:2},{confirm:false}])assert.throws(()=>stockHistoryRequest({...body,...override},now));
 });
 test('fetch market calendar and paginated opening bars; explicitly disclose missing session',async()=>{
@@ -57,4 +57,24 @@ test('cache-only action refuses a miss without spending a request or writing quo
  const result=await stockHistory(obj,only,{now,fetcher:()=>assert.fail('no provider request on cache-only miss')});assert.match(result.error,/not cached/);assert.equal(s.m.size,0);
  const m=mock();assert.equal((await stockHistory(obj,body,{now,fetcher:m.fetcher})).cached,false);
  const hit=await stockHistory(obj,only,{now,fetcher:()=>assert.fail('no provider request on cache hit')});assert.equal(hit.cached,true);assert.equal(m.calls.length,2);
+});
+test('delegated 24-hour research secret is restricted to stock history; forged and rotated tokens fail',async t=>{
+ const {route}=await import('./desk.mjs'),{timingSafeEqual}=await import('node:crypto'),previous=crypto.subtle.timingSafeEqual;
+ crypto.subtle.timingSafeEqual=(a,b)=>timingSafeEqual(Buffer.from(a),Buffer.from(b));t.after(()=>{if(previous)crypto.subtle.timingSafeEqual=previous;else delete crypto.subtle.timingSafeEqual});
+ const token='test-desk-not-real-long-random-secret-12345',origin='https://trader-prep.alexmkennell.workers.dev';
+ let forwarded=[];
+ const e={PAPER_DESK_TOKEN:token,AUTOPILOT:{getByName:name=>({fetch:async(url,opts)=>{forwarded.push([name,JSON.parse(opts.body).action]);return Response.json({ok:true})}})}};
+ const call=(code,action,extra={},env=e)=>route(new Request('https://test/desk',{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+code},body:JSON.stringify({action,...extra})}),env);
+ assert.equal((await call(token,'stockHistoryResearchAccess')).status,400);
+ const mint=await call(token,'stockHistoryResearchAccess',{confirm:true});assert.equal(mint.status,200);
+ const access=await mint.json();assert.match(access.code,/^research-v1\./);assert.equal(access.scope,'stock-history-only');assert.ok(access.expiresAt>Date.now()&&access.expiresAt<=Date.now()+86400000);
+ assert.equal((await call(access.code,'stockHistoryAccessCheck')).status,200);
+ for(const action of ['refresh','confirm','start','stop','futuresStatus','labReplay','stockOpenStatus','stockHistoryResearchAccess','unknown'])assert.equal((await call(access.code,action)).status,403,action);
+ assert.equal(forwarded.length,0);
+ for(const action of ['stockHistoryWeek','stockHistoryCacheWeek'])assert.equal((await call(access.code,action)).status,200);
+ assert.deepEqual(forwarded,[['stock-history-v1','stockHistoryWeek'],['stock-history-v1','stockHistoryCacheWeek']]);
+ const fake=access.code.slice(0,-1)+(access.code.endsWith('0')?'1':'0');assert.equal((await call(fake,'stockHistoryWeek')).status,401);
+ assert.equal((await call(access.code,'stockHistoryWeek',{}, {...e,PAPER_DESK_TOKEN:token+'rotated'})).status,401);
+ const expired=access.code.replace(/\.\d{13}\./,'.1000000000000.');assert.equal((await call(expired,'stockHistoryWeek')).status,401);
+ assert.equal(forwarded.length,2);
 });
