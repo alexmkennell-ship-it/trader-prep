@@ -100,3 +100,16 @@ The new edition's release number, exact bar features, AI model/call frequency, v
 **Success means:** a smaller, auditable system capable of answering one question fairly: does adding AI improve risk-adjusted futures performance after all costs compared with a simple fixed strategy and not trading?
 
 **Current state:** this document records agreed direction and proposed implementation gates only. No files in the trading repository, services, deployments, brokerage settings or spending permissions were changed.
+
+## 9. Approved scope lock — December 28, 2026
+
+Alex agreed to these five additional product decisions:
+
+1. **Independent AI arm.** AI independently interprets the same decision-time observations as the rule-based arm and may propose buy, sell or hold without a strategy signal prerequisite. Deterministic risk controls remain authoritative. Neither a model output nor an AI confidence score can override the protections.
+2. **Separate research and paper modes.** Research can propose hypotheses and change parameters on training data; paper mode uses frozen, versioned candidates and cannot change settings mid-session. A candidate is not declared validated until it passes preregistered unseen-data gates. A separate experimental shadow cohort may compare unvalidated candidates without order submission.
+3. **Five primary tabs.** Dashboard (performance and health), Paper Trading (remote start/stop and session monitoring), Research (replay and study comparison), Journal (decisions and trades), Settings (risk, market, spending controls). Advanced settings are secondary; no redundant interfaces.
+4. **Post-session feedback, not self-modification.** AI may review entries, abstentions, mistakes, losses, costs and comparison results after the session, with bounded spend. It can propose changes as research hypotheses, but cannot silently modify prompts, trading rules or risk, or reclassify already-evaluated sessions as unseen.
+5. **MES first.** Initial implementation and prospective comparisons focus exclusively on MES. Retain MNQ datasets and compatibility, but defer MNQ expansion until MES has reproducible, positive net out-of-sample evidence and an explicit review.
+
+**Scope freeze:** No additional feature work until the hosted, laptop-independent, simulation-only three-arm comparison is operational and producing auditable evidence. No production deployment, paid data subscription or new paid-model campaign is authorized by this approval.
+
