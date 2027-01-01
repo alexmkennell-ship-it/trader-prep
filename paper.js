@@ -150,7 +150,7 @@ function showStockClock(){
  label.dataset.state=state;
  const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
  if(next.textContent!==detail)next.textContent=detail;
- $('deskBuild').textContent='UI v78.6 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+ $('deskBuild').textContent='UI v78.7 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
 }
 let monitorServerAt=0,monitorReceivedAt=0;
 const monitorNow=()=>monitorServerAt?monitorServerAt+Math.max(0,Date.now()-monitorReceivedAt):Date.now();
@@ -2503,3 +2503,9 @@ $('mesAIRefresh').onclick=async()=>{
  }catch(error){status.textContent=error.message}finally{btn.disabled=false}
 };
 $('mesAIExport').onclick=()=>{if(mesAIReport)downloadStudyJSON(mesAIReport,'TraderPrep-MES-AI-comparison.json')};
+
+$('mesAIRun').onclick=async()=>{
+ const btn=$('mesAIRun'),status=$('mesAIStatus');btn.disabled=true;
+ try{status.textContent='Requesting one-time cloud research launch…';const d=await api('futuresAIComparisonAdvance');status.textContent='Cloud launch: '+d.status;await $('mesAIRefresh').onclick()}
+ catch(error){status.textContent=error.message}finally{btn.disabled=false}
+};
