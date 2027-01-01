@@ -16,3 +16,7 @@ test('one cached window completes with bounded durable reservation and no extra 
 test('uncertain request blocks and never retries',async()=>{const s=await cache();let calls=0;const fetcher=async()=>{calls++;throw Error('network')};let j=await comparisonTick(s,{OPENAI_API_KEY:'test'},{autoStart:true,fetcher});assert.equal(j.status,'blocked');assert.equal(j.reservedCents,1);await comparisonTick(s,{OPENAI_API_KEY:'test'},{autoStart:true,fetcher});assert.equal(calls,1)});
 test('stop prevents auto restart',async()=>{const s=await cache();await comparisonStop(s);const j=await comparisonTick(s,{OPENAI_API_KEY:'test'},{autoStart:true,fetcher:()=>assert.fail('unexpected network')});assert.equal(j.status,'stopped')});
 test('invalid/incomplete model decisions rejected',()=>{assert.throws(()=>makeReport(make(),[]));assert.throws(()=>futuresReplay(make(),{strategyId:'aiShadow',research:{direction:'both',period:'all',range:30,aiSchedule:[{i:5,side:1}]}}))});
+
+test('cache preflight failures are recorded without making an AI request',async()=>{const s=await cache();const get=s.get.bind(s);s.get=async key=>key.startsWith('futuresBars:')?Promise.reject(Error('cache row unavailable')):get(key);
+ const j=await comparisonTick(s,{OPENAI_API_KEY:'test'},{autoStart:true,fetcher:()=>assert.fail('unexpected paid request')});assert.equal(j.status,'blocked');assert.equal(j.checked,1);assert.equal(j.invalid,1);assert.equal(j.reservedCents,0)
+});

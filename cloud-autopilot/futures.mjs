@@ -179,15 +179,17 @@ export async function futuresLab(obj,body,alarm=false){
  let job=null;
  try{
   if(body.action==='futuresAIComparisonStop')return comparisonStop(storage);
+  if(body.action==='futuresAIComparisonAdvance')return comparisonTick(storage,obj.env,{autoStart:obj.env.MES_AI_COMPARISON_20270101==='YES'});
   if(collectionActions.includes(body.action)){try{return await collectionCommand(storage,body)}catch(e){throw new LabError(e.message)}}
   if([forwardActions[1],forwardActions[2]].includes(body.action)){try{return await forwardCommand(storage,body)}catch(e){throw new LabError(e.message)}}
   if(body.action===researchPlanActions[1]){try{return await researchPlan(storage,body)}catch(e){throw new LabError(e.message)}}
   if(discoveryActions.includes(body.action)){try{if(body.action==='futuresDiscoveryStart')need(!await directorBlocksPurge(storage)&&!await directorV2BlocksPurge(storage),'The research director is already using the frozen cache.');return await discoveryCommand(storage,body)}catch(e){throw new LabError(e.message)}}
   if(directorV2Actions.includes(body.action)){try{return await directorV2Command(storage,body)}catch(e){throw new LabError(e.message)}}
   if(directorActions.includes(body.action)){try{if(body.action==='futuresDirectorStart')need(!await directorV2BlocksPurge(storage),'V77.2 is using the frozen cache.');return await directorCommand(storage,body)}catch(e){throw new LabError(e.message)}}
-  if(body.action==='futuresDiscoveryTick'){const prior=await discoveryTick(storage,{autoStart:obj.env.V77_RESEARCH_AUTOSTART==='YES'});if(prior?.job&&!['running','paused'].includes(prior.job.status)){const v1=await directorTick(storage,obj.env);if(v1?.job?.status==='completed')await directorV2Tick(storage,obj.env);}await forwardTick(storage);
-   if(new Date().getUTCMinutes()%15===0)await collectionTick(storage,{limits,estimate:s=>estimate(obj.env,s),download:async s=>decodeBars(await provider(obj.env,'timeseries.get_range',s,{encoding:'json',compression:'none',pretty_px:'true',pretty_ts:'true',map_symbols:'false',limit:String(limits.maxMinutes+1)},true),s)});
+  if(body.action==='futuresDiscoveryTick'){
    try{await comparisonTick(storage,obj.env,{autoStart:obj.env.MES_AI_COMPARISON_20270101==='YES'})}catch(e){console.warn('MES AI comparison blocked or unavailable')}
+   const prior=await discoveryTick(storage,{autoStart:obj.env.V77_RESEARCH_AUTOSTART==='YES'});if(prior?.job&&!['running','paused'].includes(prior.job.status)){const v1=await directorTick(storage,obj.env);if(v1?.job?.status==='completed')await directorV2Tick(storage,obj.env);}await forwardTick(storage);
+   if(new Date().getUTCMinutes()%15===0)await collectionTick(storage,{limits,estimate:s=>estimate(obj.env,s),download:async s=>decodeBars(await provider(obj.env,'timeseries.get_range',s,{encoding:'json',compression:'none',pretty_px:'true',pretty_ts:'true',map_symbols:'false',limit:String(limits.maxMinutes+1)},true),s)});
    return prior;}
   const activeId=await storage.get(activeKey);
   if(studyActions.includes(body.action))return await manageStudy(storage,body,activeId);
