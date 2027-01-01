@@ -1,3 +1,4 @@
+import {comparisonTick,comparisonStatus,comparisonStop} from './mes-ai-comparison.mjs';
 import {collectionActions,collectionCommand,collectionTick} from './research-collection.mjs';
 import {forwardActions,forwardCommand,forwardTick,forwardBlocksPurge} from './research-forward.mjs';
 import {researchPlan,researchPlanActions} from './research-plan.mjs';
@@ -156,6 +157,7 @@ async function manageStudy(storage,body,activeId){
 }
 export async function futuresLab(obj,body,alarm=false){
  const storage=obj.ctx.storage;
+ if(body.action==='futuresAIComparisonStatus')return comparisonStatus(storage);
  if(studyActions.includes(body.action)&&!studyId(body.runId))return {error:'Invalid saved run.'};
  if(body.action===collectionActions[0]){try{return await collectionCommand(storage,body)}catch(e){return {error:e.message}}}
  if(body.action==='futuresStudyStatus')return studyStatus(storage,body.runId);
@@ -176,6 +178,7 @@ export async function futuresLab(obj,body,alarm=false){
  obj.futuresBusy=true;
  let job=null;
  try{
+  if(body.action==='futuresAIComparisonStop')return comparisonStop(storage);
   if(collectionActions.includes(body.action)){try{return await collectionCommand(storage,body)}catch(e){throw new LabError(e.message)}}
   if([forwardActions[1],forwardActions[2]].includes(body.action)){try{return await forwardCommand(storage,body)}catch(e){throw new LabError(e.message)}}
   if(body.action===researchPlanActions[1]){try{return await researchPlan(storage,body)}catch(e){throw new LabError(e.message)}}
@@ -184,6 +187,7 @@ export async function futuresLab(obj,body,alarm=false){
   if(directorActions.includes(body.action)){try{if(body.action==='futuresDirectorStart')need(!await directorV2BlocksPurge(storage),'V77.2 is using the frozen cache.');return await directorCommand(storage,body)}catch(e){throw new LabError(e.message)}}
   if(body.action==='futuresDiscoveryTick'){const prior=await discoveryTick(storage,{autoStart:obj.env.V77_RESEARCH_AUTOSTART==='YES'});if(prior?.job&&!['running','paused'].includes(prior.job.status)){const v1=await directorTick(storage,obj.env);if(v1?.job?.status==='completed')await directorV2Tick(storage,obj.env);}await forwardTick(storage);
    if(new Date().getUTCMinutes()%15===0)await collectionTick(storage,{limits,estimate:s=>estimate(obj.env,s),download:async s=>decodeBars(await provider(obj.env,'timeseries.get_range',s,{encoding:'json',compression:'none',pretty_px:'true',pretty_ts:'true',map_symbols:'false',limit:String(limits.maxMinutes+1)},true),s)});
+   try{await comparisonTick(storage,obj.env,{autoStart:obj.env.MES_AI_COMPARISON_20270101==='YES'})}catch(e){console.warn('MES AI comparison blocked or unavailable')}
    return prior;}
   const activeId=await storage.get(activeKey);
   if(studyActions.includes(body.action))return await manageStudy(storage,body,activeId);
