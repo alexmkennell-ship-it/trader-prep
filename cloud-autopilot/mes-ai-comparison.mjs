@@ -2,7 +2,7 @@
 import {futuresReplay} from './futures-replay.mjs';
 import {cacheControl,discoveryCacheSpecs,readCache} from './futures-cache.mjs';
 import {usage} from './decisions.mjs';
-export const comparisonActions=['futuresAIComparisonStatus','futuresAIComparisonStop'];
+export const comparisonActions=['futuresAIComparisonStatus','futuresAIComparisonStop','futuresAIComparisonAdvance'];
 const KEY='mesAIComparison:2027-01-01:v1',MODEL='gpt-4o-mini',MAX=100,RESERVE=1,MAX_OUTPUT=160;
 const names=['SMA cross','Strict VWAP','Regime selector','Three-candle reversal','Three-candle continuation'];
 const mean=a=>a.reduce((s,x)=>s+x,0)/a.length;
@@ -51,16 +51,16 @@ const system='Historical MES simulation only. From the supplied relative price a
 const schema={type:'object',additionalProperties:false,properties:{action:{type:'string',enum:['buy','sell','hold']},approveLong:{type:'boolean'},approveShort:{type:'boolean'},reason:{type:'string'}},required:['action','approveLong','approveShort','reason']};
 export function requestFor(b,i){const f=observation(b,i);f.minutesLeft=b.length-1-i;return {model:MODEL,store:false,temperature:0,max_output_tokens:MAX_OUTPUT,service_tier:'default',input:[{role:'system',content:system},{role:'user',content:JSON.stringify(f)}],text:{format:{type:'json_schema',name:'mes_shadow',strict:true,schema}}}}
 const local=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-function manifest(c){const seen=new Set();return discoveryCacheSpecs(c).filter(s=>s.product==='MES'&&local.format(new Date(s.start))==='08:30'&&Date.parse(s.end)-Date.parse(s.start)>=60*60000&&Date.parse(s.end)-Date.parse(s.start)<=120*60000).sort((a,b)=>b.start.localeCompare(a.start)||b.end.localeCompare(a.end)).filter(s=>{const day=s.start.slice(0,10);if(seen.has(day))return false;seen.add(day);return true}).slice(0,5)}
+function manifest(c){const seen=new Set();return discoveryCacheSpecs(c).filter(s=>s.product==='MES'&&local.format(new Date(s.start))==='08:30'&&Date.parse(s.end)-Date.parse(s.start)>=60*60000&&Date.parse(s.end)-Date.parse(s.start)<=120*60000).sort((a,b)=>b.start.localeCompare(a.start)||b.end.localeCompare(a.end)).filter(s=>{const day=s.start.slice(0,10);if(seen.has(day))return false;seen.add(day);return true}).slice(0,30)}
 export async function comparisonStatus(storage){return await storage.get(KEY)??{status:'not_started',reservedCents:0,cost:0,sessions:[]}}
 export async function comparisonStop(storage){const j=await comparisonStatus(storage);j.status='stopped';await storage.put(KEY,j);return j}
 export async function comparisonTick(storage,env,{autoStart=false,fetcher=fetch}={}){
  let j=await comparisonStatus(storage);
  if(j.status==='not_started'){
   if(!autoStart)return j;
-  const c=await cacheControl(storage),sessions=[];
-  for(const spec of manifest(c)){const row=await readCache(storage,c,spec);if(row&&validateInput(row.input))sessions.push({spec,dataId:row.dataId,decisions:[],result:null})}
-  j={status:sessions.length?'running':'blocked',reason:sessions.length?'':'No complete cached MES opening sessions',model:MODEL,reservedCents:0,cost:0,attempts:[],sessions,createdAt:Date.now()};await storage.put(KEY,j);
+  const sessions=[];let checked=0,invalid=0;
+  try{const c=await cacheControl(storage);for(const spec of manifest(c)){if(sessions.length>=5)break;checked++;try{const row=await readCache(storage,c,spec);if(row&&validateInput(row.input))sessions.push({spec,dataId:row.dataId,decisions:[],result:null});else invalid++}catch{invalid++}}}catch{j={status:'blocked',reason:'Private cache preflight failed',reservedCents:0,cost:0,sessions:[]};await storage.put(KEY,j);return j}
+  j={status:sessions.length?'running':'blocked',reason:sessions.length?'':'No complete cached MES opening sessions',model:MODEL,checked,invalid,reservedCents:0,cost:0,attempts:[],sessions,createdAt:Date.now()};await storage.put(KEY,j);
  }
  if(j.status!=='running'||!autoStart)return j;
  // Durable reservation survives abrupt interruption; no retry or fallback on uncertain usage.
