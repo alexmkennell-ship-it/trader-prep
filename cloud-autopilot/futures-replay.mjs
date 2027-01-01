@@ -22,7 +22,10 @@ export function futuresReplay(input,settings={}) {
  if(research?.schedule!==undefined&&(!expanded||!Array.isArray(schedule)||schedule.some((x,k)=>!Number.isInteger(x?.i)||x.i<0||![1,-1].includes(x.side)||k&&x.i<=schedule[k-1].i)))throw Error('Invalid benchmark schedule');
  const supplied=schedule&&new Map(schedule.map(x=>[x.i,x.side]));
  if(expanded&&!approvableRisk[input?.product]?.includes(research.maxTradeRisk))throw Error('Unapproved risk ceiling.');
- const extraRule=research&&['openingRange','rangeReversion','director','directorV2'].includes(strategyId);
+ const aiSchedule=research&&strategyId==="aiShadow"?research.aiSchedule:null;
+ if(strategyId==="aiShadow"&&(!Array.isArray(aiSchedule)||aiSchedule.some((x,k)=>!Number.isInteger(x?.i)||x.i<30||x.i>input.bars.length-2||![1,-1].includes(x.side)||k&&x.i<=aiSchedule[k-1].i)))throw Error("Invalid AI shadow schedule");
+ const aiSupplied=aiSchedule&&new Map(aiSchedule.map(x=>[x.i,x.side]));
+ const extraRule=research&&['openingRange','rangeReversion','director','directorV2','aiShadow'].includes(strategyId);
  if(!limitEntry&&!extraRule&&!strategies.some(x=>x.id===strategyId))throw Error("Unknown strategy");
  if(!spec||!["databento","synthetic"].includes(input?.source))throw Error("Select a supported product and source");
  if(![capital,margin,commission,slipTicks,stopTicks,targetTicks,maxDailyLoss,maxTrades,fast,slow].every(Number.isFinite)||capital<=0||margin<=0||commission<0||!Number.isInteger(slipTicks)||slipTicks<0||!Number.isInteger(stopTicks)||stopTicks<1||!Number.isInteger(targetTicks)||targetTicks<1||maxDailyLoss<=0||!Number.isInteger(maxTrades)||maxTrades<1||!Number.isInteger(fast)||!Number.isInteger(slow)||fast<1||slow<=fast||slow>100)throw Error("Invalid replay settings");
@@ -130,7 +133,7 @@ export function futuresReplay(input,settings={}) {
   const value=mark(b.close);observe(value);equity.push({time:b.time,value});
   if(research){if(last)count('discoveryEndBars');else if(pos)count('discoveryPositionBars');else if(entryDisabled)count('discoveryLossGateBars');else if(trades.length>=maxTrades)count('discoveryTradeCapBars');else if(i<slow||bars.slice(i-slow,i+1).some(b=>b.synthetic))count('discoveryWarmupBars');else count('discoveryEligibleBars');}
   if(!pos&&!last&&!entryDisabled&&i>=slow&&trades.length<maxTrades&&!bars.slice(i-slow,i+1).some(b=>b.synthetic)){
-   if(strategyId==='sma'){
+   if(strategyId==='aiShadow'){const side=aiSupplied.get(i)||0;if(side){pending={side,stopTicks:cfg.fixedStop,targetTicks:cfg.fixedTarget};count('signals')}}else if(strategyId==='sma'){
     const a=mean(i,fast)-mean(i,slow),p=mean(i-1,fast)-mean(i-1,slow);
     const side=p<=0&&a>0?1:p>=0&&a<0?-1:0;
     if(side){pending={side,stopTicks:cfg.fixedStop,targetTicks:cfg.fixedTarget};count('signals')}
