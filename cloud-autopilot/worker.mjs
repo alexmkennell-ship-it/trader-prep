@@ -47,7 +47,7 @@ export default {
   }
   ctx.waitUntil((async()=>{const r=await env.AUTOPILOT.getByName("singleton").fetch("https://internal/tick",{method:"POST"});if(!r.ok)throw Error("Autopilot tick failed; see private Worker logs")})())},
  async fetch(req,env){
-  if(req.method==='GET'&&new URL(req.url).pathname==='/health')return json({version:'77.6',researchCollectionVersion:1,studyAutomationVersion:1,discoveryVersion:1,directorVersion:1,directorV2Version:2,researchForwardVersion:1,stockHistoryVersion:1,stockHistoryRedirectMode:'manual',stockDiscoveryCacheVersion:1,mesAIComparisonVersion:1});
+  if(req.method==='GET'&&new URL(req.url).pathname==='/health')return json({version:'77.6',researchCollectionVersion:1,studyAutomationVersion:1,discoveryVersion:1,directorVersion:1,directorV2Version:2,researchForwardVersion:1,stockHistoryVersion:1,stockHistoryRedirectMode:'manual',stockDiscoveryCacheVersion:1,mesAIComparisonVersion:2,mesAIComparisonEnabled:env.MES_AI_COMPARISON_20270101==='YES'});
   return route(req,env);
  }
 };
