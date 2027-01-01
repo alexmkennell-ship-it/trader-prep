@@ -1,3 +1,4 @@
+import {lunaTick,lunaStatus,lunaStop} from './mes-ai-luna.mjs';
 import {comparisonTick,comparisonStatus,comparisonStop} from './mes-ai-comparison.mjs';
 import {collectionActions,collectionCommand,collectionTick} from './research-collection.mjs';
 import {forwardActions,forwardCommand,forwardTick,forwardBlocksPurge} from './research-forward.mjs';
@@ -158,6 +159,7 @@ async function manageStudy(storage,body,activeId){
 export async function futuresLab(obj,body,alarm=false){
  const storage=obj.ctx.storage;
  if(body.action==='futuresAIComparisonStatus')return comparisonStatus(storage);
+ if(body.action==='futuresMESLunaStatus')return lunaStatus(storage);
  if(studyActions.includes(body.action)&&!studyId(body.runId))return {error:'Invalid saved run.'};
  if(body.action===collectionActions[0]){try{return await collectionCommand(storage,body)}catch(e){return {error:e.message}}}
  if(body.action==='futuresStudyStatus')return studyStatus(storage,body.runId);
@@ -179,6 +181,8 @@ export async function futuresLab(obj,body,alarm=false){
  let job=null;
  try{
   if(body.action==='futuresAIComparisonStop')return comparisonStop(storage);
+  if(body.action==='futuresMESLunaStop')return lunaStop(storage);
+  if(body.action==='futuresMESLunaAdvance')return lunaTick(storage,obj.env);
   if(body.action==='futuresAIComparisonAdvance')return comparisonTick(storage,obj.env,{autoStart:obj.env.MES_AI_COMPARISON_20270101==='YES'});
   if(collectionActions.includes(body.action)){try{return await collectionCommand(storage,body)}catch(e){throw new LabError(e.message)}}
   if([forwardActions[1],forwardActions[2]].includes(body.action)){try{return await forwardCommand(storage,body)}catch(e){throw new LabError(e.message)}}

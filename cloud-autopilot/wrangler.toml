@@ -19,6 +19,8 @@ V771_DIRECTOR_AUTOSTART = "YES"
 V771_DIRECTOR_BUDGET_CENTS = "100"
 # Operator-authorized one-off Jan 1 MES research; fixed $1 reservation ceiling, cache-only.
 MES_AI_COMPARISON_20270101 = "YES"
+# Separate matched Luna study; no spending until explicitly authorized and launched.
+MES_AI_LUNA_20270101 = "YES"
 
 [triggers]
 crons = ["* * * * 1-5"]

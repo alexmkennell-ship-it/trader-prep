@@ -8,8 +8,8 @@ const names=['SMA cross','Strict VWAP','Regime selector','Three-candle reversal'
 const mean=a=>a.reduce((s,x)=>s+x,0)/a.length;
 const sgn=x=>Math.sign(x);
 const valid=b=>b.every((x,i)=>!x.synthetic&&x.volume>0&&[x.open,x.high,x.low,x.close,x.volume].every(Number.isFinite)&&x.high>=Math.max(x.open,x.close)&&x.low<=Math.min(x.open,x.close)&&(!i||Date.parse(x.time)-Date.parse(b[i-1].time)===60000)&&x.instrumentId===b[0].instrumentId);
-const validateInput=x=>{try{if(x.product!=="MES"||x.source!=="databento"||!valid(x.bars)||x.bars.length<60||x.bars.length>120)return false;futuresReplay(x,{strategyId:"aiShadow",research:{direction:"both",period:"all",range:30,aiSchedule:[]}});return true}catch{return false}};
-const checkpoints=b=>Array.from({length:Math.max(0,Math.ceil((b.length-31)/5))},(_,n)=>30+5*n).filter(i=>i<b.length-1);
+export const validateInput=x=>{try{if(x.product!=="MES"||x.source!=="databento"||!valid(x.bars)||x.bars.length<60||x.bars.length>120)return false;futuresReplay(x,{strategyId:"aiShadow",research:{direction:"both",period:"all",range:30,aiSchedule:[]}});return true}catch{return false}};
+export const checkpoints=b=>Array.from({length:Math.max(0,Math.ceil((b.length-31)/5))},(_,n)=>30+5*n).filter(i=>i<b.length-1);
 const sma=(b,i,n)=>mean(b.slice(i-n+1,i+1).map(x=>x.close));
 const vwap=(b,i)=>b.slice(0,i+1).reduce((s,x)=>s+(x.high+x.low+x.close)/3*x.volume,0)/b.slice(0,i+1).reduce((s,x)=>s+x.volume,0);
 const tr=(b,i)=>Math.max(b[i].high-b[i].low,Math.abs(b[i].high-b[i-1].close),Math.abs(b[i].low-b[i-1].close));
