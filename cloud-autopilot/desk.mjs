@@ -1,3 +1,4 @@
+import {mesSchedulerName} from './mes-ai-scheduler.mjs';
 import {comparisonActions} from './mes-ai-comparison.mjs';
 import {stockHistory,stockHistoryAction,stockHistoryCacheAction} from './stock-history.mjs';
 import {collectionActions} from './research-collection.mjs';
@@ -64,6 +65,7 @@ export async function route(req,env){
  if(action==='stockHistoryAccessCheck')return response({researchAccessVersion:1,scope:full?'desk':'stock-history-only',expiresAt:full?null:expiresAt});
  if(action==='stockHistoryResearchAccess')return parsed.confirm===true?response(await mintResearch(token)):response({error:'Confirm the temporary research access first.'},400);
  if(action==='futuresDiscoveryTick')return response({error:'Internal action'},404);
+ if(action==='futuresAIComparisonAdvance'){const r=await env.AUTOPILOT.getByName(mesSchedulerName).fetch('https://internal/mes-ai-launch',{method:'POST'});return response(await r.json(),r.status)}
  const dest=[stockHistoryAction,stockHistoryCacheAction].includes(action)?'stock-history-v1':stockOpenActions.has(action)?'stock-open-v1':futuresActions.has(action)?futuresObjectName:action==='labReplay'||action==='labForward'?'strategy-lab-v1':'singleton';
  return env.AUTOPILOT.getByName(dest).fetch('https://internal/desk',{method:'POST',body});
 }

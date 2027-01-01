@@ -1,3 +1,4 @@
+import {mesSchedule,mesScheduleKey} from './mes-ai-scheduler.mjs';
 import {stockOpen,shouldTick} from './stock-open.mjs';
 import {selectedModel,responseOptions} from './ai-model.mjs';
 import {lab} from './lab.mjs';
@@ -47,18 +48,25 @@ export default {
   }
   ctx.waitUntil((async()=>{const r=await env.AUTOPILOT.getByName("singleton").fetch("https://internal/tick",{method:"POST"});if(!r.ok)throw Error("Autopilot tick failed; see private Worker logs")})())},
  async fetch(req,env){
-  if(req.method==='GET'&&new URL(req.url).pathname==='/health')return json({version:'77.6',researchCollectionVersion:1,studyAutomationVersion:1,discoveryVersion:1,directorVersion:1,directorV2Version:2,researchForwardVersion:1,stockHistoryVersion:1,stockHistoryRedirectMode:'manual',stockDiscoveryCacheVersion:1,mesAIComparisonVersion:2,mesAIComparisonEnabled:env.MES_AI_COMPARISON_20270101==='YES'});
+  if(req.method==='GET'&&new URL(req.url).pathname==='/health')return json({version:'77.6',researchCollectionVersion:1,studyAutomationVersion:1,discoveryVersion:1,directorVersion:1,directorV2Version:2,researchForwardVersion:1,stockHistoryVersion:1,stockHistoryRedirectMode:'manual',stockDiscoveryCacheVersion:1,mesAIComparisonVersion:3,mesAIComparisonEnabled:env.MES_AI_COMPARISON_20270101==='YES'});
   return route(req,env);
  }
 };
 export class Autopilot extends DurableObject {
  constructor(ctx,env){super(ctx,env);this.running=false;this.db=ctx.storage.sql;this.db.exec("CREATE TABLE IF NOT EXISTS journal (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, event TEXT NOT NULL, payload TEXT NOT NULL)");this.db.exec("CREATE INDEX IF NOT EXISTS journal_ts ON journal(ts)")}
  log(event,data={}){this.db.exec("INSERT INTO journal (ts,event,payload) VALUES (?,?,?)",Date.now(),event,JSON.stringify(data));console.log("Autopilot:",event,event==="error"?String(data.message).slice(0,180):"")}
+ async runMesScheduler(launch=false){
+  if(this.mesScheduleBusy)return {status:'scheduled',reason:'Scheduler already active'};
+  this.mesScheduleBusy=true;
+  try{return await mesSchedule(this.ctx.storage,this.env,async()=>{const r=await this.env.AUTOPILOT.getByName(futuresObjectName).fetch('https://internal/desk',{method:'POST',body:JSON.stringify({action:'futuresAIComparisonAdvance'})});return r.json()},{launch})}finally{this.mesScheduleBusy=false}
+ }
  async alarm(){
+  if(await this.ctx.storage.get(mesScheduleKey))return this.runMesScheduler();
   if(this.ctx.id?.name===futuresObjectName)return futuresLab(this,{},true);
   if(this.env.RUN_MODE==='STOCKS')await handle(this,null,true);
  }
  async fetch(req){
+  if(req.method==='POST'&&new URL(req.url).pathname==='/mes-ai-launch')return json(await this.runMesScheduler(true));
   if(req.method==='POST'&&new URL(req.url).pathname==='/discovery-tick'&&this.ctx.id?.name===futuresObjectName)return json(await futuresLab(this,{action:'futuresDiscoveryTick'}));
   if(req.method==='POST'&&new URL(req.url).pathname==='/stock-open-tick')return json(await stockOpen(this,{action:'tick'}));
   if(new URL(req.url).pathname==='/lab-tick')return json(await lab(this,'tick'));
