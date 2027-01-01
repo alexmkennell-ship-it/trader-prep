@@ -2480,3 +2480,26 @@ for(const [i,b] of Array.from($('modes').children).entries())b.setAttribute('ari
 window.addEventListener('message',e=>{if(!embedded||e.source!==parent||e.origin!==hostOrigin)return;if(e.data?.type==='traderprep:page'&&Object.hasOwn(pages,e.data.page)){last=0;showPage(e.data.page)}else if(e.data?.type==='traderprep:market'){clearTicket();labSeq++;jSeq++;returnToLab=false;returnToJournal=false}});
 if(embedded)parent.postMessage({type:'traderprep:ready'},hostOrigin);
 else {showPage('autopilot');window.addEventListener('beforeunload',e=>{if(needsSupervision()){e.preventDefault();e.returnValue=''}})}
+
+let mesAIReport=null;
+$('mesAIRefresh').onclick=async()=>{
+ const btn=$('mesAIRefresh'),status=$('mesAIStatus'),results=$('mesAIResults');
+ btn.disabled=true;mesAIReport=null;$('mesAIExport').disabled=true;results.replaceChildren();
+ try{
+  const d=await api('futuresAIComparisonStatus');
+  if(!d||typeof d.status!=='string'||!Array.isArray(d.sessions))throw Error('Unexpected comparison response.');
+  mesAIReport=d;$('mesAIExport').disabled=false;
+  const complete=d.sessions.filter(s=>Array.isArray(s.result));
+  const decisions=d.sessions.reduce((sum,s)=>sum+(s.decisions?.length||0),0);
+  status.textContent=d.status.replaceAll('_',' ')+' · '+complete.length+'/'+d.sessions.length+' sessions complete · '+decisions+' model decisions · $'+(Number(d.cost)||0).toFixed(4)+' recorded AI cost · $'+((Number(d.reservedCents)||0)/100).toFixed(2)+' reserved'+(d.reason?' · '+d.reason:'');
+  const totals=new Map();
+  for(const s of complete)for(const a of s.result){
+   const base=a.scenarios.find(x=>x.slipTicks===1),stress=a.scenarios.find(x=>x.slipTicks===2);
+   if(!base||!stress)continue;
+   const v=totals.get(a.arm)||{net:0,stress:0,trades:0,wins:0};v.net+=base.net;v.stress+=stress.net;v.trades+=base.trades;v.wins+=base.wins;totals.set(a.arm,v);
+  }
+  for(const [name,v] of totals)item(results,name,'$'+v.net.toFixed(2),'Stress $'+v.stress.toFixed(2)+' · '+v.trades+' trades · '+v.wins+' wins');
+  if(complete.length)item(results,'Scope','Historical simulation','Only completed sessions; AI cost reported separately. Not evidence of a live edge.');
+ }catch(error){status.textContent=error.message}finally{btn.disabled=false}
+};
+$('mesAIExport').onclick=()=>{if(mesAIReport)downloadStudyJSON(mesAIReport,'TraderPrep-MES-AI-comparison.json')};
