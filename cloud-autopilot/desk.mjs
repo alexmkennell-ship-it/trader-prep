@@ -1,3 +1,4 @@
+import {comparisonActions} from './mes-ai-comparison.mjs';
 import {stockHistory,stockHistoryAction,stockHistoryCacheAction} from './stock-history.mjs';
 import {collectionActions} from './research-collection.mjs';
 import {stockOpen,stockOpenActions} from './stock-open.mjs';
@@ -12,7 +13,7 @@ import {directorActions as directorV2Actions} from './futures-director-v2.mjs';
 import {forwardActions} from './research-forward.mjs';
 import {researchPlanActions} from './research-plan.mjs';
 import {researchAuditAction} from './research-audit.mjs';
-const futuresActions=new Set([...collectionActions,...forwardActions,...researchPlanActions,researchAuditAction,...directorV2Actions,...directorActions,...discoveryActions,...studyActions,'futuresStatus','futuresCacheConfigure','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresRunSkip','futuresRunDelete','futuresBatchQuote','futuresBatchStep']);
+const futuresActions=new Set([...comparisonActions,...collectionActions,...forwardActions,...researchPlanActions,researchAuditAction,...directorV2Actions,...directorActions,...discoveryActions,...studyActions,'futuresStatus','futuresCacheConfigure','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresRunSkip','futuresRunDelete','futuresBatchQuote','futuresBatchStep']);
 import {strategy,entryEligible,spreadBps,features} from './strategy.mjs';
 // Only this module handles the stock paper desk. Broker credentials stay here.
 const origin='https://trader-prep.alexmkennell.workers.dev';
@@ -625,4 +626,3 @@ export async function handle(obj,req,tick=false){
  catch(e){return response({error:safe(e)},400)}
  finally{obj.tradeGeneration=(obj.tradeGeneration||0)+1;if(!emergency)obj.deskBusy=false;const state=await obj.deskReady;if(state?.lateWatch?.length&&!state.auto){try{await obj.ctx.storage.setAlarm(Date.now()+60000)}catch{console.warn('Late-order alarm unavailable')}}}
 }
-
