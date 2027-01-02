@@ -152,7 +152,7 @@ const server=http.createServer((req,res)=>{
    await desk.locator('#balance').waitFor({state:'visible'});
    assert.match(await desk.locator('#deskBuild').textContent(),/UI v78\.9.*Engine v71/);
    assert.equal(await desk.locator('#deskBuild').isVisible(),false);
-   assert.equal(await page.locator('#appVersion').innerText(),'v78.9');
+   assert.equal(await page.locator('#appVersion').innerText(),'v79.0');
    assert.equal(await desk.locator('#demoBanner').isVisible(),false);
    await page.locator('[data-page="journal"]').click();
    await desk.locator('#historyModal').waitFor({state:'visible'});
