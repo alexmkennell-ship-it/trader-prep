@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {futuresLab} from './futures.mjs';import {scoreRepeatKey} from './mes-ai-score.mjs';
+test('lab stays busy until the repeat score action finishes',async()=>{let release;const gate=new Promise(r=>release=r);const storage={get:async k=>{if(k===scoreRepeatKey)await gate;return undefined},put:async()=>{},delete:async()=>{},setAlarm:async()=>{}};const obj={ctx:{storage},env:{}};const p=futuresLab(obj,{action:'futuresMESScoreRepeatAdvance'});await new Promise(r=>setImmediate(r));assert.equal(obj.futuresBusy,true);assert.match((await futuresLab(obj,{action:'futuresMESScoreRepeatStop'})).error,/busy/i);release();await p;assert.equal(obj.futuresBusy,false)});
