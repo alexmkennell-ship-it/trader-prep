@@ -160,6 +160,7 @@ async function manageStudy(storage,body,activeId){
 export async function futuresLab(obj,body,alarm=false){
  const storage=obj.ctx.storage;
  if(body.action==='futuresAIComparisonStatus')return comparisonStatus(storage);
+ if(body.action==='futuresMESScoreRepeatStatus')return scoreStatus(storage,true);
  if(body.action==='futuresMESScoreStatus')return scoreStatus(storage);
  if(body.action==='futuresMESLunaStatus')return lunaStatus(storage);
  if(studyActions.includes(body.action)&&!studyId(body.runId))return {error:'Invalid saved run.'};
@@ -183,6 +184,8 @@ export async function futuresLab(obj,body,alarm=false){
  let job=null;
  try{
   if(body.action==='futuresAIComparisonStop')return comparisonStop(storage);
+  if(body.action==='futuresMESScoreRepeatStop')return scoreStop(storage,true);
+  if(body.action==='futuresMESScoreRepeatAdvance')return scoreTick(storage,obj.env,{repeat:true});
   if(body.action==='futuresMESScoreStop')return scoreStop(storage);
   if(body.action==='futuresMESScoreAdvance')return scoreTick(storage,obj.env,{resume:body.resume===true});
   if(body.action==='futuresMESLunaStop')return lunaStop(storage);
