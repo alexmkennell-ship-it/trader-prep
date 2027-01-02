@@ -35,19 +35,20 @@ export async function scoreTick(storage,env,{fetcher=fetch,resume=false,repeat=f
   if(repeat){
    priorScore=await scoreStatus(storage);
    if(priorScore.status==='running')return finish('queued','Waiting for the first score study to complete; no new requests');
-   if(priorScore.status!=='complete'||priorScore.protocol!=='score-v1'||priorScore.model!==MODEL||priorScore.sessions.length!==5||priorScore.sessions.some(x=>!x.result||x.decisions.length!==18))return finish('blocked','First score study must complete before repeat; no requests made');
+   if(!['complete','blocked'].includes(priorScore.status)||priorScore.protocol!=='score-v1'||priorScore.model!==MODEL||priorScore.sessions.length!==5||priorScore.sessions.some(x=>!Array.isArray(x.decisions)||x.decisions.length>18)||priorScore.attempts?.some(a=>a.status==='reserved'))return finish('blocked','First score study must be complete or safely blocked before repeat; no requests made');
   }
   const orig=await comparisonStatus(storage),luna=await lunaStatus(storage);if(orig.status!=='complete'||luna.status!=='complete'||luna.model!==MODEL||await fingerprint(orig)!==luna.baselineFingerprint)return {...j,reason:'Both prior matched campaigns must be complete and intact'};
   const sessions=[];let checked=0,invalid=0;
   try{const c=await cacheControl(storage);for(const spec of scoreSpecs(c,[...orig.sessions,...luna.sessions,...(priorScore?.sessions||[])])){if(sessions.length===5)break;checked++;try{const row=await readCache(storage,c,spec);if(row&&validateInput(row.input)&&row.input.bars.length===120&&checkpoints(row.input.bars).length===18)sessions.push({spec,dataId:row.dataId,decisions:[],result:null,observations:null});else invalid++}catch{invalid++}}}catch{return finish('blocked','Private cache preflight failed')}
   if(sessions.length!==5)return finish('blocked','Fewer than five eligible disjoint cached opening sessions; no paid data requested');
-  j={status:'running',reason:'',model:MODEL,protocol:repeat?'score-v2':'score-v1',primaryThreshold:primary,minScoreGap:gap,diagnosticThresholds:[55,75],priorFingerprint:await fingerprint(luna),priorCost:repeat?0:orig.cost+luna.cost,...(repeat?{priorScoreFingerprint:await fingerprint(priorScore),historicalPriorCost:orig.cost+luna.cost+priorScore.cost,budgetScope:'fresh $1'}:{}),cost:0,reservedCents:0,attempts:[],sessions,checked,invalid,createdAt:Date.now()};await storage.put(key,j);
+  j={status:'running',reason:'',model:MODEL,protocol:repeat?'score-v2':'score-v1',primaryThreshold:primary,minScoreGap:gap,diagnosticThresholds:[55,75],priorFingerprint:await fingerprint(luna),priorCost:repeat?0:orig.cost+luna.cost,...(repeat?{priorScoreFingerprint:await fingerprint(priorScore),historicalPriorCost:orig.cost+luna.cost+priorScore.cost,budgetScope:'fresh $1',batchLimit:30,batchSize:30}:{}),cost:0,reservedCents:0,attempts:[],sessions,checked,invalid,createdAt:Date.now()};await storage.put(key,j);
  }
  // Only the explicit scheduler launch may recover exactly one failed request.
  const recovering=!repeat&&resume===true&&j.status==='blocked'&&j.reason===uncertainReason&&!j.recovery&&
   Array.isArray(j.attempts)&&j.attempts.length===j.reservedCents&&
   j.attempts.filter(a=>a.status==='failed_or_uncertain').length===1&&
   j.attempts.at(-1)?.status==='failed_or_uncertain'&&j.attempts.slice(0,-1).every(a=>a.status==='complete');
+ if(repeat&&resume===true&&j.status==='batch_paused'&&j.batchLimit<CAP&&j.reservedCents===j.batchLimit){j.batchLimit=Math.min(CAP,j.batchLimit+30);j.status='running';j.reason='';await storage.put(key,j)}
  if(j.status!=='running'&&!recovering)return j;
  if(j.attempts.some(a=>a.status==='reserved'))return finish('blocked','Unresolved AI reservation');
  if(!env.OPENAI_API_KEY)return finish('blocked','Missing AI key');
@@ -58,6 +59,7 @@ export async function scoreTick(storage,env,{fetcher=fetch,resume=false,repeat=f
  if(!row||row.dataId!==s.dataId||!validateInput(row.input)||row.input.bars.length!==120)return finish('blocked','Cached input changed or missing');
  const cp=checkpoints(row.input.bars);
  if(s.decisions.length===cp.length){const r=scoreReport(row.input,s.decisions);s.result=r.result;s.observations=r.observations;if(j.sessions.every(x=>x.result))j.status='complete';await storage.put(key,j);return j}
+ if(repeat&&j.reservedCents>=j.batchLimit)return finish('batch_paused','30-request batch saved; explicit launch required for the next batch');
  const i=cp[s.decisions.length];
  if(recovering){
   const a=j.attempts.at(-1);
