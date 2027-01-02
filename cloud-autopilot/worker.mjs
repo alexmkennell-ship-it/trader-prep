@@ -48,7 +48,7 @@ export default {
   }
   ctx.waitUntil((async()=>{const r=await env.AUTOPILOT.getByName("singleton").fetch("https://internal/tick",{method:"POST"});if(!r.ok)throw Error("Autopilot tick failed; see private Worker logs")})())},
  async fetch(req,env){
-  if(req.method==='GET'&&new URL(req.url).pathname==='/health')return json({version:'77.6',researchCollectionVersion:1,studyAutomationVersion:1,discoveryVersion:1,directorVersion:1,directorV2Version:2,researchForwardVersion:1,stockHistoryVersion:1,stockHistoryRedirectMode:'manual',stockDiscoveryCacheVersion:1,mesAIComparisonVersion:3,mesScoreResearchVersion:1,mesScoreResearchEnabled:env.MES_AI_SCORE_20270101==='YES',mesLunaResearchVersion:1,mesLunaResearchEnabled:env.MES_AI_LUNA_20270101==='YES',mesAIComparisonEnabled:env.MES_AI_COMPARISON_20270101==='YES'});
+  if(req.method==='GET'&&new URL(req.url).pathname==='/health')return json({version:'77.6',researchCollectionVersion:1,studyAutomationVersion:1,discoveryVersion:1,directorVersion:1,directorV2Version:2,researchForwardVersion:1,stockHistoryVersion:1,stockHistoryRedirectMode:'manual',stockDiscoveryCacheVersion:1,mesAIComparisonVersion:3,mesScoreResearchVersion:2,mesScoreResearchEnabled:env.MES_AI_SCORE_20270101==='YES',mesLunaResearchVersion:1,mesLunaResearchEnabled:env.MES_AI_LUNA_20270101==='YES',mesAIComparisonEnabled:env.MES_AI_COMPARISON_20270101==='YES'});
   return route(req,env);
  }
 };
@@ -58,7 +58,7 @@ export class Autopilot extends DurableObject {
  async runMesScheduler(launch=false,luna=false,score=false){
   if(this.mesScheduleBusy)return {status:'scheduled',reason:'Scheduler already active'};
   this.mesScheduleBusy=true;
-  try{return await mesSchedule(this.ctx.storage,this.env,async()=>{const r=await this.env.AUTOPILOT.getByName(futuresObjectName).fetch('https://internal/desk',{method:'POST',body:JSON.stringify({action:score?'futuresMESScoreAdvance':luna?'futuresMESLunaAdvance':'futuresAIComparisonAdvance'})});return r.json()},{launch,luna,score})}finally{this.mesScheduleBusy=false}
+  try{return await mesSchedule(this.ctx.storage,this.env,async(resume)=>{const r=await this.env.AUTOPILOT.getByName(futuresObjectName).fetch('https://internal/desk',{method:'POST',body:JSON.stringify({action:score?'futuresMESScoreAdvance':luna?'futuresMESLunaAdvance':'futuresAIComparisonAdvance',...(score&&resume?{resume:true}:{})})});return r.json()},{launch,luna,score})}finally{this.mesScheduleBusy=false}
  }
  async alarm(){
   if(await this.ctx.storage.get(mesScheduleKey))return this.runMesScheduler();

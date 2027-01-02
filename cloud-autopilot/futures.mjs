@@ -184,7 +184,7 @@ export async function futuresLab(obj,body,alarm=false){
  try{
   if(body.action==='futuresAIComparisonStop')return comparisonStop(storage);
   if(body.action==='futuresMESScoreStop')return scoreStop(storage);
-  if(body.action==='futuresMESScoreAdvance')return scoreTick(storage,obj.env);
+  if(body.action==='futuresMESScoreAdvance')return scoreTick(storage,obj.env,{resume:body.resume===true});
   if(body.action==='futuresMESLunaStop')return lunaStop(storage);
   if(body.action==='futuresMESLunaAdvance')return lunaTick(storage,obj.env);
   if(body.action==='futuresAIComparisonAdvance')return comparisonTick(storage,obj.env,{autoStart:obj.env.MES_AI_COMPARISON_20270101==='YES'});
