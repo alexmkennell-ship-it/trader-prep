@@ -8,3 +8,6 @@ Luna scores each direction ordinally 0–100 using only the existing causal feat
 
 ## Explicit recovery
 A single operator-authorized continuation of a failed/uncertain request is permitted at the same saved checkpoint. Never automatically retry, never release the first reservation, never overwrite successful decisions, never restart a completed study. At most 91 one-cent reservations with recovery; the combined prior cost plus reservations remains capped at $1. A second failure halts. Future errors retain a sanitized failure stage and HTTP status if available. The existing Run score experiment button is the explicit recovery control for a blocked journal; no other campaign is affected.
+
+## Separate repeat (score-v2)
+Alex explicitly authorized a fresh $1 maximum. Queue using the dedicated repeat control. No API calls until score-v1 completes; if it fails, stop. Exclude all prior AI session dates, preserve identical requests and thresholds, require five complete disjoint cached windows. Independent journal, 90 one-cent reservations maximum, no retries, no paid data or orders. Earlier costs are historical context only, not part of the fresh cap. No strategy promotion.
