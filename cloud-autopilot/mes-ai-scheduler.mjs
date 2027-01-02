@@ -15,7 +15,7 @@ export async function mesSchedule(storage,env,advance,{launch=false,now=Date.now
  if(!job){if(!launch)return {status:'not_started'};job={status:'running',ticks:0};await storage.put(key,job)}
  // An explicit scoring launch can request one recovery; alarms cannot.
  if(score&&!repeat&&launch&&job.status==='blocked'&&!job.resumeUsed){job.status='running';job.resumeUsed=true;job.resumePending=true;await storage.put(key,job)}
- if(repeat&&launch&&job.status==='batch_paused'){job.status='running';job.resumePending=true;await storage.put(key,job)}
+ if(repeat&&launch&&['batch_paused','blocked'].includes(job.status)){job.status='running';job.resumePending=true;await storage.put(key,job)}
  if(job.status!=='running')return {status:job.status};
  if(job.ticks>=(repeat?300:cap)){job.status='scheduler_limit';await storage.put(key,job);await storage.deleteAlarm();return {status:job.status}}
  // Set the next wake-up before the request. The original campaign mutex and
