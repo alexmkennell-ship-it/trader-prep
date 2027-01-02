@@ -1,3 +1,4 @@
+import {researchMonitor} from './research-monitor.mjs';
 import {mesSchedule,mesScheduleKey,mesLunaScheduleKey,mesScoreScheduleKey,mesScoreRepeatScheduleKey} from './mes-ai-scheduler.mjs';
 import {stockOpen,shouldTick} from './stock-open.mjs';
 import {selectedModel,responseOptions} from './ai-model.mjs';
@@ -48,7 +49,9 @@ export default {
   }
   ctx.waitUntil((async()=>{const r=await env.AUTOPILOT.getByName("singleton").fetch("https://internal/tick",{method:"POST"});if(!r.ok)throw Error("Autopilot tick failed; see private Worker logs")})())},
  async fetch(req,env){
-  if(req.method==='GET'&&new URL(req.url).pathname==='/health')return json({version:'77.6',researchCollectionVersion:1,studyAutomationVersion:1,discoveryVersion:1,directorVersion:1,directorV2Version:2,researchForwardVersion:1,stockHistoryVersion:1,stockHistoryRedirectMode:'manual',stockDiscoveryCacheVersion:1,mesAIComparisonVersion:3,mesScoreResearchVersion:4,mesScoreRepeatEnabled:env.MES_AI_SCORE_REPEAT_20270101==='YES',mesScoreResearchEnabled:env.MES_AI_SCORE_20270101==='YES',mesLunaResearchVersion:1,mesLunaResearchEnabled:env.MES_AI_LUNA_20270101==='YES',mesAIComparisonEnabled:env.MES_AI_COMPARISON_20270101==='YES'});
+  if(req.method==='GET'&&new URL(req.url).pathname==='/health')return json({version:'77.6',researchCollectionVersion:1,studyAutomationVersion:1,discoveryVersion:1,directorVersion:1,directorV2Version:2,researchForwardVersion:1,stockHistoryVersion:1,stockHistoryRedirectMode:'manual',stockDiscoveryCacheVersion:1,mesAIComparisonVersion:3,mesScoreResearchVersion:4,researchMonitorVersion:1,mesScoreRepeatEnabled:env.MES_AI_SCORE_REPEAT_20270101==='YES',mesScoreResearchEnabled:env.MES_AI_SCORE_20270101==='YES',mesLunaResearchVersion:1,mesLunaResearchEnabled:env.MES_AI_LUNA_20270101==='YES',mesAIComparisonEnabled:env.MES_AI_COMPARISON_20270101==='YES'});
+  const monitor=await researchMonitor(req,env,futuresObjectName);
+  if(monitor)return monitor;
   return route(req,env);
  }
 };
