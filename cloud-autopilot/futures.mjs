@@ -184,8 +184,8 @@ export async function futuresLab(obj,body,alarm=false){
  let job=null;
  try{
   if(body.action==='futuresAIComparisonStop')return comparisonStop(storage);
-  if(body.action==='futuresMESScoreRepeatStop')return scoreStop(storage,true);
-  if(body.action==='futuresMESScoreRepeatAdvance')return scoreTick(storage,obj.env,{repeat:true,resume:body.resume===true});
+  if(body.action==='futuresMESScoreRepeatStop')return await scoreStop(storage,true);
+  if(body.action==='futuresMESScoreRepeatAdvance')return await scoreTick(storage,obj.env,{repeat:true,resume:body.resume===true});
   if(body.action==='futuresMESScoreStop')return scoreStop(storage);
   if(body.action==='futuresMESScoreAdvance')return scoreTick(storage,obj.env,{resume:body.resume===true});
   if(body.action==='futuresMESLunaStop')return lunaStop(storage);
