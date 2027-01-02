@@ -1,4 +1,4 @@
-import {mesSchedulerName,mesLunaSchedulerName,mesScoreSchedulerName} from './mes-ai-scheduler.mjs';
+import {mesSchedulerName,mesLunaSchedulerName,mesScoreSchedulerName,mesScoreRepeatSchedulerName} from './mes-ai-scheduler.mjs';
 import {scoreActions} from './mes-ai-score.mjs';
 import {lunaActions} from './mes-ai-luna.mjs';
 import {comparisonActions} from './mes-ai-comparison.mjs';
@@ -67,6 +67,7 @@ export async function route(req,env){
  if(action==='stockHistoryAccessCheck')return response({researchAccessVersion:1,scope:full?'desk':'stock-history-only',expiresAt:full?null:expiresAt});
  if(action==='stockHistoryResearchAccess')return parsed.confirm===true?response(await mintResearch(token)):response({error:'Confirm the temporary research access first.'},400);
  if(action==='futuresDiscoveryTick')return response({error:'Internal action'},404);
+ if(action==='futuresMESScoreRepeatAdvance'){const r=await env.AUTOPILOT.getByName(mesScoreRepeatSchedulerName).fetch('https://internal/mes-score-repeat-launch',{method:'POST'});return response(await r.json(),r.status)}
  if(action==='futuresMESScoreAdvance'){const r=await env.AUTOPILOT.getByName(mesScoreSchedulerName).fetch('https://internal/mes-score-launch',{method:'POST'});return response(await r.json(),r.status)}
  if(action==='futuresMESLunaAdvance'){const r=await env.AUTOPILOT.getByName(mesLunaSchedulerName).fetch('https://internal/mes-luna-launch',{method:'POST'});return response(await r.json(),r.status)}
  if(action==='futuresAIComparisonAdvance'){const r=await env.AUTOPILOT.getByName(mesSchedulerName).fetch('https://internal/mes-ai-launch',{method:'POST'});return response(await r.json(),r.status)}
