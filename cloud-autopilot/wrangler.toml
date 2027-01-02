@@ -23,6 +23,8 @@ MES_AI_COMPARISON_20270101 = "YES"
 MES_AI_LUNA_20270101 = "YES"
 # Separate operator-authorized score-only repeat; explicit launch, total AI cost cap $1.
 MES_AI_SCORE_20270101 = "YES"
+# Explicitly authorized fresh $1 cached-data repeat after score-v1 completes.
+MES_AI_SCORE_REPEAT_20270101 = "YES"
 
 [triggers]
 crons = ["* * * * 1-5"]
