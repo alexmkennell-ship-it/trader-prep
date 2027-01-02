@@ -150,7 +150,7 @@ function showStockClock(){
  label.dataset.state=state;
  const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
  if(next.textContent!==detail)next.textContent=detail;
- $('deskBuild').textContent='UI v79.0 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+ $('deskBuild').textContent='UI v79.1 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
 }
 let monitorServerAt=0,monitorReceivedAt=0;
 const monitorNow=()=>monitorServerAt?monitorServerAt+Math.max(0,Date.now()-monitorReceivedAt):Date.now();
@@ -2547,6 +2547,7 @@ $('mesScoreRefresh').onclick=async()=>{
   const d=await api('futuresMESScoreStatus');
   if(!d||typeof d.status!=='string'||!Array.isArray(d.sessions))throw Error('Unexpected comparison response.');
   mesScoreReport=d;$('mesScoreExport').disabled=false;
+  renderLunaFailures(results,d);
   const complete=d.sessions.filter(s=>Array.isArray(s.result));
   const decisions=d.sessions.reduce((sum,s)=>sum+(s.decisions?.length||0),0);
   status.textContent=d.status.replaceAll('_',' ')+' · '+complete.length+'/'+d.sessions.length+' sessions complete · '+decisions+' model decisions · $'+(Number(d.cost)||0).toFixed(4)+' recorded AI cost · $'+((Number(d.reservedCents)||0)/100).toFixed(2)+' reserved'+(d.reason?' · '+d.reason:'');
@@ -2569,6 +2570,24 @@ $('mesScoreRun').onclick=async()=>{
 };
 
 let mesScoreRepeatReport=null;
+// Explains saved request failures. Works with older journals that hold only a failure stage.
+function renderLunaFailures(target,d){
+ const attempts=Array.isArray(d.attempts)?d.attempts:[],rows=[];let done=0;
+ const rules={incomplete_response:'Response was cut off or incomplete',unexpected_output:'Unexpected response layout',invalid_json:'Response was not valid JSON',wrong_fields:'Response had the wrong fields',score_out_of_range:'Score outside 0–100',reason_too_long:'Explanation was over 500 characters',empty_reason:'Explanation was empty'};
+ const http=n=>n===429?'Rate limit or quota (HTTP 429)':n===401||n===403?'API key or access refused (HTTP '+n+')':n>=500?'AI provider error (HTTP '+n+')':'AI request refused (HTTP '+(n??'unknown')+')';
+ for(const a of attempts){
+  if(a.status==='complete'){done++;continue}
+  if(a.status!=='failed_or_uncertain')continue;
+  const why=a.failureStage==='transport'?(a.errorName==='TimeoutError'?'Request timed out':'Timeout or network failure'):a.failureStage==='http'?http(a.httpStatus):a.failureStage==='response_json'?'Response could not be read':a.failureStage==='usage_validation'?'Usage or cost could not be verified':a.failureStage==='interrupted'?'Worker restarted during the request':a.failureStage==='score_validation'?(rules[a.rejection]||'Response failed validation'):'Cause not recorded';
+  const notes=[];if(a.incompleteReason)notes.push(a.incompleteReason==='max_output_tokens'?'hit the output token limit':'provider reason: '+a.incompleteReason);
+  if(Number.isFinite(a.elapsedMs))notes.push((a.elapsedMs/1000).toFixed(1)+' s');
+  if(Number.isFinite(a.usage?.output))notes.push(a.usage.output+' output tokens');
+  notes.push(a.reservedCents+'¢ reservation kept');
+  rows.push(['Failed request · decision '+(done+1),why,notes.join(' · ')]);
+ }
+ for(const r of rows.slice(-10).reverse())item(target,...r);
+ if(rows.length>10)item(target,'Earlier failures',String(rows.length-10),'See the export for all attempts.');
+}
 $('mesScoreRepeatRefresh').onclick=async()=>{
  const btn=$('mesScoreRepeatRefresh'),status=$('mesScoreRepeatStatus'),results=$('mesScoreRepeatResults');
  btn.disabled=true;mesScoreRepeatReport=null;$('mesScoreRepeatExport').disabled=true;results.replaceChildren();
@@ -2576,6 +2595,7 @@ $('mesScoreRepeatRefresh').onclick=async()=>{
   const d=await api('futuresMESScoreRepeatStatus');
   if(!d||typeof d.status!=='string'||!Array.isArray(d.sessions))throw Error('Unexpected comparison response.');
   mesScoreRepeatReport=d;$('mesScoreRepeatExport').disabled=false;
+  renderLunaFailures(results,d);
   const complete=d.sessions.filter(s=>Array.isArray(s.result));
   const decisions=d.sessions.reduce((sum,s)=>sum+(s.decisions?.length||0),0);
   status.textContent=d.status.replaceAll('_',' ')+' · '+complete.length+'/'+d.sessions.length+' sessions complete · '+decisions+' model decisions · $'+(Number(d.cost)||0).toFixed(4)+' recorded AI cost · $'+((Number(d.reservedCents)||0)/100).toFixed(2)+' reserved'+(d.reason?' · '+d.reason:'');

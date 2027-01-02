@@ -74,7 +74,7 @@ test('workspace CSS ships with HTML and cannot be mixed with an older service wo
 });
 
 test('V73 version and futures lab controls exist; futures download is explicitly authorized',()=>{
- assert.match(html,/id="appVersion">v79\.0/);
+ assert.match(html,/id="appVersion">v79\.1/);
  assert.match(paper,/id="futuresLabPage">/);
  assert.match(paper,/id="futuresArchivePanel" hidden/);assert.match(paper,/id="futuresToolsPanel" hidden/);assert.match(paper,/id="stockLabPage" hidden/);
  assert.match(paper,/id="futuresDownload" class="primary" disabled/);
@@ -173,7 +173,7 @@ test('V76.1 cache opt-in, honest free/paid labels, explicit approval and signal-
 });
 
 test('V76.2 capacity is visible, preserves revision 7, and bounds approval to the next 30 dates',()=>{
- assert.match(html,/id="appVersion">v79\.0/);
+ assert.match(html,/id="appVersion">v79\.1/);
  for(const count of [50,75,100])assert.match(paper,new RegExp('<option value="'+count+'">'+count+' sessions'));
  assert.match(paper,/\$1\.00 per UTC day/);
  assert.match(js,/studyCounts=\[5,10,20,30,50,75,100,250,500,750,1000\],batchSize=30/);
@@ -185,7 +185,7 @@ test('V76.2 capacity is visible, preserves revision 7, and bounds approval to th
 });
 
 test('V76.3 distinguishes daily-reset evidence from carried equity and shows the causal selector',()=>{
- assert.match(html,/id="appVersion">v79\.0/);
+ assert.match(html,/id="appVersion">v79\.1/);
  assert.match(paper,/Sum of session P&amp;L, not an account balance/);
  assert.match(paper,/30-session lookback \/ 20-session minimum with 1, 2 or 2.5/);
  assert.match(paper,/60-session lookback \/ 50-session minimum with 2 SE/);
@@ -212,7 +212,7 @@ test('V76.4 marks the registered limit variant separately from exploratory resul
 });
 
 test('V76.5 registers a locked future open plan without data requests; existing studies remain supported',()=>{
- assert.match(html,/id="appVersion">v79\.0/);
+ assert.match(html,/id="appVersion">v79\.1/);
  assert.match(paper,/US-open forward study/);
  assert.match(paper,/delayed prospective historical simulation, not live trading/);
  assert.match(js,/forwardAvailable=d\.forwardStudyVersion===1/);
@@ -323,3 +323,5 @@ test('Luna matched comparison is explicit, separate, and exports its own results
 test('score comparison is explicit and exports separate journal',async()=>{const nodes=new Map(),actions=[],exports=[];const $=id=>{if(!nodes.has(id))nodes.set(id,{replaceChildren(){}});return nodes.get(id)};vm.runInNewContext(js.slice(js.lastIndexOf('let mesScoreReport=null;')),{$,api:async action=>{actions.push(action);return {status:'running',sessions:[]}},item:()=>{},downloadStudyJSON:(...args)=>exports.push(args)});assert.equal(actions.length,0);await $('mesScoreRun').onclick();assert.deepEqual(actions,['futuresMESScoreAdvance','futuresMESScoreStatus']);$('mesScoreExport').onclick();assert.equal(exports[0][1],'TraderPrep-MES-Luna-scoring.json')});
 
 test('repeat comparison is explicit and exports separate journal',async()=>{const nodes=new Map(),actions=[],exports=[];const $=id=>{if(!nodes.has(id))nodes.set(id,{replaceChildren(){}});return nodes.get(id)};vm.runInNewContext(js.slice(js.lastIndexOf('let mesScoreRepeatReport=null;')),{$,api:async action=>{actions.push(action);return {status:'running',sessions:[]}},item:()=>{},downloadStudyJSON:(...args)=>exports.push(args)});assert.equal(actions.length,0);await $('mesScoreRepeatRun').onclick();assert.deepEqual(actions,['futuresMESScoreRepeatAdvance','futuresMESScoreRepeatStatus']);$('mesScoreRepeatExport').onclick();assert.equal(exports[0][1],'TraderPrep-MES-Luna-scoring-repeat.json')});
+
+test('Luna panels show saved failure reasons for old and new journals',async()=>{const attempts=[...Array.from({length:13},()=>({status:'complete',reservedCents:1})),{status:'failed_or_uncertain',reservedCents:1,failureStage:'score_validation'},{status:'failed_or_uncertain',reservedCents:1,failureStage:'transport',errorName:'TimeoutError',elapsedMs:18004},{status:'failed_or_uncertain',reservedCents:1,failureStage:'http',httpStatus:429},{status:'failed_or_uncertain',reservedCents:1,failureStage:'score_validation',rejection:'incomplete_response',incompleteReason:'max_output_tokens',usage:{output:160}},{status:'failed_or_uncertain',reservedCents:1}];for(const [marker,id] of [['let mesScoreReport=null;','mesScoreRefresh'],['let mesScoreRepeatReport=null;','mesScoreRepeatRefresh']]){const nodes=new Map(),rows=[];const $=k=>{if(!nodes.has(k))nodes.set(k,{replaceChildren(){}});return nodes.get(k)};vm.runInNewContext(js.slice(js.lastIndexOf(marker)),{$,api:async()=>({status:'blocked',sessions:[],attempts}),item:(target,...r)=>rows.push(r),downloadStudyJSON(){}});await $(id).onclick();assert.equal(rows.length,5);assert.equal(rows[4][0],'Failed request · decision 14');assert.equal(rows[4][1],'Response failed validation');assert.match(rows[3].join(' '),/timed out.*18\.0 s/);assert.match(rows[2][1],/429/);assert.match(rows[1].join(' '),/cut off.*token limit.*160 output tokens/);assert.equal(rows[0][1],'Cause not recorded')}});
