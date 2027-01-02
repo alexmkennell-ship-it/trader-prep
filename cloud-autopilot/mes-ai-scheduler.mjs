@@ -3,10 +3,12 @@ export const mesSchedulerName='mes-ai-scheduler-20270101';
 export const mesScheduleKey='mesAICloudSchedule:v1';
 export const mesLunaSchedulerName='mes-ai-luna-scheduler-20270101';
 export const mesLunaScheduleKey='mesAICloudSchedule:luna-v1';
+export const mesScoreSchedulerName='mes-ai-score-scheduler-20270101';
+export const mesScoreScheduleKey='mesAICloudSchedule:score-v1';
 const cap=150, interval=60000;
-export async function mesSchedule(storage,env,advance,{launch=false,now=Date.now,luna=false}={}){
- const key=luna?mesLunaScheduleKey:mesScheduleKey;
- if((luna?env.MES_AI_LUNA_20270101:env.MES_AI_COMPARISON_20270101)!=='YES')return {status:'disabled'};
+export async function mesSchedule(storage,env,advance,{launch=false,now=Date.now,luna=false,score=false}={}){
+ const key=score?mesScoreScheduleKey:luna?mesLunaScheduleKey:mesScheduleKey;
+ if((score?env.MES_AI_SCORE_20270101:luna?env.MES_AI_LUNA_20270101:env.MES_AI_COMPARISON_20270101)!=='YES')return {status:'disabled'};
  let job=await storage.get(key);
  if(!job){if(!launch)return {status:'not_started'};job={status:'running',ticks:0};await storage.put(key,job)}
  if(job.status!=='running')return {status:job.status};
