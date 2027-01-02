@@ -150,7 +150,7 @@ function showStockClock(){
  label.dataset.state=state;
  const detail=state==='unknown'?'':(m.open?'Closes ':'Opens ')+ctClock.format(m.next)+' CT';
  if(next.textContent!==detail)next.textContent=detail;
- $('deskBuild').textContent='UI v78.8 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
+ $('deskBuild').textContent='UI v78.9 · Paper v71'+(connected&&ready?' · Engine '+(view?.deskVersion?'v'+view.deskVersion:'unknown'):'');
 }
 let monitorServerAt=0,monitorReceivedAt=0;
 const monitorNow=()=>monitorServerAt?monitorServerAt+Math.max(0,Date.now()-monitorReceivedAt):Date.now();
@@ -2536,5 +2536,34 @@ $('mesLunaExport').onclick=()=>{if(mesLunaReport)downloadStudyJSON(mesLunaReport
 $('mesLunaRun').onclick=async()=>{
  const btn=$('mesLunaRun'),status=$('mesLunaStatus');btn.disabled=true;
  try{status.textContent='Requesting one-time Luna research launch…';const d=await api('futuresMESLunaAdvance');status.textContent='Cloud launch: '+d.status;await $('mesLunaRefresh').onclick()}
+ catch(error){status.textContent=error.message}finally{btn.disabled=false}
+};
+
+let mesScoreReport=null;
+$('mesScoreRefresh').onclick=async()=>{
+ const btn=$('mesScoreRefresh'),status=$('mesScoreStatus'),results=$('mesScoreResults');
+ btn.disabled=true;mesScoreReport=null;$('mesScoreExport').disabled=true;results.replaceChildren();
+ try{
+  const d=await api('futuresMESScoreStatus');
+  if(!d||typeof d.status!=='string'||!Array.isArray(d.sessions))throw Error('Unexpected comparison response.');
+  mesScoreReport=d;$('mesScoreExport').disabled=false;
+  const complete=d.sessions.filter(s=>Array.isArray(s.result));
+  const decisions=d.sessions.reduce((sum,s)=>sum+(s.decisions?.length||0),0);
+  status.textContent=d.status.replaceAll('_',' ')+' · '+complete.length+'/'+d.sessions.length+' sessions complete · '+decisions+' model decisions · $'+(Number(d.cost)||0).toFixed(4)+' recorded AI cost · $'+((Number(d.reservedCents)||0)/100).toFixed(2)+' reserved'+(d.reason?' · '+d.reason:'');
+  const totals=new Map();
+  for(const s of complete)for(const a of s.result){
+   const base=a.scenarios.find(x=>x.slipTicks===1),stress=a.scenarios.find(x=>x.slipTicks===2);
+   if(!base||!stress)continue;
+   const v=totals.get(a.arm)||{net:0,stress:0,trades:0,wins:0};v.net+=base.net;v.stress+=stress.net;v.trades+=base.trades;v.wins+=base.wins;totals.set(a.arm,v);
+  }
+  for(const [name,v] of totals)item(results,name,'$'+v.net.toFixed(2),'Stress $'+v.stress.toFixed(2)+' · '+v.trades+' trades · '+v.wins+' wins');
+  if(complete.length){const observations=complete.flatMap(s=>s.observations||[]);item(results,'Counterfactuals',String(observations.length),'Independent opportunities, not additive P/L. Full scores and rejected outcomes in export.');item(results,'Scope','Historical discovery only','Primary threshold 65 with a 10-point lead; 55/75 diagnostic. No promotion.');}
+ }catch(error){status.textContent=error.message}finally{btn.disabled=false}
+};
+$('mesScoreExport').onclick=()=>{if(mesScoreReport)downloadStudyJSON(mesScoreReport,'TraderPrep-MES-Luna-scoring.json')};
+
+$('mesScoreRun').onclick=async()=>{
+ const btn=$('mesScoreRun'),status=$('mesScoreStatus');btn.disabled=true;
+ try{status.textContent='Requesting one-time score research launch…';const d=await api('futuresMESScoreAdvance');status.textContent='Cloud launch: '+d.status;await $('mesScoreRefresh').onclick()}
  catch(error){status.textContent=error.message}finally{btn.disabled=false}
 };
