@@ -74,7 +74,7 @@ test('workspace CSS ships with HTML and cannot be mixed with an older service wo
 });
 
 test('V73 version and futures lab controls exist; futures download is explicitly authorized',()=>{
- assert.match(html,/id="appVersion">v78\.9/);
+ assert.match(html,/id="appVersion">v79\.0/);
  assert.match(paper,/id="futuresLabPage">/);
  assert.match(paper,/id="futuresArchivePanel" hidden/);assert.match(paper,/id="futuresToolsPanel" hidden/);assert.match(paper,/id="stockLabPage" hidden/);
  assert.match(paper,/id="futuresDownload" class="primary" disabled/);
@@ -173,7 +173,7 @@ test('V76.1 cache opt-in, honest free/paid labels, explicit approval and signal-
 });
 
 test('V76.2 capacity is visible, preserves revision 7, and bounds approval to the next 30 dates',()=>{
- assert.match(html,/id="appVersion">v78\.9/);
+ assert.match(html,/id="appVersion">v79\.0/);
  for(const count of [50,75,100])assert.match(paper,new RegExp('<option value="'+count+'">'+count+' sessions'));
  assert.match(paper,/\$1\.00 per UTC day/);
  assert.match(js,/studyCounts=\[5,10,20,30,50,75,100,250,500,750,1000\],batchSize=30/);
@@ -185,7 +185,7 @@ test('V76.2 capacity is visible, preserves revision 7, and bounds approval to th
 });
 
 test('V76.3 distinguishes daily-reset evidence from carried equity and shows the causal selector',()=>{
- assert.match(html,/id="appVersion">v78\.9/);
+ assert.match(html,/id="appVersion">v79\.0/);
  assert.match(paper,/Sum of session P&amp;L, not an account balance/);
  assert.match(paper,/30-session lookback \/ 20-session minimum with 1, 2 or 2.5/);
  assert.match(paper,/60-session lookback \/ 50-session minimum with 2 SE/);
@@ -212,7 +212,7 @@ test('V76.4 marks the registered limit variant separately from exploratory resul
 });
 
 test('V76.5 registers a locked future open plan without data requests; existing studies remain supported',()=>{
- assert.match(html,/id="appVersion">v78\.9/);
+ assert.match(html,/id="appVersion">v79\.0/);
  assert.match(paper,/US-open forward study/);
  assert.match(paper,/delayed prospective historical simulation, not live trading/);
  assert.match(js,/forwardAvailable=d\.forwardStudyVersion===1/);
@@ -321,3 +321,5 @@ test('MES launch is explicit and uses the authorized cloud action',async()=>{con
 test('Luna matched comparison is explicit, separate, and exports its own results',async()=>{const nodes=new Map(),actions=[],exports=[];const $=id=>{if(!nodes.has(id))nodes.set(id,{replaceChildren(){}});return nodes.get(id)};vm.runInNewContext(js.slice(js.lastIndexOf('let mesLunaReport=null;')),{$,api:async action=>{actions.push(action);return {status:'running',sessions:[]}},item:()=>{},downloadStudyJSON:(...args)=>exports.push(args)});assert.equal(actions.length,0);await $('mesLunaRun').onclick();assert.deepEqual(actions,['futuresMESLunaAdvance','futuresMESLunaStatus']);$('mesLunaExport').onclick();assert.equal(exports[0][1],'TraderPrep-MES-Luna-comparison.json')});
 
 test('score comparison is explicit and exports separate journal',async()=>{const nodes=new Map(),actions=[],exports=[];const $=id=>{if(!nodes.has(id))nodes.set(id,{replaceChildren(){}});return nodes.get(id)};vm.runInNewContext(js.slice(js.lastIndexOf('let mesScoreReport=null;')),{$,api:async action=>{actions.push(action);return {status:'running',sessions:[]}},item:()=>{},downloadStudyJSON:(...args)=>exports.push(args)});assert.equal(actions.length,0);await $('mesScoreRun').onclick();assert.deepEqual(actions,['futuresMESScoreAdvance','futuresMESScoreStatus']);$('mesScoreExport').onclick();assert.equal(exports[0][1],'TraderPrep-MES-Luna-scoring.json')});
+
+test('repeat comparison is explicit and exports separate journal',async()=>{const nodes=new Map(),actions=[],exports=[];const $=id=>{if(!nodes.has(id))nodes.set(id,{replaceChildren(){}});return nodes.get(id)};vm.runInNewContext(js.slice(js.lastIndexOf('let mesScoreRepeatReport=null;')),{$,api:async action=>{actions.push(action);return {status:'running',sessions:[]}},item:()=>{},downloadStudyJSON:(...args)=>exports.push(args)});assert.equal(actions.length,0);await $('mesScoreRepeatRun').onclick();assert.deepEqual(actions,['futuresMESScoreRepeatAdvance','futuresMESScoreRepeatStatus']);$('mesScoreRepeatExport').onclick();assert.equal(exports[0][1],'TraderPrep-MES-Luna-scoring-repeat.json')});
