@@ -1,3 +1,4 @@
+import {campaignAdvance} from './mes-ai-campaign.mjs';
 import {researchMonitor} from './research-monitor.mjs';
 import {mesSchedule,mesScheduleKey,mesLunaScheduleKey,mesScoreScheduleKey,mesScoreRepeatScheduleKey} from './mes-ai-scheduler.mjs';
 import {stockOpen,shouldTick} from './stock-open.mjs';
@@ -42,6 +43,10 @@ async function grade(env,c,f){
 }
 export default {
  async scheduled(_controller,env,ctx){
+  if(_controller.cron==='* * * * *'){
+   if(env.MES_AI_SCORE_CAMPAIGN_20270102==='YES')ctx.waitUntil(env.AUTOPILOT.getByName(futuresObjectName).fetch('https://internal/desk',{method:'POST',body:JSON.stringify({action:campaignAdvance})}).catch(()=>console.warn('MES campaign unavailable')));
+   return; // dedicated campaign schedule; existing cron behavior is unchanged
+  }
   ctx.waitUntil(env.AUTOPILOT.getByName(futuresObjectName).fetch('https://internal/discovery-tick',{method:'POST'}).catch(()=>console.warn('Futures discovery unavailable')));
   if(shouldTick(_controller.scheduledTime??Date.now()))ctx.waitUntil(env.AUTOPILOT.getByName('stock-open-v1').fetch('https://internal/stock-open-tick',{method:'POST'}).catch(()=>console.warn('Stock open shadow unavailable')));
   if(new Date(_controller.scheduledTime??Date.now()).getUTCMinutes()%5===1){
@@ -49,7 +54,7 @@ export default {
   }
   ctx.waitUntil((async()=>{const r=await env.AUTOPILOT.getByName("singleton").fetch("https://internal/tick",{method:"POST"});if(!r.ok)throw Error("Autopilot tick failed; see private Worker logs")})())},
  async fetch(req,env){
-  if(req.method==='GET'&&new URL(req.url).pathname==='/health')return json({version:'77.6',researchCollectionVersion:1,studyAutomationVersion:1,discoveryVersion:1,directorVersion:1,directorV2Version:2,researchForwardVersion:1,stockHistoryVersion:1,stockHistoryRedirectMode:'manual',stockDiscoveryCacheVersion:1,mesAIComparisonVersion:3,mesScoreResearchVersion:4,researchMonitorVersion:1,mesScoreRepeatEnabled:env.MES_AI_SCORE_REPEAT_20270101==='YES',mesScoreResearchEnabled:env.MES_AI_SCORE_20270101==='YES',mesLunaResearchVersion:1,mesLunaResearchEnabled:env.MES_AI_LUNA_20270101==='YES',mesAIComparisonEnabled:env.MES_AI_COMPARISON_20270101==='YES'});
+  if(req.method==='GET'&&new URL(req.url).pathname==='/health')return json({version:'77.6',researchCollectionVersion:1,studyAutomationVersion:1,discoveryVersion:1,directorVersion:1,directorV2Version:2,researchForwardVersion:1,stockHistoryVersion:1,stockHistoryRedirectMode:'manual',stockDiscoveryCacheVersion:1,mesAIComparisonVersion:3,mesScoreResearchVersion:4,researchMonitorVersion:2,mesCampaignVersion:1,mesCampaignEnabled:env.MES_AI_SCORE_CAMPAIGN_20270102==='YES',mesScoreRepeatEnabled:env.MES_AI_SCORE_REPEAT_20270101==='YES',mesScoreResearchEnabled:env.MES_AI_SCORE_20270101==='YES',mesLunaResearchVersion:1,mesLunaResearchEnabled:env.MES_AI_LUNA_20270101==='YES',mesAIComparisonEnabled:env.MES_AI_COMPARISON_20270101==='YES'});
   const monitor=await researchMonitor(req,env,futuresObjectName);
   if(monitor)return monitor;
   return route(req,env);
@@ -143,3 +148,4 @@ export class Autopilot extends DurableObject {
  }
 }
 export {settings, fresh, classify, qualifies, orderIntent, parseGrade};
+

@@ -4,7 +4,7 @@ const statusPath=path+'/status';
 const encoder=new TextEncoder();
 // Same-origin form POSTs must retain their Origin; no-referrer can turn it into null.
 const headers={'Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"};
-const actions=Object.freeze({repeat:'futuresMESScoreRepeatStatus',score:'futuresMESScoreStatus',luna:'futuresMESLunaStatus',comparison:'futuresAIComparisonStatus'});
+const actions=Object.freeze({campaign:'futuresMESCampaignStatus',repeat:'futuresMESScoreRepeatStatus',score:'futuresMESScoreStatus',luna:'futuresMESLunaStatus',comparison:'futuresAIComparisonStatus'});
 const tokenPattern=/^[A-Za-z0-9_-]{43,128}$/;
 const esc=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const html=(body,status=200)=>new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TraderPrep Research Monitor</title><style>body{font:16px system-ui,sans-serif;max-width:850px;margin:32px auto;padding:0 18px;color:#172334;background:#f6f8fb}main{background:white;border:1px solid #d9e0e9;border-radius:12px;padding:24px}h1{font-size:24px}label,input,button{display:block}input,button{font:inherit;padding:12px;margin:10px 0;max-width:100%;box-sizing:border-box}input{width:100%}button{background:#174d81;color:white;border:0;border-radius:6px;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:8px;border-bottom:1px solid #ddd}code{overflow-wrap:anywhere}</style><main><h1>TraderPrep Research Monitor</h1>'+body+'</main></html>',{status,headers:{...headers,'Content-Type':'text/html; charset=utf-8'}});
@@ -35,10 +35,13 @@ async function readJournals(env,objectName){
 function report(data){
  const rows=Object.entries(data.journals).map(([name,j])=>{
   const sessions=Array.isArray(j.sessions)?j.sessions:[];
-  const decisions=sessions.reduce((n,s)=>n+(Array.isArray(s.decisions)?s.decisions.length:0),0);
+  const decisions=sessions.reduce((n,s)=>n+(Array.isArray(s.decisions)?s.decisions.length:(s.accepted??0)),0);
   const completed=sessions.filter(s=>Array.isArray(s.result)).length;
   return '<tr><td>'+esc(name)+'</td><td>'+esc(j.status??'unknown')+'</td><td>'+esc(decisions)+'</td><td>'+esc(completed)+'/'+esc(sessions.length)+'</td><td>'+esc(j.cost??0)+'</td><td>'+esc(j.reservedCents??0)+'</td></tr>';
  }).join('');
+ const campaign=data.journals.campaign;
+ const campaignRows=(campaign.aggregate||[]).map(a=>'<tr><td>'+esc(a.arm)+'</td><td>'+esc(a.slipTicks)+'</td><td>'+esc(a.net.toFixed(2))+'</td><td>'+esc(a.trades)+'</td><td>'+esc(a.worstSessionDrawdown.toFixed(2))+'</td></tr>').join('');
+ const campaignHtml='<h2>30-session Luna campaign</h2><p>'+esc(campaign.status??'unknown')+' · '+esc(campaign.accepted??0)+'/540 accepted · $'+esc(campaign.cost??0)+' verified AI cost · '+esc(campaign.reason??'')+'</p>'+(campaignRows?'<table><thead><tr><th>Strategy</th><th>Slip ticks</th><th>Net $</th><th>Trades</th><th>Worst session DD $</th></tr></thead><tbody>'+campaignRows+'</tbody></table>':'<p>No completed sessions yet.</p>');
  const repeat=data.journals.repeat, sessions=Array.isArray(repeat.sessions)?repeat.sessions:[], attempts=Array.isArray(repeat.attempts)?repeat.attempts:[];
  const primary=[1,2].map(slipTicks=>{
   const items=sessions.flatMap(s=>Array.isArray(s.result)?s.result:[]).filter(a=>a.arm==='Score 65 (primary)').flatMap(a=>a.scenarios||[]).filter(a=>a.slipTicks===slipTicks);
@@ -46,7 +49,7 @@ function report(data){
   return '<tr><td>'+slipTicks+'</td><td>'+total('net').toFixed(2)+'</td><td>'+total('trades')+'</td><td>'+total('wins')+'</td><td>'+total('fees').toFixed(2)+'</td></tr>';
  }).join('');
  const failures=attempts.filter(a=>a.failureStage||a.status==='failed'||a.status==='reserved').map(a=>'<li>Checkpoint '+esc(a.i??'unknown')+' · '+esc(a.status??'unknown')+' · '+esc(a.failureStage??'unresolved reservation')+' '+esc(a.httpStatus??'')+' '+esc(a.rejection??'')+'</li>').join('');
- return html('<p>Read-only snapshot at '+esc(data.observedAt)+'. No paid requests or changes were made.</p><h2>Latest MES Luna scoring repeat</h2><p>Status: '+esc(repeat.status??'unknown')+' · '+esc(attempts.length)+' attempts · '+esc(attempts.filter(a=>a.status==='complete').length)+' accepted · '+esc(repeat.reason??'')+'</p><p>Simulated results from fully completed sessions only:</p><table><thead><tr><th>Slippage (ticks)</th><th>Net P/L ($)</th><th>Trades</th><th>Wins</th><th>Fees ($)</th></tr></thead><tbody>'+primary+'</tbody></table><h3>Attempt diagnostics</h3>'+(failures?'<ul>'+failures+'</ul>':'<p>No recorded failures or unresolved reservations.</p>')+'<h2>Research studies</h2><table><thead><tr><th>Study</th><th>Status</th><th>Decisions</th><th>Sessions</th><th>AI cost ($)</th><th>Reserved (¢)</th></tr></thead><tbody>'+rows+'</tbody></table><h2>Saved research data</h2><p>Complete journals, including attempts, failures, scores and simulated trade results.</p><details><summary>Journal JSON</summary><pre>'+esc(JSON.stringify(data,null,2))+'</pre></details><p><a href="/research-monitor">Return to login</a></p>');
+ return html('<p>Read-only snapshot at '+esc(data.observedAt)+'. No paid requests or changes were made.</p><h2>Latest MES Luna scoring repeat</h2><p>Status: '+esc(repeat.status??'unknown')+' · '+esc(attempts.length)+' attempts · '+esc(attempts.filter(a=>a.status==='complete').length)+' accepted · '+esc(repeat.reason??'')+'</p><p>Simulated results from fully completed sessions only:</p><table><thead><tr><th>Slippage (ticks)</th><th>Net P/L ($)</th><th>Trades</th><th>Wins</th><th>Fees ($)</th></tr></thead><tbody>'+primary+'</tbody></table><h3>Attempt diagnostics</h3>'+(failures?'<ul>'+failures+'</ul>':'<p>No recorded failures or unresolved reservations.</p>')+campaignHtml+'<h2>Research studies</h2><table><thead><tr><th>Study</th><th>Status</th><th>Decisions</th><th>Sessions</th><th>AI cost ($)</th><th>Reserved (¢)</th></tr></thead><tbody>'+rows+'</tbody></table><h2>Saved research data</h2><p>Complete journals, including attempts, failures, scores and simulated trade results.</p><details><summary>Journal JSON</summary><pre>'+esc(JSON.stringify(data,null,2))+'</pre></details><p><a href="/research-monitor">Return to login</a></p>');
 }
 export async function researchMonitor(req,env,objectName){
  const url=new URL(req.url);
@@ -73,3 +76,4 @@ export async function researchMonitor(req,env,objectName){
  try{const snapshot=await readJournals(env,objectName);return api?json(snapshot):report(snapshot);}
  catch{return api?json({error:'Research journals temporarily unavailable.'},503):login('Research journals temporarily unavailable.',503)}
 }
+
