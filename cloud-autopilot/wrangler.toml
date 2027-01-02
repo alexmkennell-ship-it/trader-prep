@@ -26,8 +26,11 @@ MES_AI_SCORE_20270101 = "YES"
 # Explicitly authorized fresh $1 cached-data repeat after score-v1 completes.
 MES_AI_SCORE_REPEAT_20270101 = "YES"
 
+# User-authorized one-time 30-session campaign, cache only, $1 cap.
+MES_AI_SCORE_CAMPAIGN_20270102 = "YES"
+
 [triggers]
-crons = ["* * * * 1-5"]
+crons = ["* * * * 1-5", "* * * * *"]
 
 [observability]
 enabled = true
@@ -39,3 +42,4 @@ class_name = "Autopilot"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Autopilot"]
+

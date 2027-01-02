@@ -37,7 +37,7 @@ export function scoreReport(input,decisions){const cp=checkpoints(input.bars);if
  return {result,observations};
 }
 const local=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-export function scoreSpecs(c,used){const days=new Set(used.map(s=>s.spec.start.slice(0,10)));const seen=new Set();return discoveryCacheSpecs(c).filter(s=>s.product==='MES'&&local.format(new Date(s.start))==='08:30'&&Date.parse(s.end)-Date.parse(s.start)===120*60000&&!days.has(s.start.slice(0,10))).sort((a,b)=>b.start.localeCompare(a.start)).filter(s=>{const day=s.start.slice(0,10);if(seen.has(day))return false;seen.add(day);return true}).slice(0,30)}
+export function scoreSpecs(c,used,limit=30){const days=new Set(used.map(s=>s.spec.start.slice(0,10)));const seen=new Set();return discoveryCacheSpecs(c).filter(s=>s.product==='MES'&&local.format(new Date(s.start))==='08:30'&&Date.parse(s.end)-Date.parse(s.start)===120*60000&&!days.has(s.start.slice(0,10))).sort((a,b)=>b.start.localeCompare(a.start)).filter(s=>{const day=s.start.slice(0,10);if(seen.has(day))return false;seen.add(day);return true}).slice(0,limit)}
 export async function scoreStatus(storage,repeat=false){return await storage.get(repeat?scoreRepeatKey:scoreKey)??{status:'not_started',model:MODEL,cost:0,reservedCents:0,sessions:[],...(repeat?{protocol:'score-v2',priorCost:0}:{} )}}
 export async function scoreStop(storage,repeat=false){const j=await scoreStatus(storage,repeat);if(j.status!=='complete'){j.status='stopped';await storage.put(repeat?scoreRepeatKey:scoreKey,j)}return j}
 export async function scoreTick(storage,env,{fetcher=fetch,resume=false,repeat=false}={}){
@@ -100,3 +100,4 @@ export async function scoreTick(storage,env,{fetcher=fetch,resume=false,repeat=f
  let stage='transport',p;const started=Date.now();try{const r=await fetcher('https://api.openai.com/v1/responses',{method:'POST',headers:{Authorization:'Bearer '+env.OPENAI_API_KEY,'Content-Type':'application/json'},body:JSON.stringify(req),redirect:'manual',signal:AbortSignal.timeout(18000)});if(!r.ok){a.httpStatus=r.status;stage='http';throw Error('AI request unsuccessful')}stage='response_json';p=await r.json();if(p?.status!=='completed')a.incompleteReason=String(p?.incomplete_details?.reason??p?.status).slice(0,60);stage='usage_validation';const u=lunaUsage(p);a.usage=u;j.cost+=u.cost;stage='score_validation';s.decisions.push(parse(p,i));a.status='complete';if(repeat)j.failuresInRow=0}catch(e){a.errorName=String(e?.name).slice(0,40);a.elapsedMs=Date.now()-started;if(stage==='score_validation'){try{a.rejection=rejection(p);if(repeat)a.rejectedText=rejectedText(p)}catch{a.rejection='unexpected_output'}}return failed(a,stage)}
  await storage.put(key,j);return j;
 }
+

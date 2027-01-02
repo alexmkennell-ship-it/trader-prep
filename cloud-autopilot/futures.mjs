@@ -1,3 +1,4 @@
+import {campaignActions as mesCampaignActions,campaignAdvance,campaignStatus,campaignStop,campaignSession,campaignTick} from './mes-ai-campaign.mjs';
 import {scoreTick,scoreStatus,scoreStop} from './mes-ai-score.mjs';
 import {lunaTick,lunaStatus,lunaStop} from './mes-ai-luna.mjs';
 import {comparisonTick,comparisonStatus,comparisonStop} from './mes-ai-comparison.mjs';
@@ -159,6 +160,8 @@ async function manageStudy(storage,body,activeId){
 }
 export async function futuresLab(obj,body,alarm=false){
  const storage=obj.ctx.storage;
+ if(body.action===mesCampaignActions[0])return campaignStatus(storage);
+ if(body.action===mesCampaignActions[2])return campaignSession(storage,body.index);
  if(body.action==='futuresAIComparisonStatus')return comparisonStatus(storage);
  if(body.action==='futuresMESScoreRepeatStatus')return scoreStatus(storage,true);
  if(body.action==='futuresMESScoreStatus')return scoreStatus(storage);
@@ -183,6 +186,8 @@ export async function futuresLab(obj,body,alarm=false){
  obj.futuresBusy=true;
  let job=null;
  try{
+  if(body.action===mesCampaignActions[1])return campaignStop(storage);
+  if(body.action===campaignAdvance)return campaignTick(storage,obj.env);
   if(body.action==='futuresAIComparisonStop')return comparisonStop(storage);
   if(body.action==='futuresMESScoreRepeatStop')return await scoreStop(storage,true);
   if(body.action==='futuresMESScoreRepeatAdvance')return await scoreTick(storage,obj.env,{repeat:true,resume:body.resume===true});
@@ -433,3 +438,4 @@ export async function futuresLab(obj,body,alarm=false){
  }
  finally{obj.futuresBusy=false}
 }
+
