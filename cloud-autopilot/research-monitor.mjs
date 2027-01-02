@@ -2,7 +2,8 @@
 const path='/research-monitor';
 const statusPath=path+'/status';
 const encoder=new TextEncoder();
-const headers={'Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"};
+// Same-origin form POSTs must retain their Origin; no-referrer can turn it into null.
+const headers={'Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"};
 const actions=Object.freeze({repeat:'futuresMESScoreRepeatStatus',score:'futuresMESScoreStatus',luna:'futuresMESLunaStatus',comparison:'futuresAIComparisonStatus'});
 const tokenPattern=/^[A-Za-z0-9_-]{43,128}$/;
 const esc=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
