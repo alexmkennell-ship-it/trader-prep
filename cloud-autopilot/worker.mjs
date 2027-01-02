@@ -58,7 +58,7 @@ export class Autopilot extends DurableObject {
  async runMesScheduler(launch=false,luna=false,score=false,repeat=false){
   if(this.mesScheduleBusy)return {status:'scheduled',reason:'Scheduler already active'};
   this.mesScheduleBusy=true;
-  try{return await mesSchedule(this.ctx.storage,this.env,async(resume)=>{const r=await this.env.AUTOPILOT.getByName(futuresObjectName).fetch('https://internal/desk',{method:'POST',body:JSON.stringify({action:repeat?'futuresMESScoreRepeatAdvance':score?'futuresMESScoreAdvance':luna?'futuresMESLunaAdvance':'futuresAIComparisonAdvance',...(score&&resume?{resume:true}:{})})});return r.json()},{launch,luna,score,repeat})}finally{this.mesScheduleBusy=false}
+  try{return await mesSchedule(this.ctx.storage,this.env,async(resume)=>{const r=await this.env.AUTOPILOT.getByName(futuresObjectName).fetch('https://internal/desk',{method:'POST',body:JSON.stringify({action:repeat?'futuresMESScoreRepeatAdvance':score?'futuresMESScoreAdvance':luna?'futuresMESLunaAdvance':'futuresAIComparisonAdvance',...((score||repeat)&&resume?{resume:true}:{})})});return r.json()},{launch,luna,score,repeat})}finally{this.mesScheduleBusy=false}
  }
  async alarm(){
   if(await this.ctx.storage.get(mesScheduleKey))return this.runMesScheduler();
