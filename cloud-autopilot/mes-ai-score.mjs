@@ -1,0 +1,51 @@
+// Isolated, predeclared scoring research. No data buys, orders, feedback into prompts, or model changes.
+import {comparisonStatus,observation,checkpoints,validateInput,makeReport} from './mes-ai-comparison.mjs';
+import {lunaStatus,lunaUsage} from './mes-ai-luna.mjs';
+import {cacheControl,discoveryCacheSpecs,readCache,fingerprint} from './futures-cache.mjs';
+import {futuresReplay} from './futures-replay.mjs';
+export const scoreActions=['futuresMESScoreStatus','futuresMESScoreAdvance','futuresMESScoreStop'];
+export const scoreKey='mesAIComparison:2027-01-01:score-v1';
+const MODEL='gpt-6-luna',CAP=90,primary=65,gap=10;
+const prompt='Historical MES research only. Rate the relative setup quality of a hypothetical long and short NOW, independently, with fixed 12-tick stop and 24-tick target and fees/slippage. Score each from 0 to 100: 0 poor, 25 weak, 50 mixed/neutral, 65 favorable, 80 strong, 100 exceptional. These are ordinal evidence scores, not probabilities. Use the whole scale honestly; do not default to zero merely because evidence is uncertain. Score both sides even when neither is favorable. No trade instruction. Brief rationale. No future information or outside tools.';
+const schema={type:'object',additionalProperties:false,properties:{longScore:{type:'integer'},shortScore:{type:'integer'},reason:{type:'string'}},required:['longScore','shortScore','reason']};
+export function scoreRequest(b,i){const f=observation(b,i);f.minutesLeft=b.length-1-i;return {model:MODEL,reasoning:{effort:'none'},store:false,max_output_tokens:160,service_tier:'default',input:[{role:'system',content:prompt},{role:'user',content:JSON.stringify(f)}],text:{format:{type:'json_schema',name:'mes_score',strict:true,schema}}}}
+const validScore=x=>Number.isInteger(x)&&x>=0&&x<=100;
+function parse(payload,i){const o=payload?.output?.flatMap(x=>x.content||[])||[];if(payload?.status!=='completed'||o.length!==1||o[0].type!=='output_text')throw Error('Incomplete score');const d=JSON.parse(o[0].text);if(!d||Object.keys(d).sort().join(',')!=='longScore,reason,shortScore'||!validScore(d.longScore)||!validScore(d.shortScore)||typeof d.reason!=='string'||!d.reason.trim()||d.reason.length>500)throw Error('Invalid score');return {i,...d}}
+function side(d,threshold){if(d.longScore>=threshold&&d.longScore-d.shortScore>=gap)return 1;if(d.shortScore>=threshold&&d.shortScore-d.longScore>=gap)return -1;return 0}
+function replay(input,aiSchedule,slipTicks){const r=futuresReplay(input,{strategyId:'aiShadow',research:{direction:'both',period:'all',range:30,aiSchedule},capital:500,margin:250,commission:1,slipTicks,stopTicks:12,targetTicks:24,maxDailyLoss:50,maxTrades:3});return {slipTicks,net:r.netPnl,trades:r.trades.length,wins:r.trades.filter(t=>t.pnl>0).length,drawdown:r.maxDrawdown,fees:r.fees,tradeJournal:r.trades}}
+export function scoreReport(input,decisions){const cp=checkpoints(input.bars);if(decisions.length!==cp.length||decisions.some((d,j)=>d.i!==cp[j]||!validScore(d.longScore)||!validScore(d.shortScore)))throw Error('Incomplete scores');
+ const result=makeReport(input,decisions.map(d=>({i:d.i,direction:0,approveLong:false,approveShort:false}))).filter(a=>a.arm.startsWith('A ')||a.arm==='D No trade');
+ for(const threshold of [55,primary,75]){const aiSchedule=decisions.map(d=>({i:d.i,side:side(d,threshold)})).filter(d=>d.side);result.push({arm:'Score '+threshold+(threshold===primary?' (primary)':' (diagnostic)'),scenarios:[1,2].map(s=>replay(input,aiSchedule,s))})}
+ // Each hypothetical direction is replayed independently, not additive portfolio returns.
+ const observations=decisions.flatMap(d=>[1,-1].map(dir=>{const score=dir===1?d.longScore:d.shortScore;return {i:d.i,side:dir,score,selected:side(d,primary)===dir,scenarios:[1,2].map(s=>{const r=replay(input,[{i:d.i,side:dir}],s);return {slipTicks:s,filled:r.trades===1,net:r.trades===1?r.net:null,reason:r.tradeJournal[0]?.reason??'not filled'}})}}));
+ return {result,observations};
+}
+const local=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+export function scoreSpecs(c,used){const days=new Set(used.map(s=>s.spec.start.slice(0,10)));const seen=new Set();return discoveryCacheSpecs(c).filter(s=>s.product==='MES'&&local.format(new Date(s.start))==='08:30'&&Date.parse(s.end)-Date.parse(s.start)===120*60000&&!days.has(s.start.slice(0,10))).sort((a,b)=>b.start.localeCompare(a.start)).filter(s=>{const day=s.start.slice(0,10);if(seen.has(day))return false;seen.add(day);return true}).slice(0,30)}
+export async function scoreStatus(storage){return await storage.get(scoreKey)??{status:'not_started',model:MODEL,cost:0,reservedCents:0,sessions:[]}}
+export async function scoreStop(storage){const j=await scoreStatus(storage);if(j.status!=='complete'){j.status='stopped';await storage.put(scoreKey,j)}return j}
+export async function scoreTick(storage,env,{fetcher=fetch}={}){
+ let j=await scoreStatus(storage);if(env.MES_AI_SCORE_20270101!=='YES')return {...j,launchEnabled:false};
+ const finish=async(status,reason)=>{j.status=status;j.reason=reason;await storage.put(scoreKey,j);return j};
+ if(j.status==='not_started'){
+  const orig=await comparisonStatus(storage),luna=await lunaStatus(storage);if(orig.status!=='complete'||luna.status!=='complete'||luna.model!==MODEL||await fingerprint(orig)!==luna.baselineFingerprint)return {...j,reason:'Both prior matched campaigns must be complete and intact'};
+  const sessions=[];let checked=0,invalid=0;
+  try{const c=await cacheControl(storage);for(const spec of scoreSpecs(c,[...orig.sessions,...luna.sessions])){if(sessions.length===5)break;checked++;try{const row=await readCache(storage,c,spec);if(row&&validateInput(row.input)&&row.input.bars.length===120&&checkpoints(row.input.bars).length===18)sessions.push({spec,dataId:row.dataId,decisions:[],result:null,observations:null});else invalid++}catch{invalid++}}}catch{return finish('blocked','Private cache preflight failed')}
+  if(sessions.length!==5)return finish('blocked','Fewer than five eligible disjoint cached opening sessions; no paid data requested');
+  j={status:'running',reason:'',model:MODEL,protocol:'score-v1',primaryThreshold:primary,minScoreGap:gap,diagnosticThresholds:[55,75],priorFingerprint:await fingerprint(luna),priorCost:orig.cost+luna.cost,cost:0,reservedCents:0,attempts:[],sessions,checked,invalid,createdAt:Date.now()};await storage.put(scoreKey,j);
+ }
+ if(j.status!=='running')return j;
+ if(j.attempts.some(a=>a.status==='reserved'))return finish('blocked','Unresolved AI reservation');
+ if(!env.OPENAI_API_KEY)return finish('blocked','Missing AI key');
+ if(await fingerprint(await lunaStatus(storage))!==j.priorFingerprint)return finish('blocked','Prior Luna journal changed');
+ const s=j.sessions.find(x=>!x.result);if(!s)return finish('complete','');
+ let row;try{row=await readCache(storage,await cacheControl(storage),s.spec)}catch{return finish('blocked','Cached input unavailable')}
+ if(!row||row.dataId!==s.dataId||!validateInput(row.input)||row.input.bars.length!==120)return finish('blocked','Cached input changed or missing');
+ const cp=checkpoints(row.input.bars);
+ if(s.decisions.length===cp.length){const r=scoreReport(row.input,s.decisions);s.result=r.result;s.observations=r.observations;if(j.sessions.every(x=>x.result))j.status='complete';await storage.put(scoreKey,j);return j}
+ if(j.reservedCents+1>CAP||j.priorCost+(j.reservedCents+1)/100>1)return finish('budget_exhausted','Combined cap reached');
+ const i=cp[s.decisions.length],req=scoreRequest(row.input.bars,i);if(new TextEncoder().encode(JSON.stringify(req)).length>6000)return finish('blocked','Request too large');
+ const a={dataId:s.dataId,i,status:'reserved',reservedCents:1};j.attempts.push(a);j.reservedCents++;await storage.put(scoreKey,j);
+ try{const r=await fetcher('https://api.openai.com/v1/responses',{method:'POST',headers:{Authorization:'Bearer '+env.OPENAI_API_KEY,'Content-Type':'application/json'},body:JSON.stringify(req),redirect:'manual',signal:AbortSignal.timeout(18000)});if(!r.ok)throw Error('AI request unsuccessful');const p=await r.json(),u=lunaUsage(p);a.usage=u;j.cost+=u.cost;s.decisions.push(parse(p,i));a.status='complete'}catch{a.status='failed_or_uncertain';return finish('blocked','AI request not safely completed; no automatic retry')}
+ await storage.put(scoreKey,j);return j;
+}
