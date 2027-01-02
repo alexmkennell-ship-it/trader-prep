@@ -1,4 +1,5 @@
-import {mesSchedulerName,mesLunaSchedulerName} from './mes-ai-scheduler.mjs';
+import {mesSchedulerName,mesLunaSchedulerName,mesScoreSchedulerName} from './mes-ai-scheduler.mjs';
+import {scoreActions} from './mes-ai-score.mjs';
 import {lunaActions} from './mes-ai-luna.mjs';
 import {comparisonActions} from './mes-ai-comparison.mjs';
 import {stockHistory,stockHistoryAction,stockHistoryCacheAction} from './stock-history.mjs';
@@ -15,7 +16,7 @@ import {directorActions as directorV2Actions} from './futures-director-v2.mjs';
 import {forwardActions} from './research-forward.mjs';
 import {researchPlanActions} from './research-plan.mjs';
 import {researchAuditAction} from './research-audit.mjs';
-const futuresActions=new Set([...lunaActions,...comparisonActions,...collectionActions,...forwardActions,...researchPlanActions,researchAuditAction,...directorV2Actions,...directorActions,...discoveryActions,...studyActions,'futuresStatus','futuresCacheConfigure','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresRunSkip','futuresRunDelete','futuresBatchQuote','futuresBatchStep']);
+const futuresActions=new Set([...scoreActions,...lunaActions,...comparisonActions,...collectionActions,...forwardActions,...researchPlanActions,researchAuditAction,...directorV2Actions,...directorActions,...discoveryActions,...studyActions,'futuresStatus','futuresCacheConfigure','futuresQuote','futuresReplay','futuresRuns','futuresRunsExport','futuresRunCreate','futuresRunGet','futuresRunQuote','futuresRunSkip','futuresRunDelete','futuresBatchQuote','futuresBatchStep']);
 import {strategy,entryEligible,spreadBps,features} from './strategy.mjs';
 // Only this module handles the stock paper desk. Broker credentials stay here.
 const origin='https://trader-prep.alexmkennell.workers.dev';
@@ -66,6 +67,7 @@ export async function route(req,env){
  if(action==='stockHistoryAccessCheck')return response({researchAccessVersion:1,scope:full?'desk':'stock-history-only',expiresAt:full?null:expiresAt});
  if(action==='stockHistoryResearchAccess')return parsed.confirm===true?response(await mintResearch(token)):response({error:'Confirm the temporary research access first.'},400);
  if(action==='futuresDiscoveryTick')return response({error:'Internal action'},404);
+ if(action==='futuresMESScoreAdvance'){const r=await env.AUTOPILOT.getByName(mesScoreSchedulerName).fetch('https://internal/mes-score-launch',{method:'POST'});return response(await r.json(),r.status)}
  if(action==='futuresMESLunaAdvance'){const r=await env.AUTOPILOT.getByName(mesLunaSchedulerName).fetch('https://internal/mes-luna-launch',{method:'POST'});return response(await r.json(),r.status)}
  if(action==='futuresAIComparisonAdvance'){const r=await env.AUTOPILOT.getByName(mesSchedulerName).fetch('https://internal/mes-ai-launch',{method:'POST'});return response(await r.json(),r.status)}
  const dest=[stockHistoryAction,stockHistoryCacheAction].includes(action)?'stock-history-v1':stockOpenActions.has(action)?'stock-open-v1':futuresActions.has(action)?futuresObjectName:action==='labReplay'||action==='labForward'?'strategy-lab-v1':'singleton';

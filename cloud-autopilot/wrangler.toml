@@ -21,6 +21,8 @@ V771_DIRECTOR_BUDGET_CENTS = "100"
 MES_AI_COMPARISON_20270101 = "YES"
 # Separate matched Luna study; no spending until explicitly authorized and launched.
 MES_AI_LUNA_20270101 = "YES"
+# Separate operator-authorized score-only repeat; explicit launch, total AI cost cap $1.
+MES_AI_SCORE_20270101 = "YES"
 
 [triggers]
 crons = ["* * * * 1-5"]

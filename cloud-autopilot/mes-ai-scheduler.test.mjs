@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {mesSchedule,mesScheduleKey,mesLunaScheduleKey} from './mes-ai-scheduler.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {mesSchedule,mesScheduleKey,mesLunaScheduleKey,mesScoreScheduleKey} from './mes-ai-scheduler.mjs';
 class Store{m=new Map();async get(k){return structuredClone(this.m.get(k))}async put(k,v){this.m.set(k,structuredClone(v))}async setAlarm(v){this.a=v}async deleteAlarm(){this.a=null}}
 const env={MES_AI_COMPARISON_20270101:'YES'};
 test('requires authorization and explicit launch',async()=>{const s=new Store(),advance=()=>assert.fail('unexpected call');assert.equal((await mesSchedule(s,{},advance,{launch:true})).status,'disabled');assert.equal((await mesSchedule(s,env,advance)).status,'not_started')});
@@ -6,3 +6,5 @@ test('starts once and persists alarm; terminal state cannot restart',async()=>{c
 test('busy and failed transport leave bounded alarm; exhausted timer stops',async()=>{const s=new Store();await mesSchedule(s,env,async()=>({error:'Futures Lab busy'}),{launch:true});assert.ok(s.a);await mesSchedule(s,env,async()=>{throw Error('network')});assert.ok(s.a);await s.put(mesScheduleKey,{status:'running',ticks:150});assert.equal((await mesSchedule(s,env,()=>assert.fail('cap'))).status,'scheduler_limit');assert.equal(s.a,null)});
 
 test('Luna has separate opt-in and scheduler journal',async()=>{const s=new Store();let n=0;const advance=async()=>{n++;return {status:'running'}};assert.equal((await mesSchedule(s,env,advance,{launch:true,luna:true})).status,'disabled');assert.equal(n,0);await mesSchedule(s,{MES_AI_LUNA_20270101:'YES'},advance,{launch:true,luna:true});assert.equal(n,1);assert.equal((await s.get(mesLunaScheduleKey)).status,'running');assert.equal(await s.get(mesScheduleKey),undefined)});
+
+test('score timer has separate flag and journal',async()=>{const s=new Store();let n=0;const advance=async()=>{n++;return {status:'running'}};assert.equal((await mesSchedule(s,{MES_AI_LUNA_20270101:'YES'},advance,{launch:true,score:true})).status,'disabled');assert.equal(n,0);await mesSchedule(s,{MES_AI_SCORE_20270101:'YES'},advance,{launch:true,score:true});assert.equal(n,1);assert.equal((await s.get(mesScoreScheduleKey)).status,'running');assert.equal(await s.get(mesLunaScheduleKey),undefined)});
